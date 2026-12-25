@@ -70,6 +70,52 @@ struct SandboxTest {
         size_t visible=0;for(auto& [i,g]:s.w.objects)if(!s.hidden(i))++visible;
         assert(draw->TotalVtxCount>(visible<2?250:900));
     }
+    static void categoryDiagramUI(MathSandbox& s,auto& frame){
+        using namespace CategoryDiagram;
+        s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
+        s.layout=0;s.views[0]={MathDocument::Diagram};s.categoryPanel.open=true;
+        frame(s);frame(s);
+        auto& io=ImGui::GetIO();auto a=s.categoryPanel.exampleMin,b=s.categoryPanel.exampleMax;
+        assert(b.x>a.x&&b.y>a.y);
+        io.AddMousePosEvent((a.x+b.x)*.5f,(a.y+b.y)*.5f);frame(s);
+        io.AddMouseButtonEvent(0,true);frame(s);io.AddMouseButtonEvent(0,false);frame(s);
+        assert(s.categories.categories.size()==1&&s.categories.functors.size()==1);
+        auto& c=s.categories.categories[0];auto& f=s.categories.functors[0];
+        assert(validate(s.w,c,f).evidence==Checked);
+        auto before=s.sceneJson();auto loaded=s.decodeScene(before);assert(loaded.doc.categories==s.categories);
+        auto title=std::string("Categories and functors###categoriesmath")+std::to_string(reinterpret_cast<uintptr_t>(&s));
+        auto* editor=ImGui::FindWindowByName(title.c_str());assert(editor);
+        editor->StateStorage.SetInt(editor->GetID("Objects and generating morphisms"),0);
+        frame(s);frame(s);
+        a=s.categoryPanel.limitMin;b=s.categoryPanel.limitMax;assert(b.x>a.x&&b.y>a.y);
+        io.AddMousePosEvent((a.x+b.x)*.5f,(a.y+b.y)*.5f);frame(s);
+        io.AddMouseButtonEvent(0,true);frame(s);io.AddMouseButtonEvent(0,false);frame(s);
+        assert(s.categoryPanel.message.find("checked finite")!=std::string::npos);
+        assert(s.w.objects.size()==4&&s.w.objects.at(s.object).size()==3);
+        auto saved=s.decodeScene(s.sceneJson());assert(saved.doc.categories==s.categories&&saved.doc.w.sameState(s.w));
+        s.captureHistory();assert(s.historyStep(false)&&s.w.objects.size()==3);
+        assert(s.historyStep(true)&&s.w.objects.size()==4);
+        auto result=s.categoryLimit(s.categories.categories[0],s.categories.functors[0],true);
+        assert(result.find("checked finite")!=std::string::npos&&s.w.objects.at(s.object).size()==2);
+        s.categoryPanel.open=false;
+        io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);frame(s);
+    }
+    static void finiteDiagramUI(MathSandbox& s,auto& frame){
+        using namespace Algebra;using namespace FiniteDiagram;
+        s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
+        Group real=carrier(1,Morph::Function);real.kind=Kind::Abstract;real.base="R";real.rank=1;real.tex="\\mathbb{R}";
+        int a=s.w.add(real),b=s.w.add(real);int f=s.w.byRule(a,b,Morph::Function,{});
+        s.w.arrows.at(f).formula=RealMath::Formula("1/x");s.edgeTex[f]="f";
+        auto graph=FiniteDiagram::graph(s.w,f,"f",real.tex,real.tex);
+        s.selectNode(graph.object);s.layout=0;s.views[0]={MathDocument::Ribbons};
+        frame(s);frame(s);assert(s.views[0].plottedArrows>=1&&s.views[0].plotRects.contains(f));
+        s.views[0].whole=true;s.views[0].plotMode=MapPlot::Bands;frame(s);
+        assert(s.views[0].plottedArrows>=1&&s.views[0].plotRects.contains(f));
+        auto empty=buildColimit(s.w,{{},{}},Morph::Function);
+        s.selectNode(empty.object);s.views[0].whole=false;frame(s);assert(s.w.objects.at(empty.object).emptySet);
+        s.views[0]={MathDocument::Diagram};frame(s);
+        auto data=s.sceneJson();auto loaded=s.decodeScene(data);assert(loaded.doc.w.sameState(s.w));
+    }
     static void categoricalUI(MathSandbox& s,auto& frame){
         using namespace Algebra;using namespace Categorical;
         s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
@@ -822,6 +868,8 @@ int main() {
     MathSandbox plots;SandboxTest::plotNavigation(plots,frame);
     MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);
     MathSandbox categorical;SandboxTest::categoricalUI(categorical,frame);
+    MathSandbox categoryDiagram;SandboxTest::categoryDiagramUI(categoryDiagram,frame);
+    MathSandbox finiteDiagrams;SandboxTest::finiteDiagramUI(finiteDiagrams,frame);
     MathSandbox seventh;SandboxTest::freeGraphOverview(seventh,frame);
     io.DisplaySize={800,500};
     frame(first);

@@ -124,8 +124,8 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
                     {"cong","≅"},{"simeq","≃"},{"equiv","≡"},{"Rightarrow","⇒"},{"implies","⇒"},{"iff","⇔"},
                     {"leftarrow","←"},{"sqcup","⊔"},{"coprod","∐"},{"oplus","⊕"},{"otimes","⊗"},{"cap","∩"},{"cup","∪"},{"ne","≠"},
                     {"le","≤"},{"ge","≥"},{"cdot","⋅"},{"infty","∞"},{"ldots","…"},{"cdots","⋯"},
-                    {"delta","δ"},{"epsilon","ε"},{"lambda","λ"},{"psi","ψ"},{"gamma","γ"},{"sigma","σ"},
-                    {"theta","θ"},{"rho","ρ"},{"mu","μ"},{"land","∧"},{"lor","∨"},{"neg","¬"},{"emptyset","∅"}
+                    {"delta","δ"},{"epsilon","ε"},{"lambda","λ"},{"psi","ψ"},{"gamma","γ"},{"Gamma","Γ"},{"sigma","σ"},
+                    {"theta","θ"},{"rho","ρ"},{"mu","μ"},{"land","∧"},{"lor","∨"},{"neg","¬"},{"emptyset","∅"},{"varnothing","∅"}
                 };
                 if(auto it=symbols.find(cmd);it!=symbols.end()){word=it->second;font=reader;}
                 else word=cmd;

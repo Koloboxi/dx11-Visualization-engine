@@ -306,7 +306,7 @@ inline std::optional<size_t> nearest(const Data& d,Box b,float mx,float my,float
     }
     return out;
 }
-inline void draw(auto& c,const Workspace& w,const Data& d,Box b,const S& source,const S& target,const S& label,bool selected=false){
+inline void draw(auto& c,const Workspace& w,const Data& d,Box b,const S& source,const S& target,const S& label,bool selected=false,bool graphObject=false){
     using namespace RibbonVisual;
     if(b.w<90||b.h<80)return;
     auto r=axes(b);float l=r.l,t=r.t;
@@ -321,7 +321,7 @@ inline void draw(auto& c,const Workspace& w,const Data& d,Box b,const S& source,
     };
     S xName=d.xdim>1?"x_{"+std::to_string(d.xCoordinate+1)+"}":d.sourceIndex?"i":d.kind==Kind::Natural?"n":"x";
     S yName=d.ydim>1?"y_{"+std::to_string(d.yCoordinate+1)+"}":d.targetIndex?"j":"y";
-    labelFit(b.x,b.y-b.h*.5f+12,label+": "+source+"\\to "+target,b.w-16,16,selected?gold:white);
+    labelFit(b.x,b.y-b.h*.5f+12,graphObject?label+"\\subseteq "+source+"\\times "+target:label+": "+source+"\\to "+target,b.w-16,16,selected?gold:white);
     if(r.r-r.l<=10||r.b-r.t<=10){c.dl->PopClipRect();return;}
     int ticks=b.w>=350?7:4;
     auto tickStep=[&](double range,bool integer){

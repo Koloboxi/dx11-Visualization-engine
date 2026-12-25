@@ -3,7 +3,7 @@
 #pragma once
 #include "AtlasSemantics.h"
 #include "AtlasMapEdits.h"
-#include "Categorical.h"
+#include "FiniteDiagram.h"
 #include "../external/json.hpp"
 #include <fstream>
 #include <filesystem>
@@ -19,13 +19,13 @@ namespace Algebra {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Group,kind,n,m,a,b,x,y,alias,structure,scalars,action,parent,
     embedding,products,generators,labels,tex,rank,freeWord,freeBasis,symbolicFree,integerStep,base,form,
     lo,hi,divisor,subgroup,ambient,unionSet,ringProducts,ringUnit,constructionKind,constructionCategory,
-    constructionFactors,constructionArrows,constructionExact)
+    constructionFactors,constructionArrows,constructionExact,constructionEdges,emptySet,graphOf)
 inline void to_json(nlohmann::json& j,const Arrow& f){
     j={{"from",f.from},{"to",f.to},{"image",f.image},{"path",f.path},{"first",f.first},{"second",f.second},
        {"type",int(f.type)},{"columns",f.columns},{"rules",f.rules},{"polynomial",f.polynomial},
        {"formula",f.formula.source},{"relation",int(f.relation)},{"regular",f.regular},
        {"representatives",f.representatives},{"projection",f.projection},{"generatorInclusion",f.generatorInclusion},
-       {"universalKind",f.universalKind},{"universalObject",f.universalObject},{"universalLegs",f.universalLegs}};
+       {"emptyMap",f.emptyMap},{"universalKind",f.universalKind},{"universalObject",f.universalObject},{"universalLegs",f.universalLegs}};
 }
 inline void from_json(const nlohmann::json& j,Arrow& f){
     j.at("from").get_to(f.from);j.at("to").get_to(f.to);j.at("image").get_to(f.image);j.at("path").get_to(f.path);
@@ -37,7 +37,7 @@ inline void from_json(const nlohmann::json& j,Arrow& f){
     j.at("relation").get_to(f.relation);j.at("regular").get_to(f.regular);
     j.at("representatives").get_to(f.representatives);j.at("projection").get_to(f.projection);
     j.at("generatorInclusion").get_to(f.generatorInclusion);
-    f.universalKind=j.value("universalKind",0);f.universalObject=j.value("universalObject",0);
+    f.emptyMap=j.value("emptyMap",false);f.universalKind=j.value("universalKind",0);f.universalObject=j.value("universalObject",0);
     f.universalLegs=j.value("universalLegs",Map{});
 }
 }
@@ -70,7 +70,8 @@ inline void validateGroup(const Json& j,Group& g){
     number(j.at("lo"),-1e9f,1e9f);number(j.at("hi"),-1e9f,1e9f);
     require(int64_t(j.at("n").get<int>())*j.at("m").get<int>()<=4096,"Carrier too large");
     g=j.get<Group>();int n=g.size();
-    integer(j.at("a"),0,n-1);integer(j.at("b"),0,n-1);
+    integer(j.at("a"),0,std::max(0,n-1));integer(j.at("b"),0,std::max(0,n-1));
+    require(!g.emptySet||(g.kind==Kind::Cyclic&&g.n==1&&g.m==1&&g.set()&&g.labels.empty()),"Invalid empty set");
     require(!g.abstract()||n==1,"Invalid abstract carrier");
     require(g.kind!=Kind::Dihedral||g.m==2,"Invalid dihedral carrier");
     require(g.abstract()||g.set()||n<=512,"Finite algebraic carrier exceeds supported size");
@@ -78,17 +79,20 @@ inline void validateGroup(const Json& j,Group& g){
         (g.kind==Kind::Tabulated&&!g.ringProducts.empty()),"Unsupported finite ring structure");
     if(j.contains("ringUnit"))integer(j.at("ringUnit"),-1,n-1);
     if(j.contains("ringProducts"))integers(j.at("ringProducts"),128*128,0,n-1);
-    if(j.contains("constructionKind"))integer(j.at("constructionKind"),0,2);
+    if(j.contains("constructionKind"))integer(j.at("constructionKind"),0,5);
     if(j.contains("constructionCategory"))integer(j.at("constructionCategory"),0,int(Morph::Formal));
     if(j.contains("constructionFactors"))integers(j.at("constructionFactors"),32,1,100000000);
     if(j.contains("constructionArrows"))integers(j.at("constructionArrows"),32,1,100000000);
-    require(!g.constructionKind||g.constructionFactors.size()>=2,"Invalid categorical construction");
+    require(g.constructionKind>2||!g.constructionKind||g.constructionFactors.size()>=2,"Invalid categorical construction");
+    if(j.contains("constructionEdges"))integers(j.at("constructionEdges"),1536,0,100000000);
+    if(j.contains("graphOf"))integer(j.at("graphOf"),0,100000000);
+    require(g.constructionKind>2||g.constructionEdges.empty()&&!g.graphOf,"Unexpected indexed diagram metadata");
     require(!g.freeWord||(g.abstract()&&g.rank>0&&g.rank<=26),"Invalid free group rank");
     require(!g.symbolicFree||(g.abstract()&&!g.freeWord),"Invalid symbolic free group");
     require(!g.module()||g.abstract()||g.scalars>0,"Invalid scalar ring");
     require(g.lo<=g.hi,"Reversed interval");
     integers(j.at("embedding"),4096,0,100000000);
-    integers(j.at("generators"),4096,0,n-1);
+    integers(j.at("generators"),4096,0,std::max(0,n-1));
     require(g.labels.empty()||(!g.abstract()&&g.labels.size()==size_t(n)),"Invalid element labels");
     require(g.embedding.empty()||g.embedding.size()==size_t(n),"Invalid embedding");
     for(auto& label:j.at("labels"))text(label,8192);
@@ -155,13 +159,14 @@ inline Workspace graph(const Json& j){
         for(auto& v:j.at("rules"))text(v,8192);
         require(j.at("representatives").is_array()&&j.at("representatives").size()<=4096,"Invalid representative pairs");
         for(auto& v:j.at("representatives")){require(v.is_array()&&v.size()==2,"Invalid representative pair");text(v.at(0),8192);text(v.at(1),8192);}
-        if(j.contains("universalKind"))integer(j.at("universalKind"),0,4);
+        if(j.contains("universalKind"))integer(j.at("universalKind"),0,6);
         if(j.contains("universalObject"))integer(j.at("universalObject"),0,100000000);
-        if(j.contains("universalLegs"))integers(j.at("universalLegs"),32,1,100000000);
+        if(j.contains("universalLegs"))integers(j.at("universalLegs"),32,0,100000000);
         Arrow f=j.get<Arrow>();
         require(w.objects.contains(f.from)&&w.objects.contains(f.to),"Missing arrow endpoint");
         auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
-        if(!f.image.empty()){
+        require(!f.emptyMap||(a.emptySet&&!b.abstract()&&f.type==Morph::Function&&f.image.empty()),"Invalid empty function");
+        if(!f.image.empty()||f.emptyMap){
             validationWork+=f.type==Morph::Function?a.size():uint64_t(a.size())*a.size();
             require(validationWork<=30000000,"Scene exceeds validation work budget");
             require(validMap(a,b,f.image,f.type),"Invalid finite map");
@@ -191,14 +196,14 @@ inline Workspace graph(const Json& j){
         if(g.constructionKind){
             validationWork+=uint64_t(g.size())*g.size();require(validationWork<=30000000,"Categorical validation exceeds work budget");
         }
-        require(Categorical::validConstruction(w,id),"Invalid categorical construction");
+        require(g.constructionKind==FiniteDiagram::Graph?FiniteDiagram::validGraph(w,id):g.constructionKind>=FiniteDiagram::Limit?FiniteDiagram::validDiagramConstruction(w,id):Categorical::validConstruction(w,id),"Invalid categorical construction");
     }
     for(auto& [id,f]:w.arrows){
         if(f.universalKind){
             auto n=w.objects.at(f.from).size();validationWork+=uint64_t(n)*n;
             require(validationWork<=30000000,"Universal-map validation exceeds work budget");
         }
-        require(Categorical::validMediator(w,id),"Invalid universal mediator");
+        require(f.universalKind>=FiniteDiagram::LimitMediator?FiniteDiagram::validMediator(w,id):Categorical::validMediator(w,id),"Invalid universal mediator");
     }
     w.nextObject=integer(j.at("nextObject"),1,100000001);w.nextArrow=integer(j.at("nextArrow"),1,100000001);
     require(w.objects.empty()||w.nextObject>w.objects.rbegin()->first,"Invalid next object ID");

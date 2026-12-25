@@ -330,3 +330,35 @@ in an x64 Developer Command Prompt from the repository root.
 cl /std:c++20 /EHsc tests\algebra.cpp /Fo:intermediate\algebra.obj /Fe:intermediate\algebra.exe && intermediate\algebra.exe
 cl /std:c++20 /EHsc /utf-8 /DNOMINMAX tests\math_ui.cpp source\graphics\imgui\imgui_stdlib.cpp source\graphics\imgui\imgui.cpp source\graphics\imgui\imgui_draw.cpp source\graphics\imgui\imgui_widgets.cpp source\graphics\imgui\imgui_tables.cpp /Fo:intermediate\ /Fe:intermediate\math_ui.exe && intermediate\math_ui.exe
 ```
+
+
+### Finite categories and functors
+Open **Categories** in the top toolbar. Create a finite free category from an
+editable directed acyclic graph (all identities, all paths and their
+composition are generated), or choose a finite relation preset (idempotent or
+involution). Free directed cycles are rejected, rather than silently truncated.
+Choose a source category and assign each object and generating morphism of a
+functor to real objects/maps of the workspace in Set, Grp, unital Ring or
+compatible Mod, or to objects and morphisms of a second finite category.
+Composition and identity images are derived; relation presets require checked
+relations. Arbitrary symbolic workspace rules are explicitly unchecked.
+**Example: finite cospan** creates a ready-to-use finite Set functor. **Find
+limit/colimit** uses the finite diagram engine, creates the corresponding object
+and legs in Diagram, and labels numerical or symbolic evidence. In another
+finite target category, all cones/cocones and unique mediators are checked
+within a bounded search; the result can be nonexistence or an exhausted
+budget, not an invented universal object. Source/target assignments and
+category definitions are saved with the scene and participate in Undo/Redo.
+
+
+### General limits, colimits and graph objects
+Select two compatible arrows in Diagram and use the context menu to create a
+pullback, pushout, equalizer or coequalizer. These are instances of the same
+indexed finite diagram engine: exact finite limits enumerate compatible
+tuples; finite Set colimits identify equivalence classes in a tagged union;
+supported finite algebraic cases are computed, and larger or unsupported
+materializations remain symbolic. Empty finite sets are real carriers.
+Compatible families of arrows can generate a unique mediating map, checked
+when represented by finite maps. Right-click a typed map to create its graph
+object and the two projections and inclusion into the carrier product.
+Real-valued graph objects can be rendered as their actual sampled graph.

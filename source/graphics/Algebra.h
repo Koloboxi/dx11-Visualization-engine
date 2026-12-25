@@ -51,10 +51,14 @@ struct Group {
     int ringUnit=-1;
     int constructionKind=0,constructionCategory=0; // 1 product, 2 coproduct; Morph category
     Map constructionFactors,constructionArrows;
+    // Indexed diagram edges are flattened triples (source index,target index,arrow ID).
+    Map constructionEdges;
     bool constructionExact=false;
+    bool emptySet=false; // finite empty carrier, n=m=1 sentinel (no elements)
+    int graphOf=0; // original arrow for a graph object
     int ringOne()const{return ringUnit<0?1%n:ringUnit;}
     int ringMul(int u,int v)const{return ringProducts.empty()?u*v%n:ringProducts.at(u*size()+v);}
-    void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionExact=false;}
+    void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionEdges.clear();constructionExact=false;graphOf=0;}
     NumberDomain numbers(const std::string& label="")const{
         if(!abstract()||freeWord||module()||form==Form::Interval||form==Form::Product||form==Form::Category||
            form==Form::Quotient||form==Form::Zero||rank>1||rank<0||integerStep!=1)return NumberDomain::None;
@@ -78,7 +82,7 @@ struct Group {
     bool set()const{return structure==Structure::Set;}
     bool ring()const{return structure==Structure::Ring;}
     bool module()const{return structure==Structure::Module||structure==Structure::Ideal;}
-    int size() const { return n*m; }
+    int size() const { return emptySet?0:n*m; }
     int mul(int u, int v) const {
         if(kind==Kind::Tabulated)return products.at(u*size()+v);
         int sign = kind == Kind::Dihedral && u/n ? -1 : 1;
@@ -97,6 +101,7 @@ struct Group {
     std::string type() const {
         if (!alias.empty()) return alias;
         if (kind == Kind::Abstract) return "Object";
+        if(emptySet)return "Empty set";
         if (size()==1) return "0";
         if (kind == Kind::Dihedral) return n == 3 ? "D3 ~ S3" : "D"+std::to_string(n);
         return "C"+std::to_string(n)+(m == 1 ? "" : " x C"+std::to_string(m));
@@ -243,6 +248,7 @@ struct Arrow {
     bool generatorInclusion=false;
     // Unique mediator of a recorded universal-property construction or
     // checked factorization. This is separate from the editable arrow name.
+    bool emptyMap=false; // the unique finite function from the empty set
     int universalKind=0,universalObject=0;
     Map universalLegs;
     void clearUniversal(){universalKind=universalObject=0;universalLegs.clear();}
@@ -250,7 +256,7 @@ struct Arrow {
         return *this==o&&first==o.first&&second==o.second&&type==o.type&&columns==o.columns&&rules==o.rules&&
             polynomial==o.polynomial&&formula.source==o.formula.source&&relation==o.relation&&regular==o.regular&&
             representatives==o.representatives&&projection==o.projection&&generatorInclusion==o.generatorInclusion&&
-            universalKind==o.universalKind&&universalObject==o.universalObject&&universalLegs==o.universalLegs;
+            emptyMap==o.emptyMap&&universalKind==o.universalKind&&universalObject==o.universalObject&&universalLegs==o.universalLegs;
     }
     bool operator==(const Arrow& other) const {
         return from == other.from && to == other.to && image == other.image && path == other.path;
@@ -362,6 +368,7 @@ struct Junction {
 
 inline bool validMap(const Group& g,const Group& h,const Map& f,Morph type){
     if(g.abstract()||h.abstract()||int(f.size())!=g.size())return false;
+    if(g.emptySet||h.emptySet)return type==Morph::Function&&g.emptySet;
     for(int x:f)if(x<0||x>=h.size())return false;
     if(type==Morph::Function)return true;
     if(g.set()||h.set()||!preserves(g,h,f))return false;
@@ -524,6 +531,8 @@ struct Workspace {
     // Infinite/large carriers retain a symbolic generator family.
     int freeGroup(int basis){
         auto& b=objects.at(basis);
+        if(b.emptySet){Group g{Kind::Cyclic,1,1};g.form=Form::Group;g.freeBasis=basis;g.tex="1";g.alias="Free group on empty set";
+            int target=add(g),k=link(basis,target,{},false,Morph::Function);arrows.at(k).relation=Relation::Inclusion;arrows.at(k).generatorInclusion=true;return k;}
         Group g{Kind::Abstract,1,1};g.form=Form::Group;g.freeBasis=basis;
         g.freeWord=!b.abstract()&&b.size()<=26;
         g.symbolicFree=!g.freeWord;g.rank=g.freeWord?b.size():0;
@@ -537,7 +546,7 @@ struct Workspace {
         return k;
     }
     int add(Group group) {
-        if(group.size()==1) group.a=group.b=0;
+        if(group.size()<=1) group.a=group.b=0;
         int id = nextObject++;
         int slot = (id-1)%9;
         group.x = .18f + .32f*(slot%3);
@@ -566,7 +575,7 @@ struct Workspace {
         if(g.abstract()&&!g.rank&&type==Morph::Group)type=Morph::Formal;
         if(identity)type=g.set()?Morph::Function:g.ring()?Morph::Ring:g.module()?Morph::Module:type;
         if (!g.abstract() && !validMap(g,h,image,type)) throw std::invalid_argument("Invalid homomorphism");
-        Arrow a{u,v,std::move(image)};a.type=type;
+        Arrow a{u,v,std::move(image)};a.type=type;a.emptyMap=g.emptySet&&type==Morph::Function;
         if (g.abstract() && !identity) a.path.push_back(nextArrow);
         arrows.emplace(nextArrow,std::move(a));
         return nextArrow++;
@@ -574,6 +583,10 @@ struct Workspace {
     bool realMap(int id)const{
         auto& f=arrows.at(id);
         if(f.first)return realMap(f.first)&&realMap(f.second);
+        auto& src=objects.at(f.from);
+        if(src.graphOf&&src.graphOf<id&&src.constructionArrows.size()==3&&
+            (id==src.constructionArrows[0]||id==src.constructionArrows[1])&&arrows.contains(src.graphOf))
+            return realMap(src.graphOf);
         return f.formula.valid()||!f.polynomial.empty()||
             (f.path.empty()&&objects.at(f.from).realLine());
     }
@@ -582,6 +595,17 @@ struct Workspace {
         if(f.first){
             auto y=evaluateReal(f.first,x);
             return y?evaluateReal(f.second,*y):std::nullopt;
+        }
+        // A symbolic graph point is parameterized by x, but exists only
+        // where the original real map is defined. Both projections use that
+        // same underlying evaluator rather than copying the formula.
+        auto& src=objects.at(f.from);
+        if(src.graphOf&&src.graphOf<id&&src.constructionArrows.size()==3&&
+           (id==src.constructionArrows[0]||id==src.constructionArrows[1])&&arrows.contains(src.graphOf)&&realMap(src.graphOf)){
+            auto& base=objects.at(arrows.at(src.graphOf).from);
+            if(base.form==Form::Interval&&(x<base.lo||x>base.hi)||base.base=="N"&&(x<0||std::floor(x)!=x)||base.base=="Z"&&std::floor(x)!=x)return {};
+            auto y=evaluateReal(src.graphOf,x);if(!y)return {};
+            return id==src.constructionArrows[0]?std::optional<double>{x}:y;
         }
         if(f.formula.valid()){
             double y=f.formula(x);
@@ -599,6 +623,7 @@ struct Workspace {
     std::optional<Map> evaluate(int id,const Map& x)const{
         auto& f=arrows.at(id);
         auto& src=objects.at(f.from);auto& dst=objects.at(f.to);
+        if(src.emptySet)return {};
         // Inputs and outputs use ambient coordinates, including for dZ.
         if(src.integerStep!=1 && (x.size()!=1 ||
             (src.integerStep ? x[0]%src.integerStep!=0 : x[0]!=0)))return {};
@@ -609,6 +634,19 @@ struct Workspace {
         if(!f.image.empty()){
             if(x.size()!=1||x[0]<0||x[0]>=int(f.image.size()))return {};
             return Map{f.image[x[0]]};
+        }
+        if(src.graphOf&&src.graphOf<id&&src.constructionArrows.size()==3&&arrows.contains(src.graphOf)){
+            auto& original=arrows.at(src.graphOf);auto& a=objects.at(original.from);auto& b=objects.at(original.to);
+            int n=a.abstract()?a.rank:1,m=b.abstract()?b.rank:1;
+            if(n>0&&m>0&&int(x.size())==n+m&&!realMap(src.graphOf)){
+                Map first(x.begin(),x.begin()+n),second(x.begin()+n,x.end());
+                if(auto y=evaluate(src.graphOf,first);y&&*y==second){
+                    if(id==src.constructionArrows[0])return first;
+                    if(id==src.constructionArrows[1])return second;
+                    if(id==src.constructionArrows[2])return x;
+                }
+            }
+            return {};
         }
         if(f.path.empty())return x;
         if(f.generatorInclusion&&src.base=="N"&&dst.module()&&dst.rank<0&&x.size()==1&&x[0]>=0)
@@ -658,6 +696,7 @@ struct Workspace {
     }
     Arrow composite(int f,int g,int id) const {
         auto a = compose(arrows.at(f),arrows.at(g));
+        a.emptyMap=objects.at(a.from).emptySet&&!objects.at(a.to).abstract()&&a.type==Morph::Function;
         a.first = f; a.second = g;
         if(a.image.empty()&&a.path.empty()&&(!arrows.at(f).image.empty()||!arrows.at(g).image.empty()))a.path={id};
         if(!objects.at(a.from).abstract()&&!objects.at(a.to).abstract()&&a.image.empty()){
@@ -681,12 +720,17 @@ struct Workspace {
         for(auto& [key,g]:objects)if(g.constructionKind){
             bool stale=std::any_of(g.constructionFactors.begin(),g.constructionFactors.end(),[&](int i){return !objects.contains(i);})||
                 std::any_of(g.constructionArrows.begin(),g.constructionArrows.end(),[&](int i){return !arrows.contains(i)||changed.contains(i);});
+            for(size_t j=2;j<g.constructionEdges.size();j+=3)stale|=!arrows.contains(g.constructionEdges[j])||changed.contains(g.constructionEdges[j]);
+            if(g.graphOf){stale|=!arrows.contains(g.graphOf)||changed.contains(g.graphOf);
+                if(g.constructionFactors.size()==3&&objects.contains(g.constructionFactors[2]))stale|=objects.at(g.constructionFactors[2]).constructionKind!=3;
+                if(stale){g.alias="Detached graph snapshot";g.tex="\\Gamma_{\\mathrm{old}}";}
+            }
             if(stale)g.clearConstruction();
         }
         for(auto& [key,f]:arrows)if(f.universalKind){
             bool stale=changed.contains(key)||!objects.contains(f.universalObject)||
-                (f.universalKind<=2&&!objects.at(f.universalObject).constructionKind)||
-                std::any_of(f.universalLegs.begin(),f.universalLegs.end(),[&](int i){return !arrows.contains(i)||changed.contains(i);});
+                ((f.universalKind<=2||f.universalKind>=5)&&!objects.at(f.universalObject).constructionKind)||
+                std::any_of(f.universalLegs.begin(),f.universalLegs.end(),[&](int i){return i&&(!arrows.contains(i)||changed.contains(i));});
             if(stale)f.clearUniversal();
         }
     }

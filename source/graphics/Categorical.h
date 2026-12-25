@@ -77,7 +77,8 @@ inline void generatorsFor(Group& g){
     }
 }
 inline Group cartesian(const Workspace& w,const Map& factors,Morph cat,int total){
-    auto n=sizes(w,factors);Group out{cat==Morph::Function?Kind::Cyclic:Kind::Tabulated,total,1};
+    auto n=sizes(w,factors);Group out{cat==Morph::Function?Kind::Cyclic:Kind::Tabulated,std::max(1,total),1};
+    out.emptySet=total==0;
     out.structure=cat==Morph::Function?Structure::Set:cat==Morph::Ring?Structure::Ring:cat==Morph::Module?Structure::Module:Structure::Group;
     std::vector<Map> tuples;
     for(int x=0;x<total;x++){
@@ -124,12 +125,12 @@ inline Result construct(Workspace& w,Map factors,int construction,std::vector<S>
     bool sameAction=*cat!=Morph::Module||all([&](auto& g){return g.action==w.objects.at(factors.front()).action;});
     bool exact=false,coordinate=false;
     Group out{Kind::Abstract,1,1};
-    if(finite&&total&&sameAction&&(!cop||*cat==Morph::Module)){
+    if(finite&&(total||*cat==Morph::Function&&std::find(n.begin(),n.end(),0)!=n.end())&&sameAction&&(!cop||*cat==Morph::Module)){
         out=cartesian(w,factors,*cat,total);exact=true;
     }else if(finite&&cop&&*cat==Morph::Function){
         int count=std::accumulate(n.begin(),n.end(),0);
         if(count<=256){
-            out={Kind::Cyclic,count,1};out.structure=Structure::Set;exact=true;
+            out={Kind::Cyclic,std::max(1,count),1};out.structure=Structure::Set;out.emptySet=count==0;exact=true;
             for(size_t i=0;i<factors.size();i++)for(int k=0;k<n[i];k++)
                 out.labels.push_back("("+std::to_string(i+1)+","+w.objects.at(factors[i]).label(k)+")");
         }
@@ -216,14 +217,15 @@ inline bool validConstruction(const Workspace& w,int id){
 struct Mediation {
     int kind=0,object=0,from=0,to=0;Morph category=Morph::Formal;Map legs,image;
     std::vector<Map> columns;
-    bool exact()const{return !image.empty();}
+    bool emptyExact=false;
+    bool exact()const{return !image.empty()||emptyExact;}
 };
 inline bool commutes(const Workspace& w,const Mediation& m,const Map& values){
-    if(values.empty()||m.kind>2)return false;
+    if(m.kind>2)return false;
     auto& p=w.objects.at(m.object);
     for(size_t j=0;j<m.legs.size();j++){
         auto& f=w.arrows.at(m.legs[j]);auto& k=w.arrows.at(p.constructionArrows[j]);
-        if(f.image.empty()||k.image.empty())return false;
+        if(f.image.empty()&&!f.emptyMap||k.image.empty()&&!k.emptyMap)return false;
         if(m.kind==Product){
             for(size_t x=0;x<values.size();x++)if(k.image.at(values[x])!=f.image.at(x))return false;
         }else for(size_t x=0;x<k.image.size();x++)if(values.at(k.image[x])!=f.image.at(x))return false;
@@ -249,7 +251,7 @@ inline std::optional<Mediation> universal(const Workspace& w,int object,const Ma
     Mediation out{p.constructionKind,object,cop?object:vertex,cop?vertex:object,cat,legs};
     bool concrete=p.constructionExact&&!w.objects.at(vertex).abstract();
     for(int k:legs){
-        auto& f=w.arrows.at(k);if(f.image.empty())concrete=false;
+        auto& f=w.arrows.at(k);if(f.image.empty()&&!f.emptyMap)concrete=false;
         else if(!validMap(w.objects.at(f.from),w.objects.at(f.to),f.image,cat))return {};
     }
     if(concrete){
@@ -265,6 +267,7 @@ inline std::optional<Mediation> universal(const Workspace& w,int object,const Ma
             auto& target=w.objects.at(vertex);for(int x=0;x<p.size();x++)out.image.push_back(target.power(target.ringOne(),x));
         }
         if(!validMap(w.objects.at(out.from),w.objects.at(out.to),out.image,cat)||!commutes(w,out,out.image))return {};
+        out.emptyExact=w.objects.at(out.from).emptySet;
     }
     return out;
 }
@@ -296,7 +299,7 @@ inline std::optional<Mediation> factorization(const Workspace& w,int k,int leg,i
 }
 inline std::vector<Mediation> mediations(const Workspace& w,const Map& selected){
     std::vector<Mediation> out;
-    for(auto& [id,p]:w.objects)if(p.constructionKind)if(auto m=universal(w,id,selected))out.push_back(*m);
+    for(auto& [id,p]:w.objects)if(p.constructionKind==Product||p.constructionKind==Coproduct)if(auto m=universal(w,id,selected))out.push_back(*m);
     if(selected.size()==2)for(int kind:{QuotientFactor,InclusionFactor})for(int i=0;i<2;i++)
         if(auto m=factorization(w,selected[i],selected[1-i],kind))out.push_back(*m);
     return out;

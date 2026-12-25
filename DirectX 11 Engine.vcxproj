@@ -264,6 +264,9 @@
     <ClInclude Include="source\graphics\gui\MainMenuWindow.h" />
     <ClInclude Include="source\graphics\Algebra.h" />
     <ClInclude Include="source\graphics\Categorical.h" />
+    <ClInclude Include="source\graphics\CategoryDiagram.h" />
+    <ClInclude Include="source\graphics\gui\CategoryPanel.h" />
+    <ClInclude Include="source\graphics\FiniteDiagram.h" />
     <ClInclude Include="source\graphics\AtlasSemantics.h" />
     <ClInclude Include="source\graphics\AnalysisAtlas.h" />
     <ClInclude Include="source\graphics\AtlasMapEdits.h" />
