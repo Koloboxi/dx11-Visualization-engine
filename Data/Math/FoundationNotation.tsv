@@ -1,0 +1,83 @@
+(g\circ f)^*
+1_{F(A)}
+1_{\mathrm{Mor}(J)}
+1_{\mathrm{Ob}(K)}
+A
+B
+C
+C_3
+C_3'
+C_6
+F
+F(0)
+F(1)
+F(2)
+F(A)
+F(B)
+F(C)
+F(a)
+F(a)\circ p_0
+F(b)
+F(f)
+F(f)\circ 1
+F(f)\circ\eta_A^{-1}
+F(g)
+F(g)\circ F(f)
+F(g\circ f)
+FG
+F_0
+F_0G_0
+F_1
+F_{A,B}
+G
+G(A)
+G(B)
+G(f)
+G(f)\circ\eta_A
+GF
+G_0
+G_1
+G_1F_1
+H
+K
+T
+U(g)\circ U(f)
+\eta_A
+\eta_A^{-1}
+\eta_A^{-1}\circ\eta_A
+\eta_B
+\eta_B\circ F(f)
+\eta_B^{-1}
+\eta_B^{-1}\circ G(f)
+\lim F
+\mathcal C
+\mathcal D
+\mathrm{Hom}(A,T)
+\mathrm{Hom}(B,T)
+\mathrm{Hom}(C,T)
+\mathrm{Hom}_{\mathcal C}(A,B)
+\mathrm{Hom}_{\mathcal D}(FA,FB)
+\mathrm{Mor}(J)
+\mathrm{Mor}(K)
+\mathrm{Ob}(J)
+\mathrm{Ob}(K)
+\mathrm{colim} F
+f
+f^*
+f^*\circ g^*
+g
+g\circ f
+g^*
+i_1\circ F(a)
+i_{0}
+i_{1}
+i_{2}
+p_0\circ u
+p_{0}
+p_{1}
+p_{2}
+t_{0}
+t_{1}
+t_{2}
+u
+u\circ i_0

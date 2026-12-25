@@ -24,7 +24,7 @@ class StudyAtlas {
         S id,type,title,statement,section,code,preset;
         std::vector<S> frames,labels;
         S model;
-        bool example=false;
+        bool example=false,supplemental=false;
         int step=0,element=2,multiplier=1;
         std::vector<S> steps;
         std::array<S,3> symbols;
@@ -39,14 +39,26 @@ class StudyAtlas {
     static constexpr auto blue=IM_COL32(92,184,255,255),green=IM_COL32(103,230,182,255),
         gold=IM_COL32(255,195,102,255),white=IM_COL32(231,239,254,255);
     static constexpr const char* types[]={"Все","Определение","Лемма","Теорема"};
-    static constexpr const char* chapters[]={"I    Множества и категории","II   Группы","III  Кольца и модули","A   Анализ и топология"};
+    static constexpr const char* chapters[]={"Множества и категории","II   Группы","III  Кольца и модули","VIII  Тензоры","A   Анализ и топология"};
     static constexpr const char* sections[][10]={
-        {"Множества","Функции","Категории","Морфизмы","Универсальные свойства"},
+        {"Множества","Функции","Категории","Морфизмы","Универсальные свойства","Функторы, пределы и сравнение функторов"},
         {"Группы","Примеры","Категория Grp","Гомоморфизмы","Свободные группы","Подгруппы","Факторгруппы","Изоморфизмы","Действия","Групповые объекты"},
         {"Кольца","Морфизмы","Идеалы","Простые и максимальные идеалы","Модули","Суммы и произведения","Комплексы"},
+        {nullptr,"Тензорное произведение","Бимодули и смена скаляров","Многолинейность и степени"},
         {"Вещественные числа","Последовательности","Функции","Топология"}};
-    static int chapterOf(const Card& c){return c.id[0]=='A'?3:int(c.id.find('.'))-1;}
-    static int number(const Card& c){return atoi(c.section.c_str()+c.section.find('.')+1);}
+    static int chapterOf(const Card& c){
+        if(c.id.starts_with("I.")||c.id.starts_with("VIII.1."))return 0;
+        if(c.id.starts_with("II."))return 1;
+        if(c.id.starts_with("III."))return 2;
+        if(c.id.starts_with("VIII."))return 3;
+        if(c.id.starts_with("A."))return 4;
+        return -1;
+    }
+    static int number(const Card& c){
+        if(c.section=="VIII.1")return 6;
+        auto at=c.section.find('.');
+        return at==S::npos?0:atoi(c.section.c_str()+at+1);
+    }
     static int typeOf(const Card& c){return c.type=="D"?1:c.type=="L"?2:3;}
     static S fold(S s){
         for(size_t i=0;i<s.size();++i){
@@ -59,6 +71,30 @@ class StudyAtlas {
             } else if(b>='A'&&b<='Z')s[i]+=32;
         }
         return s;
+    }
+    void loadSupplement(const char* file){
+        std::ifstream in(MathNotation::data()/file);
+        for(S row;getline(in,row);){
+            if(row.ends_with('\r'))row.pop_back();
+            std::istringstream input(row);
+            Card c;S steps,frames;
+            if(!getline(input,c.id,'\t')||!getline(input,c.type,'\t')||
+                !getline(input,c.title,'\t')||!getline(input,c.statement,'\t')||
+                !getline(input,steps,'\t')||!getline(input,frames)||c.id.empty()||
+                c.title.empty()||c.statement.empty()||(c.type!="D"&&c.type!="L"&&c.type!="T"))continue;
+            if(std::any_of(cards.begin(),cards.end(),[&](const Card& old){return old.id==c.id;}))continue;
+            auto split=[](const S& text,char separator){
+                std::vector<S> result;std::istringstream in(text);
+                for(S field;getline(in,field,separator);)if(!field.empty())result.push_back(std::move(field));else return std::vector<S>{};
+                return result;
+            };
+            c.steps=split(steps,'~');c.frames=split(frames,';');
+            if(c.steps.empty()||c.frames.size()!=c.steps.size())continue;
+            c.section=c.id.substr(0,c.id.rfind('.'));c.supplemental=true;
+            c.labels=c.frames;c.model=c.preset="supplement";
+            for(auto& line:c.frames)c.details.push_back({{line},{}});
+            cards.push_back(std::move(c));
+        }
     }
     void load(){
         std::ifstream in(MathNotation::data()/"Atlas.lean");
@@ -75,7 +111,10 @@ class StudyAtlas {
             for(S s;getline(seq,s,'~');)c.steps.push_back(s);
             if(!c.steps.empty() && !c.id.empty())cards.push_back(c);
         }
-        std::ifstream definitions(MathNotation::data()/"Definitions.tsv");
+        loadSupplement("FoundationSupplement.tsv");
+        loadSupplement("TensorSupplement.tsv");
+        auto loadDefinitions=[&](const char* file){
+        std::ifstream definitions(MathNotation::data()/file);
         for(S row;getline(definitions,row);){
             if(row.ends_with('\r'))row.pop_back();
             std::istringstream input(row);
@@ -89,6 +128,8 @@ class StudyAtlas {
             }
             dictionary.push_back(std::move(entry));
         }
+        };
+        for(auto file:{"Definitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv"})loadDefinitions(file);
         std::ifstream presets(MathNotation::data()/"Scenes.tsv");
         for(S row;getline(presets,row);){
             if(row.ends_with('\r'))row.pop_back();
@@ -133,7 +174,7 @@ class StudyAtlas {
         }
         std::erase_if(cards,[](const Card& c){
             return c.model.empty() || c.labels.empty() || c.preset.empty() || c.frames.size()!=c.steps.size() ||
-                chapterOf(c)<0 || chapterOf(c)>3 || number(c)<1 || number(c)>10 ||
+                chapterOf(c)<0 || chapterOf(c)>4 || number(c)<1 || number(c)>10 ||
                 !sections[chapterOf(c)][number(c)-1];
         });
         std::stable_sort(cards.begin(),cards.end(),[](auto& a,auto& b){
@@ -190,12 +231,12 @@ class StudyAtlas {
         ImGui::SeparatorText(c.type=="D"?"Разбор":"Доказательство");
     }
     void index(){
-        auto combo=[](const char* id,int& v,const char*const* list){
+        auto combo=[](const char* id,int& v,const char*const* list,int count){
             ImGui::SetNextItemWidth(-1);
-            return ImGui::Combo(id,&v,list,4);
+            return ImGui::Combo(id,&v,list,count);
         };
-        combo("##chapter",chapter,chapters);
-        combo("##type",kind,types);
+        combo("##chapter",chapter,chapters,int(std::size(chapters)));
+        combo("##type",kind,types,int(std::size(types)));
         ImGui::SetNextItemWidth(-1);
         ImGui::InputTextWithHint("##find","Поиск по главе",&query);
         ImGui::BeginChild("entries");
@@ -207,7 +248,9 @@ class StudyAtlas {
             if(prev!=c.section){
                 prev=c.section;
                 ImGui::Spacing();
-                ImGui::TextColored(accent(),"%s   %s",prev.c_str(),sections[chapter][number(c)-1]);
+                ImGui::PushStyleColor(ImGuiCol_Text,ImVec4(accent()));
+                ImGui::TextWrapped("%s   %s",prev.c_str(),sections[chapter][number(c)-1]);
+                ImGui::PopStyleColor();
             }
             ImGui::PushID(i);
             float row=ImGui::GetFontSize()*1.55f;
@@ -224,7 +267,7 @@ class StudyAtlas {
         ImGui::EndChild();
     }
     static bool hasExample(const Card& c){
-        return c.id=="II.10.1" || c.id=="II.5.1" || c.id=="II.5.4" || c.id[0]=='A' || c.model=="action" || c.preset=="cyclic" ||
+        return c.supplemental || c.id=="II.10.1" || c.id=="II.5.1" || c.id=="II.5.4" || c.id[0]=='A' || c.model=="action" || c.preset=="cyclic" ||
             c.preset=="dihedral" || c.preset=="field" || c.preset=="ring" ||
             c.preset=="polynomial" || c.preset=="map" || c.preset=="subgroup" ||
             c.preset=="exact" || c.preset=="iso" || c.preset=="split" ||
@@ -234,6 +277,7 @@ class StudyAtlas {
         auto& c=card();
         ImGui::TextColored(accent(),"%s    %s",c.id.c_str(),types[typeOf(c)]);
         MathNotation::paragraph(c.title);
+        if(c.supplemental)ImGui::TextColored(ImColor(gold),"Дополнение: Lean не формализовано");
         ImGui::Separator();
     }
 public:
@@ -321,6 +365,8 @@ public:
                 }else if(i==step)MathNotation::expression(c.frames[i],19);
                 ImGui::PopID();
             }
+        }else if(mode==Lean&&c.supplemental){
+            ImGui::TextWrapped("Формализация Lean для этого дополнения ещё не добавлена. Приведённые в разделе «Шаги» пояснения и конечные проверки не являются машинным доказательством общего результата.");
         }else if(mode==Lean){
             if(ImGui::Button("Копировать"))ImGui::SetClipboardText(c.code.c_str());
             ImGui::SameLine();

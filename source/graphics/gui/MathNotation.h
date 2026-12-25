@@ -29,19 +29,24 @@ inline ImFont *italic=nullptr,*roman=nullptr,*blackboard=nullptr,*reader=nullptr
 inline std::map<std::string,int,std::less<>> formulae;
 inline void typeset(ImFontAtlas* atlas){
     formulae.clear();
-    std::ifstream in(data()/"Formulae.bin",std::ios::binary);
     std::map<int,std::vector<unsigned char>> masks;
     uint16_t hdr[3];
     size_t area=0;
-    while(in.read(reinterpret_cast<char*>(hdr),sizeof hdr)){
-        auto [n,w,h]=hdr;
-        if(!n || !w || !h || w>1800 || h>200 || (area+=w*h)>16000000) break;
-        std::string key(n,' ');
-        std::vector<unsigned char> mask(w*h);
-        if(!in.read(key.data(),n).read(reinterpret_cast<char*>(mask.data()),w*h))break;
-        int idx=atlas->AddCustomRectRegular(w,h);
-        formulae[key]=idx;
-        masks.emplace(idx,std::move(mask));
+    for(auto cache:{"Formulae.bin","FoundationFormulae.bin","TensorFormulae.bin","TensorFormulae2.bin","TensorFormulae3.bin"}){
+        std::ifstream in(data()/cache,std::ios::binary);
+        while(in.read(reinterpret_cast<char*>(hdr),sizeof hdr)){
+            auto [n,w,h]=hdr;
+            if(!n || !w || !h || w>1800 || h>200)break;
+            std::string key(n,' ');
+            std::vector<unsigned char> mask(w*h);
+            if(!in.read(key.data(),n).read(reinterpret_cast<char*>(mask.data()),w*h))break;
+            if(formulae.contains(key))continue;
+            if(area+size_t(w)*h>16000000)break;
+            area+=size_t(w)*h;
+            int idx=atlas->AddCustomRectRegular(w,h);
+            formulae[key]=idx;
+            masks.emplace(idx,std::move(mask));
+        }
     }
     if(masks.empty())return;
     atlas->TexDesiredWidth=4096;
@@ -91,7 +96,7 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
         }
         return w;
     }
-    struct Run {ImFont* font;float size,x,y;std::string value;};
+    struct Run {ImFont* font;float size,x,y,width;std::string value;bool nested,bar;};
     std::vector<Run> runs;
     float x=0;
     for(size_t i=0;i<tex.size();) {
@@ -99,13 +104,14 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
         if(tex[i]=='_'||tex[i]=='^') script=tex[i++];
         if(i==tex.size()) break;
         ImFont* font=italic;
-        std::string word;
+        std::string word;bool nested=false,bar=false;
         if(tex[i]=='\\') {
             size_t a=++i;
             while(i<tex.size() && isalpha((unsigned char)tex[i])) ++i;
             auto cmd=tex.substr(a,i-a);
-            if(cmd=="mathbb" || cmd=="mathrm") font=cmd=="mathbb"?blackboard:roman;
+            if(cmd=="mathbb" || cmd=="mathrm" || cmd=="operatorname" || cmd=="mathcal") font=cmd=="mathbb"?blackboard:cmd=="mathcal"?italic:roman;
             else if(cmd.empty() && i<tex.size() && (tex[i]=='{'||tex[i]=='}')){word+=tex[i++];font=roman;}
+            else if(cmd=="bar"||cmd=="overline"){bar=true;}
             else if(cmd=="to"||cmd=="rightarrow"){word="\xe2\x86\x92";font=roman;}
             else if(cmd=="mapsto"){word="\xe2\x86\xa6";font=roman;}
             else if(cmd=="sim"){word="\xe2\x88\xbc";font=roman;}
@@ -117,6 +123,7 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
             else if(cmd=="iota") word="\xce\xb9";
             else if(cmd=="alpha") word="\xce\xb1";
             else if(cmd=="beta") word="\xce\xb2";
+            else if(cmd=="eta") word="\xce\xb7";
             else if(cmd=="ker" || cmd=="coker" || cmd=="im") {word=cmd+" ";font=roman;}
             else if(!cmd.empty()){
                 static const std::map<std::string,std::string> symbols={
@@ -125,7 +132,7 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
                     {"leftarrow","←"},{"sqcup","⊔"},{"coprod","∐"},{"oplus","⊕"},{"otimes","⊗"},{"cap","∩"},{"cup","∪"},{"ne","≠"},
                     {"le","≤"},{"ge","≥"},{"cdot","⋅"},{"infty","∞"},{"ldots","…"},{"cdots","⋯"},
                     {"delta","δ"},{"epsilon","ε"},{"lambda","λ"},{"psi","ψ"},{"gamma","γ"},{"Gamma","Γ"},{"sigma","σ"},
-                    {"theta","θ"},{"rho","ρ"},{"mu","μ"},{"land","∧"},{"lor","∨"},{"neg","¬"},{"emptyset","∅"},{"varnothing","∅"}
+                    {"theta","θ"},{"rho","ρ"},{"mu","μ"},{"tau","τ"},{"Lambda","Λ"},{"odot","⊙"},{"wedge","∧"},{"bigwedge","⋀"},{"land","∧"},{"lor","∨"},{"neg","¬"},{"emptyset","∅"},{"varnothing","∅"}
                 };
                 if(auto it=symbols.find(cmd);it!=symbols.end()){word=it->second;font=reader;}
                 else word=cmd;
@@ -133,9 +140,15 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
         }
         if(word.empty() && i<tex.size()) {
             if(tex[i]=='{') {
-                size_t end=std::min(tex.find('}',i),tex.size());
+                // Keep grouped scripts such as M^{\otimes 2} intact.
+                size_t end=i+1;int depth=1;
+                for(;end<tex.size();++end){
+                    if(tex[end]=='{')++depth;
+                    if(tex[end]=='}'&&!--depth)break;
+                }
                 word=tex.substr(i+1,end-i-1);
-                i=end+1;
+                nested=word.find('\\')!=std::string::npos;
+                i=end<tex.size()?end+1:end;
             } else {
                 word+=tex[i++];
                 while(i<tex.size() && (tex[i]&0xc0)==0x80) word+=tex[i++];
@@ -151,10 +164,16 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
             px*=.72f*font->FontSize/std::max(1.f,cap->Y1-cap->Y0);
             shift+=px*(.5f-(cap->Y0+cap->Y1)/2/font->FontSize);
         }
-        runs.push_back({font,px,x,shift,word});
-        x+=font->CalcTextSizeA(px,FLT_MAX,0,word.c_str()).x;
+        float width=nested?label(nullptr,{},px,color,word):font->CalcTextSizeA(px,FLT_MAX,0,word.c_str()).x;
+        runs.push_back({font,px,x,shift,width,word,nested,bar});
+        x+=width;
     }
-    if(dl) for(auto& run:runs) dl->AddText(run.font,run.size,{center.x-x*.5f+run.x,center.y+run.y-run.size*.5f},color,run.value.c_str());
+    if(dl) for(auto& run:runs){
+        float left=center.x-x*.5f+run.x,y=center.y+run.y;
+        if(run.nested)label(dl,{left+run.width*.5f,y},run.size,color,run.value);
+        else dl->AddText(run.font,run.size,{left,y-run.size*.5f},color,run.value.c_str());
+        if(run.bar && run.width>0)dl->AddLine({left,y-run.size*.43f},{left+run.width,y-run.size*.43f},color);
+    }
     return x;
 }
 

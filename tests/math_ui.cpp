@@ -746,7 +746,17 @@ struct SandboxTest {
         auto& atlas=s.atlas;
         assert(atlas.open && s.layout==3 && !s.active.empty());
         assert(s.views[1].mode==MathDocument::Proof && s.views[3].mode==MathDocument::Proof&&s.views[3].reading==StudyAtlas::Formulae&&s.views[0].mode==MathDocument::Ribbons&&s.views[2].mode==MathDocument::Diagram);
-        assert(atlas.cards.size()==122);
+        const int legacyCards=int(std::count_if(atlas.cards.begin(),atlas.cards.end(),[](const auto& c){return !c.supplemental;}));
+        assert(legacyCards==122);
+        std::set<std::string> ids;
+        for(auto& c:atlas.cards){assert(ids.insert(c.id).second);if(c.supplemental)assert(c.code.empty());}
+        for(auto id:{"VIII.1.1","VIII.1.2a","VIII.1.2b","VIII.1.3","VIII.1.4a","VIII.1.4b","VIII.1.5a","VIII.1.5b"})assert(ids.contains(id));
+        for(auto id:{"VIII.2.1","VIII.2.2a","VIII.2.2b","VIII.2.2c","VIII.2.2d","VIII.2.3a","VIII.2.3b","VIII.2.4",
+                     "VIII.3.1","VIII.3.2","VIII.3.3a","VIII.3.3b","VIII.4.1","VIII.4.2a","VIII.4.2b","VIII.4.2c","VIII.4.3","VIII.4.4"})assert(ids.contains(id));
+        assert(atlas.cards.size()==size_t(legacyCards+26));
+        auto chapter=[&](const std::string& id){auto it=std::find_if(atlas.cards.begin(),atlas.cards.end(),[&](auto& c){return c.id==id;});assert(it!=atlas.cards.end());return atlas.chapterOf(*it);};
+        assert(chapter("I.1.1")==chapter("VIII.1.1")&&chapter("VIII.1.1")!=chapter("VIII.2.1"));
+        assert(chapter("VIII.2.1")==chapter("VIII.3.1")&&chapter("VIII.3.1")==chapter("VIII.4.1"));
         assert(atlas.dictionary.size()>=97);
         for(auto& d:atlas.dictionary){
             assert(!d.name.empty()&&!d.body.empty()&&!d.first.empty());
@@ -767,6 +777,7 @@ struct SandboxTest {
         assert(!s.views[0].whole&&s.views[2].decorated);
         s.nodeTex[1]="S_1";
         int generalSteps=0,exampleCards=0,exampleSteps=0;
+        int legacyGeneralSteps=0,legacyExampleCards=0,legacyExampleSteps=0;
         for(int i=0;i<int(atlas.cards.size());i++) {
             atlas.current=i;
             auto& card=atlas.cards[i];
@@ -783,14 +794,15 @@ struct SandboxTest {
             for(int j=0;j<int(card.steps.size());++j) {
                 card.step=j;
                 frame(s);
-                ++generalSteps;
+                ++generalSteps;if(!card.supplemental)++legacyGeneralSteps;
+                if(card.supplemental)assert(s.bindings.size()==card.steps.size());
                 if(!s.bindings.empty()){assert(s.bindings.size()==card.steps.size()); for(int k:s.bindings[j].arrows)assert(s.edges.contains(k));}
                 assert(MathNotation::formulae.contains(card.frames[j]));
                 assert(s.lastStep==j && s.active==card.id);
                 assert(s.w.objects.contains(s.object));
                 if(s.arrow)assert(s.w.arrows.contains(s.arrow));
             }
-            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));}
+            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));assert(restored.doc.categories==s.categories);if(card.supplemental)assert(restored.lean.empty());}
             catch(const std::exception& e){std::fprintf(stderr,"Save roundtrip %s: %s\n",card.id.c_str(),e.what());throw;}
             auto& view=s.views[0];
             view.whole=true;frame(s);
@@ -831,17 +843,19 @@ struct SandboxTest {
                 s.toggleEnds(6);assert(s.hidden(9)&&s.hidden(10));
                 s.toggleEnds(6);assert(!s.hidden(9)&&!s.hidden(10));
             }
+            if(card.supplemental)assert(StudyAtlas::hasExample(card));
             if(!StudyAtlas::hasExample(card))continue;
-            card.example=true;++exampleCards;
+            card.example=true;++exampleCards;if(!card.supplemental)++legacyExampleCards;
             for(int j=0;j<int(card.steps.size());++j){
-                card.step=j;frame(s);++exampleSteps;
+                card.step=j;frame(s);++exampleSteps;if(!card.supplemental)++legacyExampleSteps;
+                if(card.supplemental)assert(s.bindings.size()==card.steps.size());
                 if(!s.bindings.empty()){
                     assert(s.bindings.size()==card.steps.size());
                     for(int k:s.bindings[j].arrows)assert(s.edges.contains(k));
-                    assert(s.bindings[j].status(s.w)!=AtlasSemantics::Evidence::Unchecked);
+                    if(!card.supplemental)assert(s.bindings[j].status(s.w)!=AtlasSemantics::Evidence::Unchecked);
                 }
             }
-            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));}
+            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));assert(restored.doc.categories==s.categories);if(card.supplemental)assert(restored.lean.empty());}
             catch(const std::exception& e){std::fprintf(stderr,"Save roundtrip example %s: %s\n",card.id.c_str(),e.what());throw;}
             s.views[0].whole=true;frame(s);s.views[0].whole=false;
             assert(s.views[2].mode==MathDocument::Diagram);
@@ -890,8 +904,9 @@ struct SandboxTest {
             card.example=false;frame(s);
         }
         atlas.current=0;frame(s);
-        assert(atlas.cards.size()==122&&generalSteps==340&&exampleCards>=90);
-        std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
+        assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
+        assert(atlas.cards.size()==148&&generalSteps>=legacyGeneralSteps+26&&exampleCards==legacyExampleCards+26&&exampleSteps>=legacyExampleSteps+26);
+        std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
         atlas.open=false;frame(s);
         assert(s.active.empty() && s.w.objects.size()==2 && s.windows.size()==1);
@@ -907,8 +922,9 @@ struct SandboxTest {
         assert(s.w.objects.size()==4);
         frame(s);
         atlas.open=true;frame(s);
-        assert(atlas.cards.size()==122&&generalSteps==340&&exampleCards>=90);
-        std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
+        assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
+        assert(atlas.cards.size()==148&&generalSteps>=legacyGeneralSteps+26&&exampleCards==legacyExampleCards+26&&exampleSteps>=legacyExampleSteps+26);
+        std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
     }
 };
@@ -921,6 +937,18 @@ int main() {
     io.DisplaySize={1350,800};
     MathNotation::fonts();
     assert(MathNotation::formulae.size()>=600);
+    for(auto& [key,index]:MathNotation::formulae)assert(io.Fonts->GetCustomRectByIndex(index)->IsPacked());
+    for(auto catalog:{"FoundationNotation.tsv","TensorNotation.tsv"}){
+        std::ifstream in(MathNotation::data()/catalog);
+        assert(in);
+        std::string key;size_t keys=0;
+        while(std::getline(in,key)){
+            if(!key.empty()&&key.back()=='\r')key.pop_back();
+            if(key.empty())continue;
+            assert(MathNotation::formulae.contains(key));++keys;
+        }
+        assert(keys>0);
+    }
     testTabs();
     MathSandbox first, second;
     auto frame=[&](MathSandbox& s){

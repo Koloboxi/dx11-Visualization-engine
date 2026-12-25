@@ -398,3 +398,21 @@ Compatible families of arrows can generate a unique mediating map, checked
 when represented by finite maps. Right-click a typed map to create its graph
 object and the two projections and inclusion into the carrier product.
 Real-valued graph objects can be rendered as their actual sampled graph.
+
+
+### Sets, categories and algebra supplements
+The Study Atlas groups I and VIII.1 under sets and categories, and VIII.2–4
+under tensors, base change and graded algebra. The 26 additional cards each
+have editable general diagrams and examples, with finite typed constructions
+when the bounded carrier is available and explicit symbolic evidence otherwise.
+Use Example inputs to change the tensor rank, prime field, degree or cyclic
+orders where offered; Rebuild is undoable. Save the complete edited supplement
+through Scenes. The added Tor construction illustrates the cyclic integral
+case, not an arbitrary module solver.
+
+Supplementary metadata and definitions are independent of Lean; the original
+formalized catalogue and Formulae.bin remain untouched.
+`python Data/Math/typeset.py --supplement-only` bakes only missing formula
+masks, including authored diagram labels, into FoundationFormulae.bin and
+the bounded TensorFormulae cache parts. New cards explicitly state Lean
+formalization is absent.

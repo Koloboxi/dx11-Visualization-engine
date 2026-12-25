@@ -1,6 +1,8 @@
 ﻿#pragma once
 #include "../MathSceneIO.h"
 #include "../AnalysisAtlas.h"
+#include "../FoundationAtlas.h"
+#include "../TensorAtlas.h"
 #include "CategoryPanel.h"
 #include "PropertiesPanel.h"
 #include "../FiniteDiagram.h"
@@ -152,6 +154,7 @@ struct MathDocument {
     std::vector<AtlasMapEdits::Batch> undoTables,redoTables;
     Str tableMessage;
     AnalysisAtlas::Inputs analysisInputs;
+    TensorAtlas::Inputs tensorInputs;
     AnalysisLab::State analysisLab;
     int exampleOrder=0,exampleDivisor=0; // zero denotes the authored defaults
     int lastStep=-1;
@@ -261,7 +264,7 @@ class MathSandbox final : public Panel, private MathDocument {
         for(auto& [i,f]:a.w.arrows)if(!b.w.arrows.contains(i)||!f.sameState(b.w.arrows.at(i)))return true;
         auto present=[](auto value){std::erase_if(value,[](auto& p){return p.second.empty();});return value;};
         auto props=[](auto value){std::erase_if(value,[](auto& p){return p.second==0;});return value;};
-        return a.categories!=b.categories||a.analysisLab!=b.analysisLab||a.analysisInputs!=b.analysisInputs||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
+        return a.categories!=b.categories||a.analysisLab!=b.analysisLab||a.analysisInputs!=b.analysisInputs||a.tensorInputs!=b.tensorInputs||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
             present(a.names)!=present(b.names)||present(a.nodeTex)!=present(b.nodeTex)||present(a.edgeTex)!=present(b.edgeTex)||
             props(a.properties)!=props(b.properties)||a.shownBasis!=b.shownBasis||a.ownedBasis!=b.ownedBasis;
     }
@@ -323,6 +326,8 @@ class MathSandbox final : public Panel, private MathDocument {
         return false;
     }
     AnalysisAtlas::Inputs pendingAnalysis;
+    TensorAtlas::Inputs pendingTensor;
+    Point tensorInputMin{},tensorInputMax{},tensorRebuildMin{},tensorRebuildMax{};
     int pendingOrder=6,pendingDivisor=3;
     bool adjustableFiniteExample()const{
         if(!atlas.open||!atlas.card().example||!bindings.empty()||atlas.card().model=="action")return false;
@@ -331,12 +336,12 @@ class MathSandbox final : public Panel, private MathDocument {
         return c.preset=="cyclic"||c.preset=="dihedral"||c.preset=="map"||c.preset=="iso"||
             c.preset=="exact"||c.preset=="split"||c.preset=="subgroup"||c.preset=="zero";
     }
-    void rebuildExample(AnalysisAtlas::Inputs inputs,int order=0,int divisor=0){
-        if(!inputs.valid()||!atlas.open||!atlas.card().example)return;
+    void rebuildExample(AnalysisAtlas::Inputs inputs,int order=0,int divisor=0,TensorAtlas::Inputs tensor={}){
+        if(!inputs.valid()||!tensor.valid()||!atlas.open||!atlas.card().example)return;
         auto& self=static_cast<MathDocument&>(*this);
         auto previous=self;
         self=MathDocument{};
-        self.analysisInputs=inputs;self.exampleOrder=order;self.exampleDivisor=divisor;
+        self.analysisInputs=inputs;self.tensorInputs=tensor;self.exampleOrder=order;self.exampleDivisor=divisor;
         construct();
         self.layout=previous.layout;self.ratio=previous.ratio;
         for(int i=0;i<4;i++){
@@ -359,11 +364,18 @@ class MathSandbox final : public Panel, private MathDocument {
     void applyAnalysisInputs(const AnalysisAtlas::Inputs& inputs){
         if(atlas.open&&AnalysisAtlas::supported(atlas.card().id))rebuildExample(inputs);
     }
+    static void toolbarSameLine(float width){
+        const float right=ImGui::GetCursorScreenPos().x+ImGui::GetContentRegionAvail().x;
+        if(ImGui::GetItemRectMax().x+ImGui::GetStyle().ItemSpacing.x+width<=right)
+            ImGui::SameLine();
+    }
     void exampleInputs(){
         if(!atlas.open||!atlas.card().example)return;
-        if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();
-        if(ImGui::Button("Example inputs")){
-            pendingAnalysis=analysisInputs;
+        toolbarSameLine(135);
+        bool showInputs=ImGui::Button("Example inputs");
+        tensorInputMin=ImGui::GetItemRectMin();tensorInputMax=ImGui::GetItemRectMax();
+        if(showInputs){
+            pendingAnalysis=analysisInputs;pendingTensor=tensorInputs;
             pendingOrder=exampleOrder?exampleOrder:atlas.card().preset=="dihedral"&&atlas.card().id=="II.2.1"?3:6;
             pendingDivisor=exampleDivisor?exampleDivisor:3;
             ImGui::OpenPopup("atlas-inputs");
@@ -394,6 +406,27 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
                 ImGui::EndDisabled();
                 ImGui::SameLine();if(ImGui::Button("Defaults"))p=AnalysisAtlas::Inputs{};
+            }else if(TensorAtlas::supported(atlas.card().id)){
+                const auto& id=atlas.card().id;auto& p=pendingTensor;
+                ImGui::TextWrapped("Concrete editable modules and maps. A carrier outside the finite budget remains symbolic; no finite certificate is inferred.");
+                if(TensorAtlas::cyclic(id)){
+                    ImGui::SliderInt("Order m",&p.m,2,12);ImGui::SliderInt("Order n",&p.n,2,12);
+                }else if(id=="VIII.3.1"){
+                    ImGui::TextUnformatted("Row and column modules over the matrix ring M2(F2). Edit the actual tables in the construction.");
+                }else{
+                    if(TensorAtlas::integerBasis(id))ImGui::Checkbox("Free integer modules (Z)",&p.integral);else p.integral=false;
+                    ImGui::BeginDisabled(p.integral);int prime=p.prime==2?0:1;
+                    if(ImGui::Combo("Prime field",&prime,"F2\0F3\0"))p.prime=prime+2;
+                    ImGui::EndDisabled();
+                    if(TensorAtlas::tensorInput(id))ImGui::SliderInt("First module rank",&p.rank,1,2);
+                    if(TensorAtlas::secondRank(id))ImGui::SliderInt("Second module rank",&p.otherRank,1,2);
+                    if(TensorAtlas::degreeInput(id))ImGui::SliderInt("Power degree",&p.degree,1,3);
+                }
+                ImGui::TextWrapped("Rebuild replaces this example's graph. Undo restores its previous edited construction.");
+                ImGui::BeginDisabled(!p.valid());bool rebuildTensor=ImGui::Button("Rebuild example");
+                tensorRebuildMin=ImGui::GetItemRectMin();tensorRebuildMax=ImGui::GetItemRectMax();
+                if(rebuildTensor){rebuildExample(analysisInputs,0,0,p);ImGui::CloseCurrentPopup();}
+                ImGui::EndDisabled();ImGui::SameLine();if(ImGui::Button("Defaults"))p=TensorAtlas::Inputs{};
             }else if(adjustableFiniteExample()){
                 const auto& preset=atlas.card().preset;
                 ImGui::SliderInt(preset=="dihedral"?"Polygon order":"Group order",&pendingOrder,2,preset=="dihedral"?6:12);
@@ -913,7 +946,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 tableMessage=stepTables(redo)?"OK":"Map changed; operation not applied.";
             ImGui::EndDisabled();if(!redo)ImGui::SameLine();
         }
-        if(atlas.open&&atlas.card().example&&!bindings.empty()&&std::any_of(w.arrows.begin(),w.arrows.end(),[](auto& item){return !item.second.first&&!item.second.image.empty();})){
+        if(atlas.open&&atlas.card().supplemental)ImGui::TextWrapped("Save the complete edited supplement with Scenes.");
+        if(atlas.open&&!atlas.card().supplemental&&atlas.card().example&&!bindings.empty()&&std::any_of(w.arrows.begin(),w.arrows.end(),[](auto& item){return !item.second.first&&!item.second.image.empty();})){
             ImGui::Separator();ImGui::TextDisabled("This example: original finite arrows only.");
             bool save=ImGui::Button("Save changed tables");ImGui::SameLine();bool load=ImGui::Button("Apply saved tables");
             if(save||load)try{
@@ -2621,7 +2655,11 @@ class MathSandbox final : public Panel, private MathDocument {
         const auto& preset=card.preset;
         layout=3;
         views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
-        auto authored=AnalysisAtlas::supported(card.id)?AnalysisAtlas::build(card.id,analysisInputs):AtlasSemantics::build(card.id,card.example);
+        auto foundation=FoundationAtlas::build(card.id,card.example);
+        auto authored=foundation?std::optional<AtlasSemantics::Scene>{std::move(foundation->scene)}:
+            TensorAtlas::supported(card.id)?TensorAtlas::build(card.id,card.example,tensorInputs):
+            AnalysisAtlas::supported(card.id)?AnalysisAtlas::build(card.id,analysisInputs):AtlasSemantics::build(card.id,card.example);
+        if(foundation)categories=std::move(foundation->categories);
         if(auto scene=std::move(authored)){
             w=std::move(scene->w);nodeTex=std::move(scene->nodes);edgeTex=std::move(scene->edges);
             bindings=std::move(scene->steps);attachFreeBases();select(w.objects.begin()->first);
@@ -3203,7 +3241,7 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(w.objects.empty())return;
         auto& g=w.objects.at(object);
-        if(!g.abstract())g.a=atlas.card().preset=="cyclic"?atlas.parameter():(lastStep+1)%g.size();
+        if(!g.abstract()&&g.size()>0)g.a=atlas.card().preset=="cyclic"?atlas.parameter():(lastStep+1)%g.size();
         start=ImGui::GetTime();
     }
     void notebook(bool formulas){
@@ -3802,6 +3840,8 @@ class MathSandbox final : public Panel, private MathDocument {
                     ImGui::TextWrapped("В исходной сцене: %s",b.witness.c_str());
                 }else ImGui::TextDisabled("%s",AtlasSemantics::caption(AtlasSemantics::Evidence::Unchecked));
             }
+            // The Lean reader has no evidence badge on the same row.
+            if(v.reading==StudyAtlas::Lean)ImGui::NewLine();
             ImGui::PushID(active.c_str());
             atlas.panel(v.reading);
             ImGui::PopID();
@@ -4221,21 +4261,20 @@ public:
         }
         ImGui::SameLine();tableTools();
         if(atlas.open){
-            ImGui::SameLine();
-            if(ImGui::GetContentRegionAvail().x<160)ImGui::NewLine();
+            toolbarSameLine(300);
             atlas.navigate();
             synchronize();
             exampleInputs();
         }
-        if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();sceneTools();
-        if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
+        toolbarSameLine(135);sceneTools();
+        toolbarSameLine(105);
         if(ImGui::Button("Categories"))categoryPanel.open=!categoryPanel.open;
-        if(ImGui::GetContentRegionAvail().x>88)ImGui::SameLine();
+        toolbarSameLine(88);
         if(ImGui::Button("Properties"))propertiesPanel.open=!propertiesPanel.open;
         propertiesPanel.buttonMin=ImGui::GetItemRectMin();propertiesPanel.buttonMax=ImGui::GetItemRectMax();
-        if(ImGui::GetContentRegionAvail().x>95)ImGui::SameLine();
+        toolbarSameLine(95);
         if(ImGui::Button(("Probes ("+std::to_string(elementPins.size())+")").c_str()))probesOpen=!probesOpen;
-        if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
+        toolbarSameLine(80);
         if(ImGui::Button("Analysis")){
             analysisOpen=!analysisOpen;
             if(analysisOpen&&!analysisLab.arrow){
@@ -4245,7 +4284,7 @@ public:
             }
         }
         analysisButtonMin=ImGui::GetItemRectMin();analysisButtonMax=ImGui::GetItemRectMax();
-        if(ImGui::GetContentRegionAvail().x>55)ImGui::SameLine();if(ImGui::Button("Help"))helpOpen=!helpOpen;
+        toolbarSameLine(55);if(ImGui::Button("Help"))helpOpen=!helpOpen;
         ElementProbes::prune(elementPins,w);refreshProbes();
         Point p=ImGui::GetCursorScreenPos(), size=ImGui::GetContentRegionAvail();
         bool cols=layout==1 || layout==3, rows=layout>=2;

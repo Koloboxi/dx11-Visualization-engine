@@ -1,0 +1,277 @@
+(A)\otimes_R N
+(B)\otimes_R N
+(C)\otimes_R N
+(L\otimes_R M)\otimes_R N
+(M\oplus N)\otimes_R P
+(M\oplus N)\times P
+(M\otimes_R P)\oplus(N\otimes_R P)
+(R\otimes_R M)\otimes_R N
+(\mathbb{Z}/m)\otimes(\mathbb{Z}/n)
+(\mathbb{Z}/p)\otimes_R N
+(\mathbb{Z}/p^2)\otimes_R N
+(\pi\otimes1)\tau
+(m,a,n)\mapsto(m,an)
+(m,a,n)\mapsto(ma,n)
+(p\otimes1)\tau
+(u,Av)
+(uA,v)
+-1
+-\otimes1
+-\tau
+0
+1
+10
+11
+12
+1\otimes -
+1_S
+2
+3
+4
+5
+6
+7
+8
+9
+A
+A\otimes N
+A^a
+A^a\times A^b
+A^b
+A^{a+b}
+B
+B\otimes N
+C
+C\otimes N
+L\otimes_R(M\otimes_R N)
+M
+M=R
+M=R^r
+M=T^1
+M=\mathbb{F}_2^{1\times2}
+M=\mathbb{F}_{2}^{1}
+M=\mathbb{F}_{2}^{2}
+M=\mathbb{F}_{3}^{1}
+M=\mathbb{F}_{3}^{2}
+M=\mathbb{Z}^{1}
+M=\mathbb{Z}^{2}
+M\oplus N
+M\otimes_A N
+M\otimes_R N
+M\times A\times N
+M\times M
+M\times N
+M^d
+M^{1}
+M^{2}
+M^{3}
+M^{\otimes 1}
+M^{\otimes 2}
+M^{\otimes 3}
+M^{\otimes d}
+M_2(\mathbb{F}_2)
+N
+N=\mathbb{F}_2^{2\times1}
+N=\mathbb{F}_{2}^{1}
+N=\mathbb{F}_{2}^{2}
+N=\mathbb{F}_{3}^{1}
+N=\mathbb{F}_{3}^{2}
+N=\mathbb{Z}^{1}
+N=\mathbb{Z}^{2}
+P
+P=\mathbb{F}_{2}
+P=\mathbb{F}_{3}
+R
+R=\mathbb{Z}/p^2
+R\otimes_R M
+R\otimes_R(M\otimes_R N)
+R\times M
+R\times M\times N
+S
+S\otimes_R M
+T
+T\otimes_R M
+T\otimes_S(S\otimes_R M)
+T^0=R
+T^0\times T^1
+T^1\times T^1
+T^2
+T^a(M)
+T^a(M)\times T^b(M)
+T^b(M)
+T^{a+b}(M)
+T_R(M)
+\Delta
+\Delta_{12}
+\Lambda^2 M
+\Lambda^d M
+\Lambda^{1} M
+\Lambda^{2} M
+\Lambda^{3} M
+\alpha
+\bar b
+\bar b\tau
+\bar\tau
+\beta
+\beta\alpha
+\bigoplus_{j\geq0}A^j
+\cong
+\eta
+\iota
+\mathbb{F}_2
+\mathbb{F}_{2}
+\mathbb{F}_{3}
+\mathbb{Z}
+\mathbb{Z}/1
+\mathbb{Z}/10
+\mathbb{Z}/10\otimes \mathbb{Z}/6
+\mathbb{Z}/10\times \mathbb{Z}/6
+\mathbb{Z}/11
+\mathbb{Z}/11\otimes \mathbb{Z}/6
+\mathbb{Z}/11\times \mathbb{Z}/6
+\mathbb{Z}/12
+\mathbb{Z}/12\otimes \mathbb{Z}/12
+\mathbb{Z}/12\otimes \mathbb{Z}/6
+\mathbb{Z}/12\times \mathbb{Z}/12
+\mathbb{Z}/12\times \mathbb{Z}/6
+\mathbb{Z}/2
+\mathbb{Z}/27
+\mathbb{Z}/2\otimes \mathbb{Z}/2
+\mathbb{Z}/2\otimes \mathbb{Z}/6
+\mathbb{Z}/2\times \mathbb{Z}/2
+\mathbb{Z}/2\times \mathbb{Z}/6
+\mathbb{Z}/3
+\mathbb{Z}/3\otimes \mathbb{Z}/6
+\mathbb{Z}/3\times \mathbb{Z}/6
+\mathbb{Z}/4
+\mathbb{Z}/4\otimes \mathbb{Z}/10
+\mathbb{Z}/4\otimes \mathbb{Z}/11
+\mathbb{Z}/4\otimes \mathbb{Z}/12
+\mathbb{Z}/4\otimes \mathbb{Z}/2
+\mathbb{Z}/4\otimes \mathbb{Z}/3
+\mathbb{Z}/4\otimes \mathbb{Z}/4
+\mathbb{Z}/4\otimes \mathbb{Z}/5
+\mathbb{Z}/4\otimes \mathbb{Z}/6
+\mathbb{Z}/4\otimes \mathbb{Z}/7
+\mathbb{Z}/4\otimes \mathbb{Z}/8
+\mathbb{Z}/4\otimes \mathbb{Z}/9
+\mathbb{Z}/4\times \mathbb{Z}/10
+\mathbb{Z}/4\times \mathbb{Z}/11
+\mathbb{Z}/4\times \mathbb{Z}/12
+\mathbb{Z}/4\times \mathbb{Z}/2
+\mathbb{Z}/4\times \mathbb{Z}/3
+\mathbb{Z}/4\times \mathbb{Z}/4
+\mathbb{Z}/4\times \mathbb{Z}/5
+\mathbb{Z}/4\times \mathbb{Z}/6
+\mathbb{Z}/4\times \mathbb{Z}/7
+\mathbb{Z}/4\times \mathbb{Z}/8
+\mathbb{Z}/4\times \mathbb{Z}/9
+\mathbb{Z}/5
+\mathbb{Z}/5\otimes \mathbb{Z}/6
+\mathbb{Z}/5\otimes \mathbb{Z}/7
+\mathbb{Z}/5\times \mathbb{Z}/6
+\mathbb{Z}/5\times \mathbb{Z}/7
+\mathbb{Z}/6
+\mathbb{Z}/6\otimes \mathbb{Z}/6
+\mathbb{Z}/6\otimes \mathbb{Z}/8
+\mathbb{Z}/6\times \mathbb{Z}/6
+\mathbb{Z}/6\times \mathbb{Z}/8
+\mathbb{Z}/7
+\mathbb{Z}/7\otimes \mathbb{Z}/6
+\mathbb{Z}/7\times \mathbb{Z}/6
+\mathbb{Z}/8
+\mathbb{Z}/8\otimes \mathbb{Z}/6
+\mathbb{Z}/8\times \mathbb{Z}/6
+\mathbb{Z}/9
+\mathbb{Z}/9\otimes \mathbb{Z}/6
+\mathbb{Z}/9\times \mathbb{Z}/6
+\mathbb{Z}/\gcd(m,n)
+\mathbb{Z}/m
+\mathbb{Z}/m\times\mathbb{Z}/n
+\mathbb{Z}/n
+\mathbb{Z}/p
+\mathbb{Z}/p^2
+\mathrm{Hom}_R(M,\mathrm{Hom}_R(N,P))
+\mathrm{Hom}_R(M,\mathrm{Hom}_R(N,R))
+\mathrm{Hom}_R(M,\mathrm{Res}N)
+\mathrm{Hom}_R(M\otimes_R N,P)
+\mathrm{Hom}_R(M\otimes_R N,R)
+\mathrm{Hom}_R(R,\mathrm{Res}S)
+\mathrm{Hom}_S(S\otimes_R M,N)
+\mathrm{Hom}_S(S\otimes_R R,S)
+\mathrm{Res}
+\mathrm{Res}(S\otimes_R M)
+\mathrm{Res}(S\otimes_R R)
+\mathrm{Res}(T\otimes_S S)
+\mathrm{Res}S
+\mathrm{Sym}^2 M
+\mathrm{Sym}^d M
+\mathrm{Sym}^{1}M
+\mathrm{Sym}^{2}M
+\mathrm{Sym}^{3}M
+\mathrm{Tor}_1=\mathbb{Z}/1
+\mathrm{Tor}_1=\mathbb{Z}/12
+\mathrm{Tor}_1=\mathbb{Z}/2
+\mathrm{Tor}_1=\mathbb{Z}/3
+\mathrm{Tor}_1=\mathbb{Z}/4
+\mathrm{Tor}_1=\mathbb{Z}/6
+\mathrm{Tor}_1^{\mathbb{Z}}
+\mathrm{coker}(m)
+\mathrm{coker}=\mathbb{Z}/1
+\mathrm{coker}=\mathbb{Z}/12
+\mathrm{coker}=\mathbb{Z}/2
+\mathrm{coker}=\mathbb{Z}/3
+\mathrm{coker}=\mathbb{Z}/4
+\mathrm{coker}=\mathbb{Z}/6
+\mathrm{curry}
+\mathrm{uncurry}
+\mathrm{uncurry}\circ\mathrm{curry}
+\mu
+\mu_{0,1}
+\odot
+\odot\sigma
+\pi
+\pi\otimes1
+\pi_1
+\pi_2
+\rho
+\sigma
+\sigma_{12}
+\tau
+\tau\sigma
+\tau_l
+\tau_r
+\theta
+\theta\tau
+\wedge
+\wedge\Delta
+b
+b(u,v)=uv
+b_l
+b_r
+f
+f\mapsto f(1)
+f\mapsto f(1\otimes -)
+f\mapsto(m\mapsto f(m\otimes-))
+f\otimes1
+f_{1}
+f_{2}
+f_{3}
+f_{6}
+f_{7}
+f_{8}
+g\mapsto(s\otimes m\mapsto sg(m))
+gf
+i
+m
+m\iota
+m\mapsto1\otimes m
+m\mapsto[m]_T
+p
+p\otimes1
+q
+q\otimes1
+q_S
+q_\Lambda
+r\otimes m\mapsto rm
+s\otimes r\mapsto sr g(1)
