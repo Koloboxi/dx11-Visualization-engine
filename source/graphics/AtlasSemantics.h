@@ -136,10 +136,10 @@ inline Scene associative(bool finite){
 inline Scene quotientProduct(bool finite){
     Scene s;int a,b,c,d;
     if(finite){
-        std::vector<S> large,small;
-        for(int i=0;i<6;++i)for(int j=0;j<6;++j)large.push_back("("+std::to_string(i)+","+std::to_string(j)+")");
-        for(int i=0;i<3;++i)for(int j=0;j<3;++j)small.push_back("(["+std::to_string(i)+"],["+std::to_string(j)+"])");
-        a=s.carrier("G^2",large,.12f,.50f);b=s.carrier("Q^2",small,.48f,.18f);
+        std::vector<S> ambientPairs,quotientPairs;
+        for(int i=0;i<6;++i)for(int j=0;j<6;++j)ambientPairs.push_back("("+std::to_string(i)+","+std::to_string(j)+")");
+        for(int i=0;i<3;++i)for(int j=0;j<3;++j)quotientPairs.push_back("(["+std::to_string(i)+"],["+std::to_string(j)+"])");
+        a=s.carrier("G^2",ambientPairs,.12f,.50f);b=s.carrier("Q^2",quotientPairs,.48f,.18f);
         c=s.object({Kind::Cyclic,6,1},"C_6",.48f,.82f);
         Group q{Kind::Cyclic,3,1};q.labels={"[0]","[1]","[2]"};d=s.object(q,"C_3",.87f,.50f);
     }else{

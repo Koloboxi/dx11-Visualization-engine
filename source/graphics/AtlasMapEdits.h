@@ -6,6 +6,7 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <sstream>
 
 namespace AtlasMapEdits {
@@ -72,7 +73,15 @@ inline Batch read(std::istream& in,const std::string& card,const Workspace& base
 inline std::filesystem::path file(const std::string& card){
     if(card.empty()||card.find_first_not_of("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789.#-")!=std::string::npos)
         throw std::runtime_error("Invalid atlas card");
-#ifdef _WIN32
+#if defined(_WIN32) && defined(_MSC_VER)
+    // The project's /sdl setting treats insecure-CRT warnings as errors.
+    // Read the native wide path, preserving Unicode account names.
+    wchar_t* raw=nullptr;size_t count=0;
+    auto error=_wdupenv_s(&raw,&count,L"LOCALAPPDATA");
+    std::unique_ptr<wchar_t,decltype(&std::free)> data(raw,&std::free);
+    if(error||!data||count<=1)throw std::runtime_error("Local AppData not available");
+    auto dir=std::filesystem::path(data.get());
+#elif defined(_WIN32)
     auto data=std::getenv("LOCALAPPDATA");if(!data)throw std::runtime_error("Local AppData not available");
     auto dir=std::filesystem::path(data);
 #else
