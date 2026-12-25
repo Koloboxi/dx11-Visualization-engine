@@ -150,6 +150,18 @@ struct SandboxTest {
         int d=s.w.add(direct);s.addBasis(d);
         int hidden=s.w.objects.at(d).freeBasis;
         assert(hidden&&s.hidden(hidden)&&s.w.objects.at(hidden).base=="N");
+        // Cartesian plots and free Cayley graphs may coexist in one selected
+        // subdiagram; a free-word map itself has no invented numeric plot.
+        Group real{Kind::Abstract,1,1};real.structure=Structure::Set;real.base="R";real.rank=1;real.tex="\\mathbb{R}";
+        int r=s.w.add(real),t=s.w.add(real),h=s.w.byRule(r,t,Morph::Function,{});
+        s.w.arrows.at(h).formula=RealMath::Formula("x^2");
+        assert(MapPlot::kind(s.w,inc)==MapPlot::Kind::None&&MapPlot::kind(s.w,f)==MapPlot::Kind::None);
+        assert(MapPlot::kind(s.w,h)==MapPlot::Kind::Continuous);
+        s.selectArrow(h);s.nodes={basis,symbolic,r,t};s.edges={inc,h};
+        s.views[0].whole=false;s.views[0].plotMode=MapPlot::Plot;frame(s);
+        assert(s.views[0].plottedArrows==1&&s.views[0].plottedPoints>100);
+        assert(ImGui::GetDrawData()->TotalVtxCount>3000);
+        s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows==1);
         std::puts("Free overview: actual reduced-word chart anchors and images; 6 canonical N generator links; countable silhouette; Whole and isolated rendering OK");
     }
     static void ribbonEditor(MathSandbox& s,auto& frame){
@@ -360,7 +372,15 @@ struct SandboxTest {
         assert(probe.side==2&&probe.roots.size()>=5);
         io.AddMousePosEvent(850,238);frame(s);frame(s);
         assert(probe.side==1&&std::abs(std::sin(3*probe.x)-probe.y)<1e-8);
+        s.views[0].plotMode=MapPlot::Plot;frame(s);
+        assert(s.views[0].plottedArrows==1&&s.views[0].plottedPoints>=100);
+        auto savedView=s.saveView(s.views[0]);auto loadedView=s.loadView(savedView);
+        assert(loadedView.plotMode==MapPlot::Plot&&!loadedView.plotOptions.empty());
         s.views[0].whole=true;frame(s);
+        assert(s.views[0].plottedArrows>0); // whole diagram cards are actual evaluable arrows
+        s.views[0].plotMode=MapPlot::Hybrid;frame(s);
+        assert(s.views[0].plottedArrows==1);
+        s.views[0].plotMode=MapPlot::Bands;frame(s);
         auto all=s.ribbonSlice(s.views[0]);
         assert(all.objects.size()==s.w.objects.size()&&all.arrows.size()==s.w.arrows.size());
         s.views[0].whole=false;

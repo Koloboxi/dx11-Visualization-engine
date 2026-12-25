@@ -1,0 +1,62 @@
+#include "../source/graphics/gui/MapPlot.h"
+#include <cassert>
+#include <iostream>
+
+using namespace Algebra;
+int main(){
+    Workspace w;auto number=[&](const char* base,int rank=1){
+        Group g{Algebra::Kind::Abstract,1,1};g.structure=Structure::Set;g.base=base;g.rank=rank;g.form=Form::Set;
+        return w.add(g);
+    };
+    int r=number("R"),q=number("R"),n=number("N"),z=number("Z"),l=number("Q");
+    auto fun=[&](int a,int b,const char* expression){
+        int k=w.byRule(a,b,Morph::Function,{});
+        w.arrows.at(k).formula=RealMath::Formula(expression);assert(w.arrows.at(k).formula.valid());return k;
+    };
+    int f=fun(r,q,"1/x");auto d=MapPlot::build(w,f,MapPlot::defaults(w,f));
+    assert(d.kind==MapPlot::Kind::Continuous&&d.points.size()==321&&!d.segments.empty());
+    assert(std::any_of(d.points.begin(),d.points.end(),[](auto p){return !p.valid&&std::abs(p.x)<1e-12;}));
+    for(auto [i,j]:d.segments)assert(d.points[i].x*d.points[j].x>0);
+    int jump=fun(r,q,"if(x<0.13,0,1)");
+    auto a=MapPlot::build(w,jump,MapPlot::defaults(w,jump));
+    for(auto [i,j]:a.segments)assert(a.points[i].y==a.points[j].y);
+    int seq=fun(n,r,"1/(x+1)");
+    auto b=MapPlot::build(w,seq,MapPlot::defaults(w,seq));
+    assert(b.kind==MapPlot::Kind::Natural&&b.segments.empty()&&b.points.size()==33);
+    for(auto p:b.points)assert(p.x>=0&&std::floor(p.x)==p.x&&p.valid&&std::abs(p.y-1/(p.x+1))<1e-12);
+    int fz=fun(z,r,"x^2");auto c=MapPlot::build(w,fz,MapPlot::defaults(w,fz));
+    assert(c.kind==MapPlot::Kind::Integer&&c.segments.empty());
+    for(auto p:c.points)assert(std::floor(p.x)==p.x);
+    int fq=fun(l,r,"x");auto e=MapPlot::build(w,fq,MapPlot::defaults(w,fq));
+    assert(e.kind==MapPlot::Kind::Rational&&e.segments.empty()&&e.points.size()>20);
+    assert(std::any_of(e.points.begin(),e.points.end(),[](auto p){return p.x!=std::floor(p.x);}));
+    int v=number("Z",2),u=number("Z",3);int k=w.byRule(v,u,Morph::Module,{{2,1,-1},{3,0,4}});
+    auto opts=MapPlot::defaults(w,k);opts.xCoordinate=1;opts.yCoordinate=2;opts.slice=2;
+    auto multi=MapPlot::build(w,k,opts);assert(multi.kind==MapPlot::Kind::Coordinate&&multi.segments.empty());
+    for(auto& p:multi.points)assert(p.valid&&p.input.size()==2&&p.output.size()==3&&p.input[0]==2&&p.y==4*p.x-2);
+    opts.scatter=true;auto cloud=MapPlot::build(w,k,opts);
+    assert(cloud.points.size()==multi.points.size()*7&&cloud.segments.empty());
+    int ca=w.add({Algebra::Kind::Cyclic,6,1}),cb=w.add({Algebra::Kind::Cyclic,3,1});
+    int h=w.link(ca,cb,{0,1,2,0,1,2});
+    auto finite=MapPlot::build(w,h,MapPlot::defaults(w,h));
+    assert(finite.kind==MapPlot::Kind::Finite&&finite.points.size()==6&&finite.segments.empty());
+    for(auto& p:finite.points)assert(p.valid&&p.y==int(p.x)%3);
+    int unchecked=w.byRule(r,q,Morph::Function,{});
+    assert(MapPlot::kind(w,unchecked)==MapPlot::Kind::None);
+    int symbolic=w.byRule(r,q,Morph::Formal,{},{"f(x)"});
+    assert(MapPlot::kind(w,symbolic)==MapPlot::Kind::None);
+    auto c2=w.combine(seq,jump);assert(MapPlot::kind(w,c2)==MapPlot::Kind::Natural);
+    auto comp=MapPlot::build(w,c2,MapPlot::defaults(w,c2));
+    for(auto p:comp.points)assert(p.valid&&p.y==(*w.evaluateReal(c2,p.x)));
+    Group g{Algebra::Kind::Abstract,1,1};g.form=Form::Interval;g.structure=Structure::Set;g.base="R";g.rank=1;g.lo=-1;g.hi=1;g.tex="(-1,1]";
+    int i=w.add(g),inc=fun(i,q,"x");auto part=MapPlot::build(w,inc,MapPlot::defaults(w,inc));
+    assert(part.points.front().x==-1&&!part.points.front().valid&&part.points.back().valid);
+    std::vector<MapPlot::Box> blocked={{-250,120,130,45},{0,-150,130,45},{250,120,130,45}};
+    auto cards=MapPlot::place(800,420,{{f,-250,120,0,-150},{seq,0,-150,250,120},{jump,-250,120,250,120}},blocked,f);
+    assert(!cards.empty()&&cards.front().id==f);
+    for(auto card:cards){
+        for(auto obstacle:blocked)assert(!MapPlot::overlaps(card.box,obstacle));
+        blocked.push_back(card.box);
+    }
+    std::cout<<"Map plot: undefined endpoints, discontinuous curves, natural/integer/rational/finite/coordinate samples, composition and card collision checks OK\n";
+}

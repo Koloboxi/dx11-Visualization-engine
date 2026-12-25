@@ -2,6 +2,7 @@
 #include "../Algebra.h"
 #include "StudyVisual.h"
 #include "FreeCayley.h"
+#include "MapPlot.h"
 #include <set>
 
 namespace RibbonVisual {
@@ -154,6 +155,7 @@ struct Strip {
     std::vector<Map> values;
     Map coordinates;
     std::vector<std::pair<float,int>> rows;
+    std::set<int> sampleWitnesses; // exact evaluated images, not additional grid cells
     bool freeGraph=false,symbolicGraph=false,schematicGraph=false;
     float graphWidth=0;
     FreeCayley::Preview freePreview;
@@ -624,7 +626,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 }
             }else if(a.numeric!=NumberDomain::None){
                 numericalRow(c,view,a,id,width,hh);
-            }else if((whole||!single)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
+            }else if((whole||!single||view.plotMode==MapPlot::Hybrid)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
                 moduleRows(c,view,a,id,g,width,hh);
             }
             for(int i=0;i<int(a.cells.size());i++){
@@ -647,8 +649,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 auto y=f.relation==Relation::Inclusion?std::optional<double>(x):w.evaluateReal(k,x);if(!y||std::abs((*y-b.numericalCenter)/b.numericalStep)>3.7)continue;
                 if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
                 float px=b.x+float((*y-b.numericalCenter)/b.numericalStep)*b.pitch;
-                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,b.y-10,1});
-                if(c.hit(px,b.y-10,b.pitch*.25f,8)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
+                float wy=b.y-hh-10;
+                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,wy,1});
+                b.sampleWitnesses.insert(int(b.cells.size()-1));
+                if(c.hit(px,wy,std::min(5.f,b.pitch*.25f),7)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
             }
         }
         if(w.objects.at(f.to).form==Form::Interval&&!a.samples.empty()&&(w.realMap(k)||f.relation==Relation::Inclusion)){
@@ -660,8 +664,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
                 if(b.samples.size()>=24)break;
                 float px=b.x+float((*y-target.lo)/std::max(1e-12,target.hi-target.lo)-.5)*6*b.pitch;
-                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,b.y-10,1});
-                if(c.hit(px,b.y-10,b.pitch*.25f,8)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
+                float wy=b.y-hh-10;
+                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,wy,1});
+                b.sampleWitnesses.insert(int(b.cells.size()-1));
+                if(c.hit(px,wy,std::min(5.f,b.pitch*.25f),7)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
             }
         }
         if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree&&!b.freeGraph){
@@ -727,6 +733,57 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         }
         flows.push_back(std::move(next));
     }
+    // Projection cards live in unused diagram space, while source and
+    // target strips remain the real graph nodes and retain existing flows.
+    struct GraphCard {MapPlot::Position pos;MapPlot::Data data;};
+    std::vector<GraphCard> graphCards;
+    if(view.plotMode!=MapPlot::Bands){
+        std::vector<MapPlot::Box> blocked;
+        for(auto& [id,a]:strips){
+            if(a.freeGraph){blocked.push_back({a.x,a.y,a.graphWidth+12,2*a.half+40});continue;}
+            // The samples' bounds already include row displacement;
+            // don't add the full stack half-height to every displaced cell.
+            float xmin=a.x-24,xmax=a.x+24,ymin=a.y-a.half-24,ymax=a.y+a.half+15;
+            for(int j=0;j<int(a.cells.size());j++){
+                auto p=a.pos(j);float rx=a.sampleWitnesses.contains(j)?5.f:std::min(40.f,a.pitch*.5f);
+                float ry=a.sampleWitnesses.contains(j)?15.f:hh;
+                xmin=std::min(xmin,p.x-rx);xmax=std::max(xmax,p.x+rx);
+                ymin=std::min(ymin,p.y-ry);ymax=std::max(ymax,p.y+ry);
+            }
+            blocked.push_back({(xmin+xmax)*.5f,(ymin+ymax)*.5f,xmax-xmin,ymax-ymin});
+        }
+        std::vector<MapPlot::Candidate> candidates;
+        for(int id:s.arrows)if(MapPlot::kind(w,id)!=MapPlot::Kind::None){
+            auto& f=w.arrows.at(id);auto& a=strips.at(f.from);auto& b=strips.at(loop?0:f.to);
+            candidates.push_back({id,a.x,a.y,b.x,b.y});
+        }
+        if(view.plotMode==MapPlot::Hybrid&&candidates.size()>1){
+            auto found=std::find_if(candidates.begin(),candidates.end(),[&](auto& p){return p.id==selectedMap;});
+            auto one=found==candidates.end()?candidates.front():*found;candidates={one};
+        }
+        for(auto pos:MapPlot::place(c.width,c.height,std::move(candidates),std::move(blocked),selectedMap)){
+            auto& o=view.plotOptions.try_emplace(pos.id,MapPlot::defaults(w,pos.id)).first->second;
+            auto data=MapPlot::build(w,pos.id,o);
+            if(c.hit(pos.box.x,pos.box.y,pos.box.w*.5f,pos.box.h*.5f)){
+                hover=-1;index=-1;
+                // When a plotted probe also occurs on the displayed source
+                // strip, route the normal image/preimage trace from that
+                // exact element; never highlight a different sampled value.
+                auto hit=MapPlot::nearest(data,pos.box,c.mouse.x,c.mouse.y,12/std::max(.3f,c.z));
+                if(hit){
+                    auto& f=w.arrows.at(pos.id);auto& a=strips.at(f.from);auto& q=data.points[*hit];
+                    for(int j=0;j<int(a.cells.size());j++){
+                        bool match=!q.input.empty()&&j<int(a.values.size())&&a.values[j]==q.input;
+                        if(q.input.empty()&&j<int(a.samples.size()))match=std::abs(a.samples[j]-q.x)<=1e-10*(1+std::abs(q.x));
+                        if(!a.values.size()&&!q.input.empty()&&!w.objects.at(f.from).abstract())match=q.input==Map{j};
+                        if(match){hover=f.from;index=j;break;}
+                    }
+                }
+            }
+            view.plottedPoints+=int(data.points.size());graphCards.push_back({pos,std::move(data)});
+        }
+        view.plottedArrows=int(graphCards.size());
+    }
     auto lit=trace(w,flows,{hover,index},loop);
     std::map<Cell,C> colors;
     struct Label {float x,y;int id;bool hom;};
@@ -757,7 +814,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         if(arch)y+=lift*.75f+dir*hh;
         else x+=lane*56;
         C col=i==selectedMap?gold:muted;
-        if(flow.paths.empty()){
+        bool cardOnly=view.plotMode==MapPlot::Plot&&std::any_of(graphCards.begin(),graphCards.end(),[&](auto& a){return a.pos.id==i;});
+        if(flow.paths.empty()&&!cardOnly){
             float u=a.x+lane*45,v=b.x+lane*45;
             if(src==dst){u-=17;v+=17;}
             float p=a.y+dir*a.half,q=b.y+(arch?dir:-dir)*b.half;
@@ -776,11 +834,13 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             int strength=lit.beams[{i,j}];
             if(projection||path.color==gold)colors[u]=path.color;
             colors[v]=projection?path.color:mint;
+            if(cardOnly&&!strength)continue; // keep exact hover traversal, omit the unselected beam bundle
             float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
             if((a.freeGraph&&!a.generatorPorts[path.from])||(b.freeGraph&&!b.generatorPorts[path.to]))width=std::min(2.5f,width);
             auto p=a.pos(path.from),q=b.pos(path.to);
-            if(!a.freeGraph){p.x+=lane*width*2;p.y+=dir*hh;}
-            if(!b.freeGraph){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
+            if(!a.freeGraph&&!a.sampleWitnesses.contains(path.from)){p.x+=lane*width*2;p.y+=dir*hh;}
+            if(!b.freeGraph&&!b.sampleWitnesses.contains(path.to)){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
+            if(a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,7.f);
             auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
             if(arch){
                 float dx=src==dst?32.f:0;
@@ -798,7 +858,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 text(left+56,y,"x\\mapsto "+term,c.width*.4f,white,19);
             }
         }
-        labels.push_back({x,y,i,hom});
+        if(!cardOnly)labels.push_back({x,y,i,hom});
     }
     for(auto [x,y,i,hom]:labels){
         auto& f=w.arrows.at(i);
@@ -860,11 +920,24 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             text(a.x,a.y-a.half-14,name(real),labelWidth,head,17);
         }
         for(auto [y,j]:a.rows)text(a.x-3.5f*a.pitch,y,"e_{"+std::to_string(j)+"}",a.pitch,muted,15);
+        bool witnessLabel=false;
         for(int i=0;i<int(a.cells.size());++i){
             Cell cell{id,i};
             int strength=lit.intensity[cell];
             C col=strength?gold:colors.contains(cell)?colors.at(cell):tint(real);
             auto p=a.pos(i);
+            if(a.sampleWitnesses.contains(i)){
+                float radius=std::max(2.f,c.z*(strength?4.f:2.8f));
+                c.dl->AddCircleFilled(c.at(p.x,p.y),radius,fade(col,strength?255:190),12);
+                bool direct=id==hover&&i==index;
+                if(direct||strength&&!witnessLabel&&hover!=id){
+                    witnessLabel=true;
+                    float labelWidth=std::max(44.f,MathNotation::label(nullptr,{},13,white,a.cells[i])+10);
+                    c.box(p.x,p.y-13,labelWidth/2,8,IM_COL32(19,24,36,247),fade(col,160));
+                    text(p.x,p.y-13,a.cells[i],labelWidth-8,white,13);
+                }
+                continue;
+            }
             c.box(p.x,p.y,a.pitch*.47f,hh,fade(col,int((strength?80*strength:42)*p.alpha)),
                 fade(col,int((strength?127*strength:190)*p.alpha)));
             text(p.x,p.y,a.cells[i],a.pitch*.87f,fade(white,int(p.alpha*255)),single?18.f:15.f);
@@ -872,6 +945,21 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         if(w.objects.at(real).form==Form::Interval){
             c.dl->AddLine(c.at(a.at(0),a.y+hh+3),c.at(a.at(int(a.cells.size())-1),a.y+hh+3),head);
         }
+    }
+    for(auto& item:graphCards){
+        auto id=item.pos.id;auto& b=item.pos.box;auto& f=w.arrows.at(id);
+        auto& from=strips.at(f.from);auto& to=strips.at(loop?0:f.to);
+        // Colored association lines are not extra morphisms; the actual
+        // flow remains drawn between its original source/target strips.
+        auto anchor=[&](float x,float y){
+            float dx=x-b.x,dy=y-b.y;
+            float t=1/std::max({std::abs(dx)/(b.w*.5f),std::abs(dy)/(b.h*.5f),1.f});
+            return c.at(b.x+t*dx,b.y+t*dy);
+        };
+        c.dl->AddLine(c.at(from.x,from.y),anchor(from.x,from.y),fade(blue,95),1.2f*c.z);
+        c.dl->AddLine(c.at(to.x,to.y),anchor(to.x,to.y),fade(mint,95),1.2f*c.z);
+        MapPlot::draw(c,w,item.data,b,name(f.from),name(f.to),edge(id),id==selectedMap);
+        if(c.hit(b.x,b.y,b.w*.5f,b.h*.5f)&&ImGui::IsMouseClicked(0))pickMap(id);
     }
 }
 }

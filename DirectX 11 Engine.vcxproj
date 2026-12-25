@@ -270,6 +270,7 @@
     <ClInclude Include="source\graphics\gui\Panel.h" />
     <ClInclude Include="source\graphics\gui\MathSandbox.h" />
     <ClInclude Include="source\graphics\gui\RibbonDiagram.h" />
+    <ClInclude Include="source\graphics\gui\MapPlot.h" />
     <ClInclude Include="source\graphics\RealFormula.h" />
     <ClInclude Include="source\graphics\gui\FreeCayley.h" />
     <ClInclude Include="source\graphics\gui\MathNotation.h" />

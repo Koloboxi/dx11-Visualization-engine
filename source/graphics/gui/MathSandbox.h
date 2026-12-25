@@ -4,6 +4,7 @@
 #include "Panel.h"
 #include "StudyAtlas.h"
 #include "FreeCayley.h"
+#include "MapPlot.h"
 #include "RibbonDiagram.h"
 #include "../imgui/imgui_stdlib.h"
 #include "../imgui/imgui.h"
@@ -50,6 +51,10 @@ struct MathDocument {
         bool rowHover=false;
         float rangeRadius=0,rangeCenter=0,epsilon=.24f;
         RibbonVisual::Probe probe;
+        int plotMode=MapPlot::Bands;
+        std::map<int,MapPlot::Options> plotOptions;
+        int plottedArrows=0;
+        int plottedPoints=0;
     };
     Algebra::Workspace w;
     int object = 1, arrow = 1, target = 2;
@@ -239,12 +244,12 @@ class MathSandbox final : public Panel, private MathDocument {
             self.views[i]=previous.views[i];
             auto& v=self.views[i];
             v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
-            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
             v.epsilon=float(inputs.epsilon);
         }
         for(auto& [id,v]:windows){
             v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
-            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
             v.epsilon=float(inputs.epsilon);
         }
         // Re-select the current proof step on the rebuilt graph.
@@ -2871,7 +2876,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 v.editPending=false;v.pending.reset();v.source=v.dragging=v.pressedNode=v.binding=v.editing=0;v.boxing=false;v.error.clear();
                 v.previousNodes.clear();v.previousEdges.clear();
             };
-            for(auto& [id,view]:windows){resetGesture(view);view.scroll.clear();view.prefixes.clear();}
+            for(auto& [id,view]:windows){resetGesture(view);view.scroll.clear();view.prefixes.clear();view.plotOptions.clear();}
             // Match by mode, since the atlas and workspace have different layouts.
             std::set<int> used;
             for(auto& v:views){
@@ -2881,7 +2886,7 @@ class MathSandbox final : public Panel, private MathDocument {
                     auto& old=previous.views[j];
                     if(old.mode!=v.mode||used.contains(j))continue;
                     used.insert(j);
-                    v.whole=old.whole;v.expandInclusions=old.expandInclusions;
+                    v.whole=old.whole;v.expandInclusions=old.expandInclusions;v.plotMode=old.plotMode;
                     v.decorated=old.decorated;v.product=old.product;v.length=old.length;
                     v.zoom=old.zoom;v.pan=old.pan;v.yaw=old.yaw;v.tilt=old.tilt;
                     v.rangeRadius=old.rangeRadius;v.rangeCenter=old.rangeCenter;
@@ -2981,6 +2986,48 @@ class MathSandbox final : public Panel, private MathDocument {
     bool ribbonTools(View& v,RibbonVisual::Slice& scope){
         ImGui::Checkbox("Whole diagram",&v.whole);
         scope=ribbonSlice(v);
+        if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
+        ImGui::SetNextItemWidth(116);
+        ImGui::Combo("##ribbonProjection",&v.plotMode,"Bands\0Plot\0Hybrid\0");
+        if(v.plotMode!=MapPlot::Bands){
+            int id=arrow&&scope.arrows.contains(arrow)&&MapPlot::kind(w,arrow)!=MapPlot::Kind::None?arrow:0;
+            if(!id)for(int k:scope.arrows)if(MapPlot::kind(w,k)!=MapPlot::Kind::None){id=k;break;}
+            if(id){
+                auto& f=w.arrows.at(id);auto& g=w.objects.at(f.from);auto& h=w.objects.at(f.to);
+                auto& opt=v.plotOptions.try_emplace(id,MapPlot::defaults(w,id)).first->second;
+                if(ImGui::GetContentRegionAvail().x>85)ImGui::SameLine();
+                if(ImGui::Button("Plot range"))ImGui::OpenPopup("plot-range");
+                if(ImGui::BeginPopup("plot-range")){
+                    ImGui::TextUnformatted(edge(id).c_str());
+                    auto adjust=[&](const char* label,double& x,float lo,float hi,float speed){
+                        float value=float(x);ImGui::SetNextItemWidth(150);
+                        if(ImGui::DragFloat(label,&value,speed,lo,hi,"%.4g",ImGuiSliderFlags_AlwaysClamp))x=value;
+                    };
+                    if(g.abstract()&&g.form!=Form::Interval){
+                        adjust("x center",opt.center,-100000,100000,.1f);
+                        adjust("x radius",opt.radius,.00001f,100000,.1f);
+                    }else if(g.form==Form::Interval){
+                        adjust("x center",opt.center,-100000,100000,.1f);
+                        adjust("x radius",opt.radius,.00001f,100000,.1f);
+                    }
+                    adjust("y center",opt.rangeCenter,-1e9f,1e9f,.1f);
+                    adjust("y radius (0 = auto)",opt.rangeRadius,0,1e9f,.1f);
+                    if(g.abstract()&&g.rank>1){
+                        ImGui::SliderInt("Input coordinate",&opt.xCoordinate,0,g.rank-1);
+                        ImGui::SliderInt("Other coordinates",&opt.slice,-64,64);
+                        ImGui::Checkbox("Sample second coordinate too",&opt.scatter);
+                    }
+                    if(h.abstract()&&h.rank>1)ImGui::SliderInt("Output coordinate",&opt.yCoordinate,0,h.rank-1);
+                    if(MapPlot::kind(w,id)==MapPlot::Kind::Rational)ImGui::SliderInt("Sample denominator",&opt.denominator,1,16);
+                    if(ImGui::Button("Reset plot range"))opt=MapPlot::defaults(w,id);
+                    ImGui::EndPopup();
+                }
+            }
+            // Plot and Hybrid use the shared canvas below (including zoom,
+            // pan, clipping and the actual construction). If there is no
+            // evaluable map, the ordinary ribbon representation remains.
+            if(id){if(ImGui::GetContentRegionAvail().x>90)ImGui::SameLine();return false;}
+        }
         bool hasChain=scope.chain||(arrow&&w.arrows.at(arrow).relation==Relation::Inclusion);
         if(!v.whole&&!hasChain)for(auto& [j,f]:w.arrows)
             if(!arrow&&f.relation==Relation::Inclusion&&(f.from==object||f.to==object))hasChain=true;
@@ -3046,7 +3093,9 @@ class MathSandbox final : public Panel, private MathDocument {
     static SceneJson saveView(const View& v){
         SceneJson scroll=SceneJson::array();
         for(auto& [key,value]:v.scroll)scroll.push_back({key.first,key.second,value.goal});
-        return {{"mode",v.mode},{"zoom",v.zoom},{"pan",{v.pan.x,v.pan.y}},{"length",v.length},
+        SceneJson plots=SceneJson::array();
+        for(auto& [id,p]:v.plotOptions)plots.push_back({id,p.center,p.radius,p.rangeCenter,p.rangeRadius,p.xCoordinate,p.yCoordinate,p.slice,p.denominator,p.scatter});
+        return {{"plotMode",v.plotMode},{"plotOptions",plots},{"mode",v.mode},{"zoom",v.zoom},{"pan",{v.pan.x,v.pan.y}},{"length",v.length},
             {"decorated",v.decorated},{"product",v.product},{"whole",v.whole},{"reading",int(v.reading)},
             {"expandInclusions",v.expandInclusions},{"domainCenter",v.domainCenter},{"domainRadius",v.domainRadius},
             {"rangeCenter",v.rangeCenter},{"rangeRadius",v.rangeRadius},{"epsilon",v.epsilon},{"yaw",v.yaw},{"tilt",v.tilt},
@@ -3062,6 +3111,19 @@ class MathSandbox final : public Panel, private MathDocument {
         v.domainCenter=number(j.at("domainCenter"),-1e9f,1e9f);v.domainRadius=number(j.at("domainRadius"),.000001f,1e9f);
         v.rangeCenter=number(j.at("rangeCenter"),-1e9f,1e9f);v.rangeRadius=number(j.at("rangeRadius"),0,1e9f);
         v.epsilon=number(j.at("epsilon"),0,10);v.yaw=number(j.at("yaw"),-1e6f,1e6f);v.tilt=number(j.at("tilt"),-10,10);
+        if(j.contains("plotMode"))v.plotMode=integer(j.at("plotMode"),0,2);
+        if(j.contains("plotOptions")){
+            auto& options=j.at("plotOptions");require(options.is_array()&&options.size()<=10000,"Invalid plot state");
+            for(auto& a:options){
+                MapPlot::Options p;
+                int id=integer(a.at(0),1,100000000);
+                p.center=number(a.at(1),-100000,100000);p.radius=number(a.at(2),.00001f,100000);
+                p.rangeCenter=number(a.at(3),-1e9f,1e9f);p.rangeRadius=number(a.at(4),0,1e9f);
+                p.xCoordinate=integer(a.at(5),0,25);p.yCoordinate=integer(a.at(6),0,25);
+                p.slice=integer(a.at(7),-64,64);p.denominator=integer(a.at(8),1,16);p.scatter=a.at(9).get<bool>();
+                v.plotOptions[id]=p;
+            }
+        }
         require(j.at("scroll").is_array()&&j.at("scroll").size()<=10000,"Invalid scroll state");
         for(auto& row:j.at("scroll")){
             int a=integer(row.at(0),-100000000,100000000),b=integer(row.at(1),-1000,1000000);
@@ -3291,11 +3353,13 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Ctrl+A selects visible items; Delete removes selection; Escape cancels. Ctrl+Z undo; Ctrl+Y or Ctrl+Shift+Z redo. Alt snaps alignment; Alt+Shift/Ctrl snaps paths; Alt+Ctrl+wheel adjusts link length.");
             ImGui::SeparatorText("Ribbons and views");
             ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. The final closed silhouette with an ellipsis denotes the remaining generators, not a finite group.");
+            ImGui::TextWrapped("Ribbons projection: Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions.");
             ImGui::SeparatorText("Documents and proof");
             ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
         }ImGui::End();
     }
     void pane(View& v) {
+        v.plottedArrows=v.plottedPoints=0;
         ImGui::SetNextItemWidth(125);
         ImGui::Combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
         ImGui::SameLine();
@@ -3400,10 +3464,16 @@ class MathSandbox final : public Panel, private MathDocument {
             auto& g=w.objects.at(i);return g.module()&&g.strips();
         });
         bool symbolicWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return w.objects.at(i).symbolicFree;});
-        bool infinite=v.mode==Ribbons&&!symbolicWindow&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
+        int plotArrow=0;
+        if(v.mode==Ribbons&&v.plotMode!=MapPlot::Bands){
+            if(arrow&&scope.arrows.contains(arrow)&&MapPlot::kind(w,arrow)!=MapPlot::Kind::None)plotArrow=arrow;
+            else for(int k:scope.arrows)if(MapPlot::kind(w,k)!=MapPlot::Kind::None){plotArrow=k;break;}
+        }
+        bool standalonePlot=plotArrow&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1&&scope.objects.size()<=2;
+        bool infinite=!plotArrow&&!symbolicWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
             scope.objects.size()<=(arrow?2:1)&&complexStrip;
         if (v.mode==Ribbons) {
-            if(infinite){
+            if(infinite||plotArrow&&v.plotMode==MapPlot::Hybrid&&!v.whole&&moduleWindow){
                 auto rows=ribbonRows;
                 minWidth=536;
                 minSize=std::max(minSize,40.f*rows(g)+(arrow?40.f*rows(w.objects.at(w.arrows.at(arrow).to))+130:48));
@@ -3427,7 +3497,14 @@ class MathSandbox final : public Panel, private MathDocument {
         Point center{p.x+size.x*.5f+v.pan.x,p.y+size.y*.5f+v.pan.y};
         Canvas c{dl,center,{(io.MousePos.x-center.x)/z,(io.MousePos.y-center.y)/z},
             size.x*v.zoom/z,size.y*v.zoom/z,z,hover};
-        if (v.mode==Diagram) diagram(c,v);
+        if(standalonePlot){
+            auto& options=v.plotOptions.try_emplace(plotArrow,MapPlot::defaults(w,plotArrow)).first->second;
+            auto data=MapPlot::build(w,plotArrow,options);
+            auto& f=w.arrows.at(plotArrow);
+            MapPlot::Box box{0,0,c.width-12,c.height-12};
+            MapPlot::draw(c,w,data,box,notation(f.from),notation(f.to),edge(plotArrow),true);
+            v.plottedArrows=1;v.plottedPoints=int(data.points.size());
+        }else if (v.mode==Diagram) diagram(c,v);
         else if(v.mode==Cayley&&(g.freeWord||g.symbolicFree)){
             auto opt=FreeCayley::overviewOptions(w,object);
             FreeCayley::draw(c,v,g,object,12-c.height*.5f,c.height*.5f-12,{},0,nullptr,nullptr,opt);
