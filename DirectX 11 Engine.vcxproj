@@ -263,6 +263,7 @@
     <ClInclude Include="source\graphics\gui\LuaGlobalsWindow.h" />
     <ClInclude Include="source\graphics\gui\MainMenuWindow.h" />
     <ClInclude Include="source\graphics\Algebra.h" />
+    <ClInclude Include="source\graphics\Categorical.h" />
     <ClInclude Include="source\graphics\AtlasSemantics.h" />
     <ClInclude Include="source\graphics\AnalysisAtlas.h" />
     <ClInclude Include="source\graphics\AtlasMapEdits.h" />

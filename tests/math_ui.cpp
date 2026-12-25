@@ -70,6 +70,25 @@ struct SandboxTest {
         size_t visible=0;for(auto& [i,g]:s.w.objects)if(!s.hidden(i))++visible;
         assert(draw->TotalVtxCount>(visible<2?250:900));
     }
+    static void categoricalUI(MathSandbox& s,auto& frame){
+        using namespace Algebra;using namespace Categorical;
+        s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
+        Group carrier{Kind::Cyclic,2,1};carrier.structure=Structure::Set;carrier.form=Form::Set;
+        int a=s.w.add(carrier),b=s.w.add(carrier),x=s.w.add(carrier);
+        s.w.objects.at(a).x=.22f;s.w.objects.at(a).y=.67f;s.w.objects.at(b).x=.78f;s.w.objects.at(b).y=.67f;
+        s.w.objects.at(x).x=.5f;s.w.objects.at(x).y=.14f;
+        s.selectNode(a);s.layout=0;s.views[0]={MathDocument::Diagram};
+        frame(s);s.histories[s.active]={};s.captureHistory();
+        s.nodes={a,b};int p=s.constructSelected(Product);s.captureHistory();
+        assert(s.w.objects.at(p).size()==4&&s.nodes==std::set<int>{p});
+        assert(s.historyStep(false)&&!s.w.objects.contains(p));assert(s.historyStep(true)&&s.w.objects.contains(p));
+        int f=s.w.link(x,a,{0,1},false,Morph::Function),g=s.w.link(x,b,{1,0},false,Morph::Function);
+        s.edges={f,g};s.pickEdge(f,true);assert(s.edges.size()==2);
+        auto m=universal(s.w,p,{f,g});assert(m);int u=addMediator(s.w,*m);s.edgeTex[u]="u";s.finishMap(u,false);
+        assert(s.edge(u)=="\\exists! u"&&s.edgeTex[u]=="u");
+        frame(s);s.views[0]={MathDocument::Ribbons};s.views[0].whole=true;frame(s);
+        auto data=s.sceneJson();auto loaded=s.decodeScene(data);assert(loaded.doc.w.sameState(s.w));
+    }
     static void sceneDocuments(MathSandbox& s,auto& frame){
         using namespace Algebra;using namespace MathSceneIO;
         auto roundtrip=[&](){
@@ -802,6 +821,7 @@ int main() {
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
     MathSandbox plots;SandboxTest::plotNavigation(plots,frame);
     MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);
+    MathSandbox categorical;SandboxTest::categoricalUI(categorical,frame);
     MathSandbox seventh;SandboxTest::freeGraphOverview(seventh,frame);
     io.DisplaySize={800,500};
     frame(first);

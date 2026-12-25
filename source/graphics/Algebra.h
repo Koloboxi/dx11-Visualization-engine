@@ -45,6 +45,16 @@ struct Group {
     std::string divisor;
     int subgroup=0,ambient=0;
     bool unionSet=false;
+    // The usual residue rings use modular arithmetic; finite ring products
+    // have an independent multiplicative table and unit, not an additive table.
+    Map ringProducts;
+    int ringUnit=-1;
+    int constructionKind=0,constructionCategory=0; // 1 product, 2 coproduct; Morph category
+    Map constructionFactors,constructionArrows;
+    bool constructionExact=false;
+    int ringOne()const{return ringUnit<0?1%n:ringUnit;}
+    int ringMul(int u,int v)const{return ringProducts.empty()?u*v%n:ringProducts.at(u*size()+v);}
+    void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionExact=false;}
     NumberDomain numbers(const std::string& label="")const{
         if(!abstract()||freeWord||module()||form==Form::Interval||form==Form::Product||form==Form::Category||
            form==Form::Quotient||form==Form::Zero||rank>1||rank<0||integerStep!=1)return NumberDomain::None;
@@ -180,15 +190,16 @@ inline bool preserves(const Group& g, const Group& h, const Map& f) {
 }
 
 // Enumerate by generator images. Every normal form fixes its image uniquely.
-inline std::vector<Map> hom(const Group& g, const Group& h) {
+inline std::vector<Map> hom(const Group& g, const Group& h,size_t budget=std::numeric_limits<size_t>::max()) {
     std::vector<Map> result;
     if (g.abstract() || h.abstract()) return result;
     if(g.kind==Kind::Tabulated){
         auto gen=generators(g);
-        Map values(gen.size());
+        Map values(gen.size());size_t attempts=0;
         auto enumerate=[&](auto&& self,size_t i)->void{
+            if(attempts>=budget)return;
             if(i==gen.size()){
-                auto f=extend(g,h,gen,values);
+                ++attempts;auto f=extend(g,h,gen,values);
                 if(!f.empty())result.push_back(std::move(f));
                 return;
             }
@@ -230,10 +241,16 @@ struct Arrow {
     std::vector<std::pair<std::string,std::string>> representatives;
     int projection=0;
     bool generatorInclusion=false;
+    // Unique mediator of a recorded universal-property construction or
+    // checked factorization. This is separate from the editable arrow name.
+    int universalKind=0,universalObject=0;
+    Map universalLegs;
+    void clearUniversal(){universalKind=universalObject=0;universalLegs.clear();}
     bool sameState(const Arrow& o)const{
         return *this==o&&first==o.first&&second==o.second&&type==o.type&&columns==o.columns&&rules==o.rules&&
             polynomial==o.polynomial&&formula.source==o.formula.source&&relation==o.relation&&regular==o.regular&&
-            representatives==o.representatives&&projection==o.projection&&generatorInclusion==o.generatorInclusion;
+            representatives==o.representatives&&projection==o.projection&&generatorInclusion==o.generatorInclusion&&
+            universalKind==o.universalKind&&universalObject==o.universalObject&&universalLegs==o.universalLegs;
     }
     bool operator==(const Arrow& other) const {
         return from == other.from && to == other.to && image == other.image && path == other.path;
@@ -349,9 +366,9 @@ inline bool validMap(const Group& g,const Group& h,const Map& f,Morph type){
     if(type==Morph::Function)return true;
     if(g.set()||h.set()||!preserves(g,h,f))return false;
     if(type==Morph::Ring){
-        if(!g.ring()||!h.ring()||f[1%g.n]!=1%h.n)return false;
-        for(int i=0;i<g.n;i++)for(int j=0;j<g.n;j++)
-            if(f[i*j%g.n]!=f[i]*f[j]%h.n)return false;
+        if(!g.ring()||!h.ring()||f[g.ringOne()]!=h.ringOne())return false;
+        for(int i=0;i<g.size();i++)for(int j=0;j<g.size();j++)
+            if(f[g.ringMul(i,j)]!=h.ringMul(f[i],f[j]))return false;
     }
     if(type==Morph::Module){
         if(!g.module()||!h.module()||g.scalars!=h.scalars||bool(g.action)!=bool(h.action))return false;
@@ -660,6 +677,19 @@ struct Workspace {
     }
     // A replacement keeps its identity. Recompute materialized composites
     // in creation order, including nested composites and mixed domains.
+    void invalidateConstructions(const std::set<int>& changed={}){
+        for(auto& [key,g]:objects)if(g.constructionKind){
+            bool stale=std::any_of(g.constructionFactors.begin(),g.constructionFactors.end(),[&](int i){return !objects.contains(i);})||
+                std::any_of(g.constructionArrows.begin(),g.constructionArrows.end(),[&](int i){return !arrows.contains(i)||changed.contains(i);});
+            if(stale)g.clearConstruction();
+        }
+        for(auto& [key,f]:arrows)if(f.universalKind){
+            bool stale=changed.contains(key)||!objects.contains(f.universalObject)||
+                (f.universalKind<=2&&!objects.at(f.universalObject).constructionKind)||
+                std::any_of(f.universalLegs.begin(),f.universalLegs.end(),[&](int i){return !arrows.contains(i)||changed.contains(i);});
+            if(stale)f.clearUniversal();
+        }
+    }
     std::set<int> replace(int id,Arrow replacement){
         auto& current=arrows.at(id);
         if(current.first||replacement.first||current.from!=replacement.from||current.to!=replacement.to||
@@ -671,6 +701,7 @@ struct Workspace {
             f=composite(f.first,f.second,key);
             changed.insert(key);
         }
+        invalidateConstructions(changed);
         return changed;
     }
     Junction junction(int f,int g) const {
@@ -708,6 +739,7 @@ struct Workspace {
     }
     int subobject(int base,const Map& subset,bool ideal=false){
         auto& g=objects.at(base);
+        if(ideal&&!g.ringProducts.empty())throw std::invalid_argument("Ideal module over a product ring is not implemented");
         Map all(g.size());std::iota(all.begin(),all.end(),0);
         auto sub=realize(g,subset,all,int(subset.size()));
         auto& h=sub.group;
@@ -779,6 +811,7 @@ struct Workspace {
             else ++it;
         }
         for(auto& [i,f]:arrows)if(f.projection&&!arrows.contains(f.projection))f.projection=0;
+        invalidateConstructions();
     }
 };
 }

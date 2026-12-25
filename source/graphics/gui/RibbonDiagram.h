@@ -1047,10 +1047,12 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float p=a.y+dir*a.half,q=b.y+(arch?dir:-dir)*b.half;
             if(arch){
                 float dx=src==dst?65.f:0;
-                c.dl->AddBezierCubic(c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),col,1.5f*c.z);
+                if(f.universalKind)c.dashedBezier({u,p},{u-dx,p+lift},{v+dx,q+lift},{v,q},col,1.5f);
+                else c.dl->AddBezierCubic(c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),col,1.5f*c.z);
                 c.tip(v,q,-dx,-lift,col);
             }else{
-                c.dl->AddLine(c.at(u,p),c.at(v,q),col,1.5f*c.z);
+                if(f.universalKind)c.dashedBezier({u,p},{u,p},{v,q},{v,q},col,1.5f);
+                else c.dl->AddLine(c.at(u,p),c.at(v,q),col,1.5f*c.z);
                 c.tip(v,q,v-u,q-p,col);
             }
         }
@@ -1068,7 +1070,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             if(!b.freeGraph&&!b.realAxis&&!b.realCoordinates&&!b.sampleWitnesses.contains(path.to)){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
             if(a.realAxis||b.realAxis||a.realCoordinates||b.realCoordinates||a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,4.f);
             auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
-            if(arch){
+            if(f.universalKind){
+                float dx=arch&&src==dst?32.f:0;
+                c.dashedBezier({p.x,p.y},{p.x-dx,p.y+(arch?lift:0)},{q.x+dx,q.y+(arch?lift:0)},{q.x,q.y},color,1.5f);
+            }else if(arch){
                 float dx=src==dst?32.f:0;
                 c.dl->AddBezierCubic(c.at(p.x,p.y),c.at(p.x-dx,p.y+lift),c.at(q.x+dx,q.y+lift),c.at(q.x,q.y),
                     color,std::max(1.f,std::min(10.f,width)*c.z));
