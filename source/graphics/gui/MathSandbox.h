@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "../Algebra.h"
+#include "../AtlasSemantics.h"
 #include "Panel.h"
 #include "StudyAtlas.h"
 #include "FreeCayley.h"
@@ -124,6 +124,7 @@ struct MathDocument {
     View views[4] = {{Diagram},{Ribbons},{Cayley},{Table}};
     double start = 0;
     Map highlights;
+    std::vector<AtlasSemantics::Step> bindings;
     int lastStep=-1;
     std::map<int,int> examples;
 };
@@ -1998,6 +1999,12 @@ class MathSandbox final : public Panel, private MathDocument {
         const auto& preset=card.preset;
         layout=3;
         views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
+        if(auto scene=AtlasSemantics::build(card.id,card.example)){
+            w=std::move(scene->w);nodeTex=std::move(scene->nodes);edgeTex=std::move(scene->edges);
+            bindings=std::move(scene->steps);select(w.objects.begin()->first);
+            if(arrow)selectArrow(arrow);
+            return;
+        }
         auto node=[&](Str tex,float x,float y){
             int id=w.add({Kind::Abstract,1,1});
             nodeTex[id]=tex;
@@ -2557,7 +2564,12 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(!atlas.open||lastStep==atlas.frame())return;
         lastStep=atlas.frame();
-        if(!highlights.empty()){
+        if(lastStep>=0&&lastStep<int(bindings.size())){
+            nodes.clear(); edges.clear();
+            auto& refs=bindings[lastStep].arrows;
+            for(int k:refs)if(w.arrows.contains(k))edges.insert(k);
+            for(int k:refs)if(edges.contains(k)){selectArrow(k);break;}
+        }else if(!highlights.empty()){
             int k=highlights[std::min(lastStep,int(highlights.size()-1))];
             if(w.arrows.contains(k)){nodes.clear();edges={k};selectArrow(k);}
         }
@@ -2703,7 +2715,14 @@ class MathSandbox final : public Panel, private MathDocument {
                 }else notebook(v.reading==StudyAtlas::Formulae);
                 return;
             }
-            ImGui::TextDisabled("%s",atlas.card().id.c_str());
+            if(v.reading!=StudyAtlas::Lean){
+                auto i=atlas.frame();
+                if(i>=0&&i<int(bindings.size())){
+                    auto& b=bindings[i];
+                    ImGui::TextDisabled("%s",AtlasSemantics::caption(b.status(w)));
+                    ImGui::TextWrapped("%s",b.witness.c_str());
+                }else ImGui::TextDisabled("%s",AtlasSemantics::caption(AtlasSemantics::Evidence::Unchecked));
+            }
             ImGui::PushID(active.c_str());
             atlas.panel(v.reading);
             ImGui::PopID();
@@ -2868,7 +2887,7 @@ public:
         ImGui::BeginChild("tree",{std::min(258.f, vp->WorkSize.x*.42f),0},true);
         if(atlas.open){
             synchronize();
-            if(atlas.editParameter())applyParameter();
+            if(bindings.empty()&&atlas.editParameter())applyParameter();
             atlas.sidebar();
         }
         synchronize();

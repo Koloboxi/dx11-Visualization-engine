@@ -64,7 +64,7 @@ III.1.1	ring	(R,+,0);a(b+c)=ab+ac
 III.1.2	ring	a(0+0);a0+a0=a0+0;a0=0
 III.1.3	field	1\ne0;ab=ba;ab=0\Rightarrow a=0\vee b=0
 III.1.4	field	ab=0,\ a\ne0;a^{-1}(ab)=a^{-1}0;b=0
-III.1.5	polynomial	p_0=0;p_{k+1}=a_k+xp_k;p(x)=a_0+x(a_1+\cdots)
+III.1.5	polynomial	\forall n\ge0,\ \forall a_0,\ldots,a_n,x\in R:\ p_{n+1}=0;\forall k=n,\ldots,0:\ p_k=a_k+xp_{k+1};p_0=\sum_{j=0}^nx^ja_j=a_0+x(a_1+\cdots+xa_n)
 III.1.6	ring	au=bv=1;(ab)(vu)=a(bv)u;(ab)^{-1}=vu
 III.2.1	map	f(a+b)=f(a)+f(b);f(ab)=f(a)f(b)
 III.2.2	ring	L_a(x+y)=ax+ay;L_a(1)=a;L_{ab}=L_a\circ L_b
@@ -107,7 +107,7 @@ A.2.4	monotone	L=\sup_n x_n;L-\varepsilon<x_N;x_N\le x_n\le L
 A.2.5	sequence	n\ge N;k(n)\ge n;x_{k(n)}\in U
 A.2.6	sequence	\varepsilon/2;\lvert x_n-L\rvert<\varepsilon/2;\lvert x_n-x_m\rvert<\varepsilon;\lvert x_n-x_m\rvert<1;x_{k(n)}\to a;\lvert x_m-a\rvert<\varepsilon
 A.2.7	nested	I_{n+1}\subseteq I_n;L\in\bigcap I_n;x_{k(n)}\to L
-A.2.9	sequence	(x,y)\mapsto x+y;x_n\to a,\ y_n\to b;x_n+y_n\to a+b
+A.2.9	sequence	(x,y)\mapsto x+y;x_n\to a,\ y_n\to b;x_n+y_n\to a+b,\quad x_ny_n\to ab
 A.3.1	function	\lvert f(x)-L\rvert<\varepsilon;0<\lvert x-a\rvert<\delta;x\ne a
 A.3.2	function	V\ni L;x_n\in U;x_n\ne a\Rightarrow f(x_n)\in V
 A.3.3	function	V\ni f(a);U\ni a;f(U)\subseteq V

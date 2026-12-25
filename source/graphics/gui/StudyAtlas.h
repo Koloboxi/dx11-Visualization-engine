@@ -224,7 +224,7 @@ class StudyAtlas {
         ImGui::EndChild();
     }
     static bool hasExample(const Card& c){
-        return c.id=="II.5.1" || c.id=="II.5.4" || c.id[0]=='A' || c.model=="action" || c.preset=="cyclic" ||
+        return c.id=="II.10.1" || c.id=="II.5.1" || c.id=="II.5.4" || c.id[0]=='A' || c.model=="action" || c.preset=="cyclic" ||
             c.preset=="dihedral" || c.preset=="field" || c.preset=="ring" ||
             c.preset=="polynomial" || c.preset=="map" || c.preset=="subgroup" ||
             c.preset=="exact" || c.preset=="iso" || c.preset=="split" ||
