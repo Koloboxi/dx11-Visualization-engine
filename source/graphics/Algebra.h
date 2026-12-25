@@ -764,7 +764,10 @@ struct Workspace {
     }
     void remove(int object, int arrow) {
         if (object){
-            for(auto& [i,g]:objects){if(g.parent==object)g.parent=0;if(g.freeBasis==object)g.freeBasis=0;}
+            for(auto& [i,g]:objects){
+                if(g.parent==object)g.parent=0;if(g.freeBasis==object)g.freeBasis=0;
+                if(g.ambient==object)g.ambient=0;if(g.subgroup==object)g.subgroup=0;
+            }
             objects.erase(object);
         }
         // Parents always precede their composites.
@@ -775,6 +778,7 @@ struct Workspace {
                 it = arrows.erase(it);
             else ++it;
         }
+        for(auto& [i,f]:arrows)if(f.projection&&!arrows.contains(f.projection))f.projection=0;
     }
 };
 }

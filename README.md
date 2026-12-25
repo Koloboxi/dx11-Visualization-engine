@@ -234,6 +234,25 @@ middle button and reset with **Fit**.
   generation, map edits and deletion, separately for each cached document.
   Up to 24 graph-edit snapshots are kept in memory per document; this
   does not add full-document disk persistence or clipboard paste.
+- The top toolbar **Help** opens a separate controls window. Rename
+  nodes and arrows from their right-click menus; labels are editable LaTeX.
+- **Scenes** saves/loads named, editable mathematical scenes as versioned
+  JSON files under the user's local application data
+  `DX11VisualizationEngine/Scenes`. Saving includes object/arrow IDs,
+  finite tables, abstract types, rules, formulas and compositions,
+  hidden bases and derived structures, names, proof draft and its links,
+  view settings and extra panels. Save an atlas example as a free-standing
+  editable mathematical document: its authored parameter panel is not
+  serialized, but the resulting graph and proof are.
+  A saved name is replaced only after selecting the overwrite checkbox.
+  Load validates the entire file before changing the workspace; the previous
+  workspace can also be restored from Scenes after a successful load.
+  The scene format is bounded and rejects unknown versions, malformed data,
+  missing references, invalid finite operations, and inconsistent composites.
+- Five ready-made Scenes cover a finite quotient and representative
+  independence, polynomial evaluation through a ring map, a split exact
+  module sequence, infinite sequences and real functions, and finite and
+  symbolic free groups with a free module/basis.
 - **Table edits** undoes/redoes up to 32 finite map-table edits per document;
   unrelated objects are not rolled back. For migrated finite atlas examples,
   **Save changed tables** writes a versioned per-card overlay under

@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "../AtlasMapEdits.h"
+#include "../MathSceneIO.h"
 #include "Panel.h"
 #include "StudyAtlas.h"
 #include "FreeCayley.h"
@@ -220,6 +220,10 @@ class MathSandbox final : public Panel, private MathDocument {
     int currentStep=0;
     int serial=0;
     std::map<int,View> windows;
+    bool helpOpen=false;
+    Str sceneName="My scene",sceneMessage;
+    bool overwriteScene=false;
+    std::optional<MathSceneIO::Json> previousWorkspace;
     static constexpr Color bg = IM_COL32(19,24,36,255);
     static constexpr Color ink = IM_COL32(234,239,250,255);
     static constexpr Color muted = IM_COL32(151,168,195,255);
@@ -1748,8 +1752,8 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::BeginPopup("blankDiagram")){
             composeMenu();
             ImGui::Checkbox("Computed kernels and cokernels",&computed);
-            if(ImGui::MenuItem("Undo","Ctrl+Z",false,!histories[active].undo.empty()))historyStep(false);
-            if(ImGui::MenuItem("Redo","Ctrl+Y",false,!histories[active].redo.empty()))historyStep(true);
+            if(ImGui::MenuItem("Undo",nullptr,false,!histories[active].undo.empty()))historyStep(false);
+            if(ImGui::MenuItem("Redo",nullptr,false,!histories[active].redo.empty()))historyStep(true);
             ImGui::EndPopup();
         }
         ImGui::SetNextWindowSizeConstraints({290,60},{440,460});
@@ -1775,6 +1779,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
                 ImGui::EndMenu();
             }
+            if(ImGui::InputTextWithHint("##renameEdge","Map name (LaTeX)",&edgeTex[edgeMenu])&&ends.contains(edgeMenu))nameEnds(edgeMenu);
             if(f.relation==Relation::Action&&ImGui::MenuItem("Curry action")){
                 if(int k=curry(edgeMenu))finishMap(k,false);
             }
@@ -2797,20 +2802,19 @@ class MathSandbox final : public Panel, private MathDocument {
         if(!formulas){
             ImGui::SeparatorText("Утверждение");
             ImGui::InputTextMultiline("##claim",&statement,{-1,60});
-            ImGui::TextDisabled("Текст с формулами $...$");
             MathNotation::paragraph(statement);
             ImGui::SeparatorText("Доказательство");
             if(ImGui::Button("+ Шаг")){
-                draft.insert(draft.begin()+currentStep+1,ProofStep{});
+                bindings.clear();draft.insert(draft.begin()+currentStep+1,ProofStep{});
                 ++currentStep;
             }
             ImGui::SameLine();
-            if(ImGui::Button("Вверх")&&currentStep>0){std::swap(draft[currentStep],draft[currentStep-1]);--currentStep;}
+            if(ImGui::Button("Вверх")&&currentStep>0){bindings.clear();std::swap(draft[currentStep],draft[currentStep-1]);--currentStep;}
             ImGui::SameLine();
-            if(ImGui::Button("Вниз")&&currentStep+1<int(draft.size())){std::swap(draft[currentStep],draft[currentStep+1]);++currentStep;}
+            if(ImGui::Button("Вниз")&&currentStep+1<int(draft.size())){bindings.clear();std::swap(draft[currentStep],draft[currentStep+1]);++currentStep;}
             ImGui::SameLine();
             if(ImGui::Button("Удалить")&&draft.size()>1){
-                draft.erase(draft.begin()+currentStep);currentStep=std::min(currentStep,int(draft.size())-1);
+                bindings.clear();draft.erase(draft.begin()+currentStep);currentStep=std::min(currentStep,int(draft.size())-1);
             }
             auto& step=draft[currentStep];
             ImGui::PushID(currentStep);
@@ -2824,11 +2828,11 @@ class MathSandbox final : public Panel, private MathDocument {
                 firstToken=false;
                 if(ImGui::SmallButton(token))step.tex+=token;
             }
-            if(object&&ImGui::Button("Объект")){step.node=object;step.map=0;step.tex+=notation(object);}
+            if(object&&ImGui::Button("Объект")){bindings.clear();step.node=object;step.map=0;step.tex+=notation(object);}
             if(arrow){
                 ImGui::SameLine();
                 if(ImGui::Button("Стрелка")){
-                    auto& f=w.arrows.at(arrow);step.map=arrow;step.node=0;
+                    bindings.clear();auto& f=w.arrows.at(arrow);step.map=arrow;step.node=0;
                     step.tex+=edge(arrow)+": "+notation(f.from)+"\\to "+notation(f.to);
                 }
             }
@@ -2840,8 +2844,11 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::PushID(i);
             if(ImGui::Selectable(("Шаг "+std::to_string(i+1)).c_str(),currentStep==i)){
                 currentStep=i;
-                if(w.arrows.contains(step.map))selectArrow(step.map);
-                else if(w.objects.contains(step.node))select(step.node);
+                if(i<int(bindings.size())){
+                    nodes.clear();edges.clear();for(int k:bindings[i].arrows)if(w.arrows.contains(k)&&!hidden(w.arrows.at(k).from)&&!hidden(w.arrows.at(k).to))edges.insert(k);
+                    if(!edges.empty())selectArrow(*edges.begin());
+                }else if(w.arrows.contains(step.map))finishMap(step.map,false);
+                else if(w.objects.contains(step.node))selectNode(step.node);
             }
             if(!formulas&&!step.reason.empty())MathNotation::paragraph(step.reason);
             if(!step.tex.empty())MathNotation::expression(step.tex,22);
@@ -2903,6 +2910,262 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::GetContentRegionAvail().x>100)ImGui::SameLine();
         return false;
     }
+    using SceneJson=MathSceneIO::Json;
+    template<class T> static std::map<int,T> keepIds(const std::map<int,T>& source,const auto& valid){
+        std::map<int,T> out;for(auto& [key,value]:source)if(valid(key))out.emplace(key,value);return out;
+    }
+    static SceneJson saveView(const View& v){
+        SceneJson scroll=SceneJson::array();
+        for(auto& [key,value]:v.scroll)scroll.push_back({key.first,key.second,value.goal});
+        return {{"mode",v.mode},{"zoom",v.zoom},{"pan",{v.pan.x,v.pan.y}},{"length",v.length},
+            {"decorated",v.decorated},{"product",v.product},{"whole",v.whole},{"reading",int(v.reading)},
+            {"expandInclusions",v.expandInclusions},{"domainCenter",v.domainCenter},{"domainRadius",v.domainRadius},
+            {"rangeCenter",v.rangeCenter},{"rangeRadius",v.rangeRadius},{"epsilon",v.epsilon},{"yaw",v.yaw},{"tilt",v.tilt},
+            {"scroll",scroll}};
+    }
+    static View loadView(const SceneJson& j){
+        using namespace MathSceneIO;
+        View v{};v.mode=integer(j.at("mode"),Cayley,Proof);v.zoom=number(j.at("zoom"),.25f,5.f);
+        v.pan={number(j.at("pan").at(0),-100000,100000),number(j.at("pan").at(1),-100000,100000)};
+        v.length=number(j.at("length"),1,2000);v.decorated=j.at("decorated").get<bool>();
+        v.product=j.at("product").get<bool>();v.whole=j.at("whole").get<bool>();
+        v.reading=StudyAtlas::Reading(integer(j.at("reading"),0,2));v.expandInclusions=j.at("expandInclusions").get<bool>();
+        v.domainCenter=number(j.at("domainCenter"),-1e9f,1e9f);v.domainRadius=number(j.at("domainRadius"),.000001f,1e9f);
+        v.rangeCenter=number(j.at("rangeCenter"),-1e9f,1e9f);v.rangeRadius=number(j.at("rangeRadius"),0,1e9f);
+        v.epsilon=number(j.at("epsilon"),0,10);v.yaw=number(j.at("yaw"),-1e6f,1e6f);v.tilt=number(j.at("tilt"),-10,10);
+        require(j.at("scroll").is_array()&&j.at("scroll").size()<=10000,"Invalid scroll state");
+        for(auto& row:j.at("scroll")){
+            int a=integer(row.at(0),-100000000,100000000),b=integer(row.at(1),-1000,1000000);
+            float x=number(row.at(2),-100000,100000);v.scroll[{a,b}]={x,x};
+        }
+        return v;
+    }
+    SceneJson sceneJson()const{
+        auto isNode=[&](int k){return w.objects.contains(k);};
+        auto isArrow=[&](int k){return w.arrows.contains(k);};
+        SceneJson js={{"names",keepIds(names,isNode)},{"nodeTex",keepIds(nodeTex,isNode)},
+            {"edgeTex",keepIds(edgeTex,isArrow)},{"samples",keepIds(samples,isNode)},{"properties",keepIds(properties,isArrow)},
+            {"ownedBasis",keepIds(ownedBasis,[&](int k){return isNode(k)&&isNode(ownedBasis.at(k));})},
+            {"shownBasis",SceneJson::array()},{"derived",keepIds(derived,[&](int k){return isNode(k)&&isArrow(derived.at(k).first);})},
+            {"auxiliary",keepIds(auxiliary,[&](int k){return isNode(k)&&isArrow(auxiliary.at(k));})},
+            {"curried",keepIds(curried,[&](int k){return isArrow(k)&&isArrow(curried.at(k));})},
+            {"object",isNode(object)?object:0},{"arrow",isArrow(arrow)?arrow:0},{"target",isNode(target)?target:0},
+            {"nodes",SceneJson::array()},{"edges",SceneJson::array()},{"chain",SceneJson::array()},{"snakeLink",isArrow(snakeLink)?snakeLink:0},
+            {"ends",SceneJson::array()},{"polys",SceneJson::array()},{"bindings",SceneJson::array()},
+            {"layout",layout},{"ratio",ratio},{"computed",computed},{"views",SceneJson::array()},{"windows",SceneJson::array()},
+            {"statement",atlas.open?atlas.card().statement:statement},{"lean",atlas.open?atlas.card().code:leanDraft},
+            {"proof",SceneJson::array()},{"currentStep",atlas.open?atlas.frame():currentStep}};
+        for(int k:shownBasis)if(isNode(k)&&ownedBasis.contains(k))js["shownBasis"].push_back(k);
+        for(int k:nodes)if(isNode(k))js["nodes"].push_back(k);
+        for(int k:edges)if(isArrow(k))js["edges"].push_back(k);
+        for(int k:chain)if(isArrow(k))js["chain"].push_back(k);
+        for(auto& [k,e]:ends)if(isArrow(k)&&(!e.kernel||isArrow(e.kernel))&&(!e.cokernel||isArrow(e.cokernel)))
+            js["ends"].push_back({k,e.kernel,e.cokernel,e.visible});
+        for(auto& [k,p]:polys)if(isNode(k))js["polys"].push_back({k,std::vector<int>(p.a,p.a+4),std::vector<int>(p.b,p.b+4),p.x,p.op});
+        for(auto& b:bindings){
+            Map ids;for(int k:b.arrows)if(isArrow(k))ids.push_back(k);
+            auto compare=b.equality;if(!isArrow(compare.first)||!isArrow(compare.second))compare={};
+            js["bindings"].push_back({ids,b.witness,int(b.evidence),compare});
+        }
+        for(auto& v:views)js["views"].push_back(saveView(v));for(auto& [k,v]:windows)js["windows"].push_back(saveView(v));
+        auto proof=[&](const ProofStep& p){js["proof"].push_back({p.reason,p.tex,isNode(p.node)?p.node:0,isArrow(p.map)?p.map:0});};
+        if(atlas.open){
+            auto& card=atlas.card();
+            for(size_t i=0;i<card.steps.size();i++){
+                int f=i<bindings.size()&&!bindings[i].arrows.empty()?bindings[i].arrows.front():highlights.empty()?0:highlights[std::min(i,highlights.size()-1)];
+                proof({card.steps[i],card.frames[i],0,f});
+            }
+        }else for(auto& p:draft)proof(p);
+        return MathSceneIO::document(w,std::move(js));
+    }
+    struct LoadedScene {
+        MathDocument doc;
+        Str claim,lean;
+        std::vector<ProofStep> proof;
+        int step=0;
+        std::vector<View> extra;
+    };
+    static LoadedScene decodeScene(const SceneJson& j){
+        using namespace MathSceneIO;
+        LoadedScene out;auto& d=out.doc;d.w=decode(j);
+        auto& m=j.at("document");
+        auto node=[&](int k){require(!k||d.w.objects.contains(k),"Unknown object in document");};
+        auto arr=[&](int k){require(!k||d.w.arrows.contains(k),"Unknown arrow in document");};
+        auto getMap=[&](auto& target,const char* key,const auto& check){
+            const auto& input=m.at(key);require(input.is_array()&&input.size()<=4096,"Invalid metadata map");
+            for(auto& item:input){
+                int k=integer(item.at(0),1,100000000);check(k);
+                using T=typename std::remove_reference_t<decltype(target)>::mapped_type;
+                require(target.emplace(k,item.at(1).get<T>()).second,"Duplicate metadata ID");
+            }
+        };
+        getMap(d.names,"names",node);getMap(d.nodeTex,"nodeTex",node);getMap(d.samples,"samples",node);getMap(d.edgeTex,"edgeTex",arr);
+        getMap(d.properties,"properties",arr);for(auto& [k,p]:d.properties)require(p==0||p==1||p==2||p==3||p==7,"Invalid morphism property");
+        getMap(d.ownedBasis,"ownedBasis",node);for(auto [k,v]:d.ownedBasis){node(v);require(v&&d.w.objects.at(v).freeBasis==k,"Invalid basis ownership");}
+        getMap(d.derived,"derived",node);for(auto [k,v]:d.derived)arr(v.first);
+        getMap(d.auxiliary,"auxiliary",node);for(auto [k,v]:d.auxiliary)arr(v);
+        getMap(d.curried,"curried",arr);for(auto [k,v]:d.curried)arr(v);
+        auto ids=[&](auto& target,const char* key,const auto& check){
+            const auto& list=m.at(key);require(list.is_array()&&list.size()<=4096,"Invalid ID list");
+            for(auto& val:list){int k=integer(val,1,100000000);check(k);if constexpr(requires{target.insert(k);})target.insert(k);else target.push_back(k);}
+        };
+        ids(d.shownBasis,"shownBasis",node);for(int k:d.shownBasis)require(d.ownedBasis.contains(k),"Unknown hidden basis");
+        ids(d.nodes,"nodes",node);ids(d.edges,"edges",arr);ids(d.chain,"chain",arr);
+        for(size_t i=1;i<d.chain.size();i++)require(d.w.arrows.at(d.chain[i-1]).to==d.w.arrows.at(d.chain[i]).from,"Disconnected chain");
+        for(auto& row:m.at("ends")){
+            int k=integer(row.at(0),1,100000000),a=integer(row.at(1),0,100000000),b=integer(row.at(2),0,100000000);
+            arr(k);arr(a);arr(b);require(d.ends.emplace(k,Ends{a,b,row.at(3).get<bool>()}).second,"Duplicate kernel/cokernel");
+            if(a)require(d.w.arrows.at(a).to==d.w.arrows.at(k).from,"Invalid kernel endpoint");
+            if(b)require(d.w.arrows.at(b).from==d.w.arrows.at(k).to,"Invalid cokernel endpoint");
+        }
+        for(auto& row:m.at("polys")){
+            int k=integer(row.at(0),1,100000000);node(k);Polynomial p;
+            integers(row.at(1),4,-1000,1000);integers(row.at(2),4,-1000,1000);
+            require(row.at(1).size()==4&&row.at(2).size()==4,"Invalid polynomial editor");
+            for(int i=0;i<4;i++){p.a[i]=row.at(1).at(i).get<int>();p.b[i]=row.at(2).at(i).get<int>();}
+            p.x=integer(row.at(3),-100,100);p.op=integer(row.at(4),0,2);d.polys[k]=p;
+        }
+        for(auto& row:m.at("bindings")){
+            AtlasSemantics::Step b;integers(row.at(0),4096,1,100000000);b.arrows=row.at(0).get<Map>();for(int k:b.arrows)arr(k);
+            b.witness=row.at(1).get<Str>();b.evidence=AtlasSemantics::Evidence(integer(row.at(2),0,int(AtlasSemantics::Evidence::Mismatch)));
+            b.equality=row.at(3).get<std::pair<int,int>>();arr(b.equality.first);arr(b.equality.second);d.bindings.push_back(std::move(b));
+        }
+        d.object=integer(m.at("object"),0,100000000);d.arrow=integer(m.at("arrow"),0,100000000);d.target=integer(m.at("target"),0,100000000);
+        d.snakeLink=integer(m.at("snakeLink"),0,100000000);node(d.object);node(d.target);arr(d.arrow);arr(d.snakeLink);
+        if(!d.w.objects.empty()&&!d.object)d.object=d.w.objects.begin()->first;
+        if(!d.target)d.target=d.object;
+        require(!d.arrow||d.w.arrows.at(d.arrow).from==d.object,"Invalid selected arrow");
+        d.layout=integer(m.at("layout"),0,3);d.ratio=number(m.at("ratio"),.2f,.8f);d.computed=m.at("computed").get<bool>();
+        require(m.at("views").is_array()&&m.at("views").size()==4,"Invalid panel layout");
+        for(int i=0;i<4;i++)d.views[i]=loadView(m.at("views").at(i));
+        require(m.at("windows").is_array()&&m.at("windows").size()<=16,"Too many extra windows");
+        for(auto& row:m.at("windows"))out.extra.push_back(loadView(row));
+        text(m.at("statement"));text(m.at("lean"));out.claim=m.at("statement").get<Str>();out.lean=m.at("lean").get<Str>();
+        require(m.at("proof").is_array()&&m.at("proof").size()>=1&&m.at("proof").size()<=1000,"Invalid proof steps");
+        for(auto& row:m.at("proof")){
+            text(row.at(0));text(row.at(1));ProofStep p{row.at(0).get<Str>(),row.at(1).get<Str>(),integer(row.at(2),0,100000000),integer(row.at(3),0,100000000)};
+            node(p.node);arr(p.map);out.proof.push_back(std::move(p));
+        }
+        out.step=integer(m.at("currentStep"),0,int(out.proof.size())-1);return out;
+    }
+    void installScene(LoadedScene out){
+        // No changes occur until every field and relationship has validated.
+        atlas.open=false;synchronize();captureHistory();
+        previousWorkspace=sceneJson();
+        auto& h=histories[active];h.undo.clear();h.redo.clear(); // scene replacement preserves its own previous-document snapshot
+        static_cast<MathDocument&>(*this)=std::move(out.doc);
+        statement=std::move(out.claim);leanDraft=std::move(out.lean);draft=std::move(out.proof);currentStep=out.step;
+        windows.clear();for(auto& v:out.extra)windows.emplace(++serial,std::move(v));
+        h.baseline=static_cast<const MathDocument&>(*this);h.gesture=false;
+    }
+    static LoadedScene demoScene(const Str& title){
+        using namespace Algebra;using namespace AtlasSemantics;
+        Scene s;LoadedScene out;Map chain;
+        if(title=="Finite groups and quotient"){
+            s=quotientProduct(true);out.claim="Representative independence in the quotient C6 / {0,3}.";
+            auto& projection=s.w.arrows.at(3);projection.type=Morph::Group;
+            int k=s.w.inclusion(3,true);s.edges[k]="\\iota";auto& a=s.w.arrows.at(k);
+            s.nodes[a.from]="N";s.w.objects.at(a.from).x=.14f;s.w.objects.at(a.from).y=.85f;
+            out.doc.properties[k]=Mono;out.doc.properties[3]=Epi;
+        }else if(title=="Rings and fields"){
+            s=*typedExample("III.2.4");out.claim="Evaluation of a polynomial commutes with reduction from Z/6 to the field Z/3.";
+        }else if(title=="Exact modules and splitting"){
+            s=*typedExample("III.7.6");out.claim="The short exact sequence Z/2 → Z/6 → Z/3 of Z/12-modules splits.";
+            chain={1,2};
+            out.doc.properties[1]=Mono;out.doc.properties[2]=Epi;
+        }else if(title=="Infinite carriers and functions"){
+            auto n=s.symbol("\\mathbb{N}",Form::Set,.12f,.62f),r=s.symbol("\\mathbb{R}",Form::Set,.50f,.20f),
+                t=s.symbol("\\mathbb{R}",Form::Set,.85f,.62f);
+            s.w.objects.at(n).base="N";s.w.objects.at(n).rank=1;
+            for(int k:{r,t}){s.w.objects.at(k).base="R";s.w.objects.at(k).rank=1;}
+            int f=s.map(n,r,"x_n",{},Relation::Sequence),g=s.map(r,t,"g");
+            s.w.arrows.at(f).formula=RealMath::Formula("1/(x+1)");
+            s.w.arrows.at(g).formula=RealMath::Formula("2*x+1");
+            int h=s.composite(f,g,"g\\circ x");
+            s.step({f},"x_n = 1/(n+1), n ≥ 0.",Evidence::Numerical);
+            s.step({g},"g(x)=2x+1 on the real line.",Evidence::Numerical);
+            s.step({h},"g(x_n) approaches 1; the visible windows are samples.",Evidence::Numerical);
+            out.claim="An infinite sequence and its image under a continuous function.";
+        }else if(title=="Free objects and their bases"){
+            int a=s.carrier("S",{"x","y","z"},.12f,.18f);
+            int f=s.w.freeGroup(a),free=s.w.arrows.at(f).to;
+            s.nodes[free]="F(S)";s.edges[f]="\\iota";s.w.objects.at(free).x=.50f;s.w.objects.at(free).y=.18f;
+            int n=s.symbol("\\mathbb{N}",Form::Set,.12f,.65f);s.w.objects.at(n).rank=1;s.w.objects.at(n).base="N";
+            int h=s.w.freeGroup(n),infty=s.w.arrows.at(h).to;s.nodes[infty]="F(\\mathbb{N})";s.edges[h]="\\iota";
+            s.w.objects.at(infty).x=.50f;s.w.objects.at(infty).y=.65f;
+            int m=s.symbol("\\mathbb{Z}^2",Form::Module,.87f,.5f,Structure::Module);
+            auto& module=s.w.objects.at(m);module.base="Z";module.rank=2;module.alias="Free module Z^2";
+            int b=s.carrier("B",{"e_1","e_2"},.87f,.83f);module.freeBasis=b;
+            int k=s.w.byRule(b,m,Morph::Function,{{1,0},{0,1}},{"s\\mapsto e_s"});
+            auto& inc=s.w.arrows.at(k);inc.relation=Relation::Inclusion;inc.generatorInclusion=true;s.edges[k]="\\iota";
+            out.doc.ownedBasis[b]=m;out.doc.properties[k]=Mono;
+            s.step({f},"All three finite generators are genuine reduced-word letters.",Evidence::Schematic);
+            s.step({h},"A symbolic family indexed by N, not a finite list.",Evidence::Schematic);
+            s.step({k},"The free Z-module has two basis vectors; its carrier B is initially hidden.",Evidence::Schematic);
+            out.claim="Free groups on sets and a free module on its basis.";
+        }else throw std::runtime_error("Unknown demo");
+        auto& d=out.doc;d.w=std::move(s.w);d.nodeTex=std::move(s.nodes);d.edgeTex=std::move(s.edges);d.bindings=std::move(s.steps);d.chain=std::move(chain);
+        d.layout=3;d.views[0]={Ribbons};d.views[0].whole=true;d.views[1]={Proof};d.views[2]={Diagram};d.views[3]={Cayley};
+        d.object=d.w.objects.begin()->first;d.target=d.object;d.arrow=0;
+        for(auto& step:d.bindings)out.proof.push_back({step.witness,"",0,step.arrows.empty()?0:step.arrows.front()});
+        if(out.proof.empty())out.proof.push_back({"Inspect the diagram.","",0,0});
+        return out;
+    }
+    void sceneTools(){
+        if(ImGui::Button("Scenes"))ImGui::OpenPopup("scene-documents");
+        if(!ImGui::BeginPopup("scene-documents"))return;
+        if(ImGui::InputTextWithHint("##sceneName","Scene name",&sceneName))overwriteScene=false;
+        try{
+            auto dir=MathSceneIO::directory();
+            if(std::filesystem::exists(dir)){
+                std::vector<Str> sceneNames;
+                for(auto& item:std::filesystem::directory_iterator(dir)){
+                    if(!item.is_regular_file()||item.path().extension()!=".json")continue;
+                    auto u=item.path().stem().u8string();sceneNames.emplace_back(u.begin(),u.end());
+                }
+                std::sort(sceneNames.begin(),sceneNames.end());
+                ImGui::BeginChild("saved-scenes",{320,120},true);
+                for(auto& name:sceneNames)if(ImGui::Selectable(name.c_str(),name==sceneName)){sceneName=name;overwriteScene=false;}
+                ImGui::EndChild();
+            }
+            auto path=MathSceneIO::location(sceneName);bool exists=std::filesystem::exists(path);
+            if(exists)ImGui::Checkbox("Replace existing saved scene",&overwriteScene);
+            ImGui::BeginDisabled(exists&&!overwriteScene);bool save=ImGui::Button("Save");ImGui::EndDisabled();
+            ImGui::SameLine();ImGui::BeginDisabled(!exists);bool load=ImGui::Button("Load into workspace");ImGui::EndDisabled();
+            if(save){
+                auto data=sceneJson();decodeScene(data);MathSceneIO::write(path,data,overwriteScene);
+                sceneMessage="Saved: "+sceneName;overwriteScene=false;
+            }
+            if(load){
+                auto loaded=decodeScene(MathSceneIO::read(path));installScene(std::move(loaded));sceneMessage="Loaded: "+sceneName;
+                overwriteScene=false;ImGui::CloseCurrentPopup();
+            }
+        }catch(const std::exception& e){sceneMessage=e.what();}
+        if(previousWorkspace&&ImGui::Button("Restore previous workspace")){
+            try{auto out=decodeScene(*previousWorkspace);installScene(std::move(out));sceneMessage="Previous workspace restored";ImGui::CloseCurrentPopup();}
+            catch(const std::exception& e){sceneMessage=e.what();}
+        }
+        ImGui::SeparatorText("Ready-made scenes");
+        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases"}){
+            if(ImGui::Selectable(title)){try{auto out=demoScene(title);installScene(std::move(out));sceneName=title;sceneMessage="Opened: "+sceneName;ImGui::CloseCurrentPopup();}
+                catch(const std::exception& e){sceneMessage=e.what();}}
+        }
+        if(!sceneMessage.empty())ImGui::TextWrapped("%s",sceneMessage.c_str());
+        ImGui::EndPopup();
+    }
+    void helpWindow(){
+        if(!helpOpen)return;ImGui::SetNextWindowSize({580,480},ImGuiCond_FirstUseEver);
+        Str title="Math workspace controls###math-help"+std::to_string(reinterpret_cast<uintptr_t>(this));
+        if(ImGui::Begin(title.c_str(),&helpOpen,ImGuiWindowFlags_NoSavedSettings)){
+            ImGui::SeparatorText("Diagram");
+            ImGui::TextWrapped("Click: select a node or arrow. Ctrl/Shift+click: extend selection. Drag nodes or drag empty space to box-select. Double-click a node and click a target to make a map. Shift+A: insert object. Right-click a node or arrow: rename, inspect, generate free group, show basis or edit map.");
+            ImGui::TextWrapped("Ctrl+A selects visible items; Delete removes selection; Escape cancels. Ctrl+Z undo; Ctrl+Y or Ctrl+Shift+Z redo. Alt snaps alignment; Alt+Shift/Ctrl snaps paths; Alt+Ctrl+wheel adjusts link length.");
+            ImGui::SeparatorText("Ribbons and views");
+            ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates a free-group Cayley view.");
+            ImGui::SeparatorText("Documents and proof");
+            ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
+        }ImGui::End();
+    }
     void pane(View& v) {
         ImGui::SetNextItemWidth(125);
         ImGui::Combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
@@ -2948,20 +3211,12 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(v.mode==Diagram&&w.objects.empty())ImGui::Dummy({1,20});
         if(v.mode==Diagram&&!w.objects.empty()) {
-            if(ImGui::GetItemRectMax().x+168<ImGui::GetWindowPos().x+ImGui::GetWindowWidth())ImGui::SameLine();
             ImGui::Checkbox("Decorated",&v.decorated);
 
             ImGui::SameLine();
             if(ImGui::SmallButton("Chains"))ImGui::OpenPopup("Chain tools");
             ImGui::SetNextWindowSize({410,370},ImGuiCond_Appearing);
             if(ImGui::BeginPopup("Chain tools")){chainInspector();ImGui::EndPopup();}
-            ImGui::SetNextItemWidth(115);
-            ImGui::InputTextWithHint("##node","Name (LaTeX)",&names[object]);
-            if(arrow) {
-                ImGui::SameLine();ImGui::SetNextItemWidth(100);
-                if(ImGui::InputTextWithHint("##edge","Map LaTeX",&edgeTex[arrow]) && ends.contains(arrow))
-                    nameEnds(arrow);
-            }
         }
         if(v.mode==Table&&w.objects.at(object).ring()){ImGui::SameLine();ImGui::Checkbox("Multiply",&v.product);}
         Point size=ImGui::GetContentRegionAvail(), p=ImGui::GetCursorScreenPos();
@@ -3125,6 +3380,8 @@ public:
             atlas.navigate();
             synchronize();
         }
+        if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();sceneTools();
+        ImGui::SameLine();if(ImGui::Button("Help"))helpOpen=!helpOpen;
         Point p=ImGui::GetCursorScreenPos(), size=ImGui::GetContentRegionAvail();
         bool cols=layout==1 || layout==3, rows=layout>=2;
         float x=cols?size.x*ratio:size.x, y=rows?size.y*(cols?.5f:ratio):size.y;
@@ -3159,5 +3416,6 @@ public:
             if (!open) it=windows.erase(it); else ++it;
         }
         captureHistory();
+        helpWindow();
     }
 };

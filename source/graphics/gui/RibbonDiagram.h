@@ -327,12 +327,7 @@ inline void numericalRow(auto& c,auto& v,Strip& a,int id,float width,float hh){
     // can't be mistaken for an element or a link endpoint.
     c.text(a.x+3.75f*a.pitch,a.y,"...",muted,14);
     if(kind!=NumberDomain::Natural||state.offset>4)c.text(a.x-3.75f*a.pitch,a.y,"...",muted,14);
-    {
-        const char* hint=integer?"Wheel: scroll":"sample window";
-        if(dense&&over)hint="Wheel: scroll sample window; Ctrl+wheel: finer grid";
-        if(kind==NumberDomain::Complex)hint=over?"Wheel: real slice; Ctrl+wheel: imaginary slice":"complex sample slice";
-        c.text(a.x,a.y+hh+11,hint,muted,11);
-    }
+    if(!integer)c.text(a.x,a.y+hh+11,kind==NumberDomain::Complex?"complex sample slice":"sample window",muted,11);
 }
 inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float width,float hh){
     const int count=g.rank<0?5:std::max(g.rank,1);

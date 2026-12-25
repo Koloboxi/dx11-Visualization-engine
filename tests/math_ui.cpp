@@ -68,6 +68,40 @@ struct SandboxTest {
         size_t visible=0;for(auto& [i,g]:s.w.objects)if(!s.hidden(i))++visible;
         assert(draw->TotalVtxCount>(visible<2?250:900));
     }
+    static void sceneDocuments(MathSandbox& s,auto& frame){
+        using namespace Algebra;using namespace MathSceneIO;
+        auto roundtrip=[&](){
+            auto data=s.sceneJson();auto loaded=s.decodeScene(Json::parse(data.dump()));
+            assert(loaded.doc.w.sameState(s.w));assert(loaded.doc.names==s.names&&loaded.doc.nodeTex==s.nodeTex);
+            assert(loaded.doc.ownedBasis==s.ownedBasis&&loaded.doc.shownBasis==s.shownBasis);
+            assert(loaded.claim==s.statement&&loaded.lean==s.leanDraft&&loaded.proof.size()==s.draft.size());
+            return data;
+        };
+        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases"}){
+            s.installScene(s.demoScene(title));frame(s);auto data=roundtrip();
+            assert(s.w.objects.size()>=2&&s.w.arrows.size()>=1);
+            s.names[s.object]=R"(Проверка \alpha)";s.statement="Утверждение";s.leanDraft="-- пользовательская заметка";
+            s.draft[0].reason="Причина";s.draft[0].tex=R"(x\to y)";auto before=roundtrip();
+            for(auto bad:{1,2,3,4,5}){
+                auto corrupt=before;
+                if(bad==1)corrupt["version"]=999;
+                if(bad==2)corrupt["workspace"]["arrows"][0]["data"]["to"]=9999999;
+                if(bad==3)corrupt["workspace"]["objects"][0]["data"]["n"]=0;
+                if(bad==4)corrupt["document"]["proof"][0][3]=9999999;
+                if(bad==5)corrupt["workspace"]["arrows"][0]["data"]["formula"]="1/(";
+                bool rejected=false;try{s.installScene(s.decodeScene(corrupt));}catch(const std::exception&){rejected=true;}
+                assert(rejected&&s.sceneJson()==before);
+            }
+            auto path=std::filesystem::temp_directory_path()/("atlas-scene-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))/"scene.json";
+            write(path,before);assert(read(path)==before);
+            bool rejected=false;try{write(path,data);}catch(const std::exception&){rejected=true;}
+            assert(rejected&&read(path)==before);
+            write(path,data,true);assert(read(path)==data);
+            std::filesystem::remove(path);std::filesystem::remove(path.parent_path());
+        }
+        s.helpOpen=true;frame(s);s.helpOpen=false;frame(s);
+        std::puts("Scene documents: 5 demos, JSON round-trips, exact UTF-8 notes, malformed graph/proof rejection, atomic overwrite OK");
+    }
     static void ribbonEditor(MathSandbox& s,auto& frame){
         using namespace Algebra;
         using namespace RibbonVisual;
@@ -433,6 +467,8 @@ struct SandboxTest {
                 assert(s.w.objects.contains(s.object));
                 if(s.arrow)assert(s.w.arrows.contains(s.arrow));
             }
+            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));}
+            catch(const std::exception& e){std::fprintf(stderr,"Save roundtrip %s: %s\n",card.id.c_str(),e.what());throw;}
             auto& view=s.views[0];
             view.whole=true;frame(s);
             auto scope=s.ribbonSlice(view);
@@ -482,6 +518,8 @@ struct SandboxTest {
                     assert(s.bindings[j].status(s.w)!=AtlasSemantics::Evidence::Unchecked);
                 }
             }
+            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));}
+            catch(const std::exception& e){std::fprintf(stderr,"Save roundtrip example %s: %s\n",card.id.c_str(),e.what());throw;}
             s.views[0].whole=true;frame(s);s.views[0].whole=false;
             assert(s.views[2].mode==MathDocument::Diagram);
             if(card.id=="II.7.4"){
@@ -581,6 +619,7 @@ int main() {
     MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
+    MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);
     io.DisplaySize={800,500};
     frame(first);
     ImGui::DestroyContext();

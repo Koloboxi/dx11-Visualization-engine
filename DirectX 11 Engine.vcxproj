@@ -265,6 +265,7 @@
     <ClInclude Include="source\graphics\Algebra.h" />
     <ClInclude Include="source\graphics\AtlasSemantics.h" />
     <ClInclude Include="source\graphics\AtlasMapEdits.h" />
+    <ClInclude Include="source\graphics\MathSceneIO.h" />
     <ClInclude Include="source\graphics\gui\Panel.h" />
     <ClInclude Include="source\graphics\gui\MathSandbox.h" />
     <ClInclude Include="source\graphics\gui\RibbonDiagram.h" />
