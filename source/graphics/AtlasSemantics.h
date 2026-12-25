@@ -243,6 +243,108 @@ inline Scene sequenceArithmetic(bool example){
     }
     return s;
 }
+// Concrete algebra examples use their actual scalar ring. A binary operation or
+// multiplication by a fixed scalar need not itself be a unital ring map.
+inline std::optional<Scene> typedExample(const S& id){
+    if(!id.starts_with("III."))return std::nullopt;
+    Scene s;
+    auto sample=[&](Map f,S t){s.step(std::move(f),std::move(t),Evidence::Numerical);};
+    auto pairs=[&](int n,S name){
+        std::vector<S> labels;
+        for(int i=0;i<n;++i)for(int j=0;j<n;++j)labels.push_back("("+std::to_string(i)+","+std::to_string(j)+")");
+        return s.carrier(name,labels,.21f,.45f);
+    };
+    auto mod=[&](int n,float x,float y){
+        int i=s.residue(n,x,y,true);s.w.objects.at(i).scalars=12;return i; // common scalar ring Z/12
+    };
+    auto linear=[&](int a,int b,S name,int k,Relation r=Relation::Map){
+        return s.table(a,b,name,[&](int i){return k*i%s.w.objects.at(b).size();},r,Morph::Module);
+    };
+    if(id=="III.5.1"){
+        int p=pairs(6,"R\\times M"),m=mod(6,.78f,.50f);s.w.objects.at(m).scalars=6;
+        int f=s.table(p,m,"r x",[](int i){return (i/6)*(i%6)%6;},Relation::Operation);
+        sample({f},"M = Z/6 над R = Z/6: умножение скаляра задано на всех парах.");
+        sample({f},"Например (2·3)·4 = 2·(3·4) = 0 в M.");
+    }else if(id=="III.5.2"||id=="III.5.3"||id=="III.6.4"||id=="III.7.1"||id=="III.7.2"||
+             id=="III.7.3"||id=="III.7.4"||id=="III.7.6"){
+        bool hom=id=="III.7.4";
+        int a=mod(2,.18f,.50f),b=mod(hom?4:6,.50f,.50f),c=mod(hom?2:3,.82f,.50f);
+        int f=linear(a,b,"i",hom?0:3,hom?Relation::Map:Relation::Inclusion);
+        int p=linear(b,c,"q",1,Relation::Projection),h=s.composite(f,p,"qi");
+        if(id=="III.5.2"){
+            sample({p},"Редукция Z/6 → Z/3 линейна над Z/12.");sample({f,p},"Ядро равно {0,3}.");
+            sample({f},"Кратные 3 остаются в ядре после умножения на скаляр.");
+        }else if(id=="III.5.3"){
+            sample({f,p},"Фактор по {0,3} имеет три класса.");sample({p},"Класс однозначно задаёт элемент образа Z/3.");
+        }else if(id=="III.6.4"){
+            int whole=linear(b,b,"1_M",1);sample({whole},"Класс 1 порождает весь модуль Z/6 над Z/12.");
+            sample({f},"Контраст: класс 3 порождает только {0,3}.");
+        }else if(id=="III.7.1"){sample({h},"Композит нулевой.");sample({f,p},"im i = {0,3} = ker q.");}
+        else if(id=="III.7.2"){
+            int l=mod(1,.05f,.16f),r=mod(1,.95f,.84f);
+            int z1=linear(l,a,"0",0),z2=linear(c,r,"0",0);
+            sample({z1,f},"Нулевой модуль и включение ядра.");sample({f,p},"Образ и ядро равны {0,3}.");
+            sample({p,z2},"q сюръективна; последовательность завершается нулём.");
+        }else if(id=="III.7.3"){
+            sample({h},"q обращает образ i в ноль.");sample({f,p},"Линейная карта, зануляющая {0,3}, постоянна на его смежных классах.");
+            sample({p},"Z/6 / {0,3} ≅ Z/3.");
+        }else if(hom){
+            int z=mod(2,.50f,.80f),inc=linear(z,b,"Z_n",2,Relation::Inclusion);
+            sample({h},"Z/2 → Z/4 → Z/2: первая карта нулевая.");sample({inc,f},"Циклы {0,2}, границы {0}.");
+            sample({inc},"H ≅ Z/2: класс 2 является нетривиальным циклом.");
+        }else{
+            int sec=linear(c,b,"s",4),identity=linear(c,c,"1",1),ps=s.composite(sec,p,"qs");
+            s.compare(ps,identity,"Сечение s(y)=4y имеет qs=1 на Z/3.",true);
+            sample({sec,p,f},"b−s(qb) принадлежит образу i.");sample({sec,f},"i(a)+s(c) восстанавливает каждый элемент.");
+        }
+    }else if(id=="III.2.4"||id=="III.2.1"||id=="III.2.3"||id.starts_with("III.3.")||id.starts_with("III.4.")){
+        int a=s.residue(6,.48f,.5f),b=s.residue(3,.84f,.5f);
+        int q=s.table(a,b,"q",[](int i){return i%3;},Relation::Projection,Morph::Ring);
+        auto ideal=[&](int k,float y){
+            Group g{Kind::Cyclic,6/k,1};g.structure=Structure::Ideal;g.scalars=6;g.parent=a;g.alias="Ideal";
+            for(int i=0;i<6;i+=k){g.labels.push_back(std::to_string(i));g.embedding.push_back(i);}
+            int n=s.object(g,"("+std::to_string(k)+")",.16f,y);
+            return s.table(n,a,"i",[k](int i){return k*i;},Relation::Inclusion);
+        };
+        if(id=="III.2.4"){
+            int p6=s.table(a,a,"p_6",[](int i){return (1+2*i+3*i*i)%6;});
+            int p3=s.table(b,b,"p_3",[](int i){return (1+2*i+3*i*i)%3;});
+            int l=s.composite(p6,q,"qp_6"),r=s.composite(q,p3,"p_3q");
+            sample({q},"q: Z/6 → Z/3 сохраняет 0 и 1.");sample({p6,p3},"Берём p(X)=1+2X+3X² и редуцируем коэффициенты.");
+            s.compare(l,r,"Вычисление и редукция согласуются на всех шести аргументах.",true);
+        }else if(id=="III.2.1"){sample({q},"Редукция сохраняет сложение.");sample({q},"Она также сохраняет произведение и единицу.");}
+        else if(id=="III.2.3"){sample({q},"5·5=1 в Z/6.");sample({q},"q(5)=2 и 2·2=1 в Z/3.");sample({q},"Образ обратного обратен образу.");}
+        else if(id=="III.3.3"){
+            int i=ideal(2,.19f),j=ideal(3,.78f),z=ideal(6,.49f);
+            sample({i,j},"I=(2), J=(3) в Z/6.");sample({i,j},"Кратные 2 и кратные 3 замкнуты под умножением кольца.");
+            sample({z},"В пересечении лежит только нулевой класс.");
+        }else{
+            int inc=ideal(3,.50f);
+            if(id=="III.3.1"){sample({q},"Ядро q = {0,3}.");sample({inc,q},"Кратные 3 остаются в ядре при умножении с любой стороны.");}
+            if(id=="III.3.2"){sample({q},"Редукция по (3).");sample({q,inc},"Представители 1 и 4 дают один образ.");sample({q},"Фактор изоморфен образу Z/3.");}
+            if(id=="III.4.1"){sample({inc},"(3) = {0,3} в Z/6.");sample({inc},"Это пример главного идеала, не PID.");}
+            if(id=="III.4.2"){sample({inc},"1 не лежит в (3).");sample({q},"Фактор Z/3 не имеет делителей нуля.");sample({q,inc},"Фактор — поле, значит идеал максимален.");}
+            if(id=="III.4.3"){sample({q},"Фактор — ненулевое кольцо Z/3.");sample({q},"Из q(a)q(b)=0 следует q(a)=0 или q(b)=0.");sample({inc},"Следовательно, a или b лежит в (3).");}
+            if(id=="III.4.4"){sample({q},"Сюръекция на поле Z/3 сохраняет 1.");sample({q},"Ненулевые классы 1 и 2 обратимы.");sample({inc,q},"Ядро (3) максимально.");}
+        }
+    }else if(id.starts_with("III.1.")||id=="III.2.2"){
+        int n=(id=="III.1.3"||id=="III.1.4")?5:6;
+        int p=pairs(n,"R^2"),r=s.residue(n,.78f,.60f);
+        int plus=s.table(p,r,"+",[&](int i){return (i/n+i%n)%n;},Relation::Operation);
+        int times=s.table(p,r,"\\cdot",[&](int i){return (i/n)*(i%n)%n;},Relation::Operation);
+        if(id=="III.1.1"){sample({plus},"Сложение в Z/6.");sample({times,plus},"Например, 2(3+4)=2·3+2·4=2.");}
+        if(id=="III.1.2"){sample({plus,times},"Сравним a(0+0) и a·0.");sample({plus},"В аддитивной группе можно сократить одинаковые слагаемые.");sample({times},"На всех парах (a,0) произведение равно 0.");}
+        if(id=="III.1.3"){sample({times},"В Z/5 единица отлична от нуля.");sample({times},"Таблица симметрична.");sample({times},"Нули встречаются только при одном из множителей 0.");}
+        if(id=="III.1.4"){sample({times},"Ненулевые элементы поля Z/5 обратимы.");sample({times},"Например, 2⁻¹=3.");sample({times},"Умножение на 3 сокращает ненулевой множитель 2.");}
+        if(id=="III.1.6"){sample({times},"В Z/6 элементы 1 и 5 обратимы.");sample({times},"5·5 = 1.");sample({times},"Обратный к произведению единиц — произведение обратных в обратном порядке.");}
+        if(id=="III.2.2"){
+            int l=s.table(r,r,"L_2",[](int i){return 2*i%6;}),m=s.table(r,r,"L_4",[](int i){return 4*i%6;});
+            int h=s.composite(l,l,"L_2L_2");sample({l,plus},"L₂ — аддитивная карта, не унитальный морфизм колец.");sample({l},"L₂(1)=2.");
+            s.compare(h,m,"L₂L₂=L₄ на всём Z/6.",true);
+        }
+    }else return std::nullopt;
+    return s;
+}
 inline std::optional<Scene> build(const S& id,bool example){
     if(id=="I.3.2")return opposite();
     if(id=="I.4.2")return cancellation();
@@ -251,6 +353,7 @@ inline std::optional<Scene> build(const S& id,bool example){
     if(id=="III.1.5")return horner(example);
     if(id=="A.1.2")return bounds(example);
     if(id=="A.2.9")return sequenceArithmetic(example);
+    if(example)return typedExample(id);
     return std::nullopt;
 }
 }

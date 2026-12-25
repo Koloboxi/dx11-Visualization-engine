@@ -359,6 +359,7 @@ struct SandboxTest {
         atlas.current=0;frame(s);
         assert(!s.views[0].whole&&s.views[2].decorated);
         s.nodeTex[1]="S_1";
+        int generalSteps=0,exampleCards=0,exampleSteps=0;
         for(int i=0;i<int(atlas.cards.size());i++) {
             atlas.current=i;
             auto& card=atlas.cards[i];
@@ -375,6 +376,8 @@ struct SandboxTest {
             for(int j=0;j<int(card.steps.size());++j) {
                 card.step=j;
                 frame(s);
+                ++generalSteps;
+                if(!s.bindings.empty()){assert(s.bindings.size()==card.steps.size()); for(int k:s.bindings[j].arrows)assert(s.edges.contains(k));}
                 assert(MathNotation::formulae.contains(card.frames[j]));
                 assert(s.lastStep==j && s.active==card.id);
                 assert(s.w.objects.contains(s.object));
@@ -420,7 +423,15 @@ struct SandboxTest {
                 s.toggleEnds(6);assert(!s.hidden(9)&&!s.hidden(10));
             }
             if(!StudyAtlas::hasExample(card))continue;
-            card.example=true;frame(s);
+            card.example=true;++exampleCards;
+            for(int j=0;j<int(card.steps.size());++j){
+                card.step=j;frame(s);++exampleSteps;
+                if(!s.bindings.empty()){
+                    assert(s.bindings.size()==card.steps.size());
+                    for(int k:s.bindings[j].arrows)assert(s.edges.contains(k));
+                    assert(s.bindings[j].status(s.w)!=AtlasSemantics::Evidence::Unchecked);
+                }
+            }
             s.views[0].whole=true;frame(s);s.views[0].whole=false;
             assert(s.views[2].mode==MathDocument::Diagram);
             if(card.id=="A.3.4")assert(s.w.evaluateReal(3,-2.)==5.);
@@ -439,13 +450,15 @@ struct SandboxTest {
                 assert(action.image==table);
                 frame(s);
             }
-            if(card.preset=="map"){
+            if(card.preset=="map"&&s.bindings.empty()){
                 card.multiplier=2;s.applyParameter();
                 assert(s.w.arrows.at(s.arrow).image[1]==2);
             }
             card.example=false;frame(s);
         }
         atlas.current=0;frame(s);
+        assert(atlas.cards.size()==122&&generalSteps==340&&exampleCards>=90);
+        std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
         atlas.open=false;frame(s);
         assert(s.active.empty() && s.w.objects.size()==2 && s.windows.size()==1);
@@ -461,6 +474,8 @@ struct SandboxTest {
         assert(s.w.objects.size()==4);
         frame(s);
         atlas.open=true;frame(s);
+        assert(atlas.cards.size()==122&&generalSteps==340&&exampleCards>=90);
+        std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
     }
 };
