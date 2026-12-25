@@ -65,7 +65,57 @@ struct SandboxTest {
         assert(draw->Valid&&draw->CmdListsCount>0&&draw->TotalVtxCount>0);
         // A newly inserted node precedes its tree row by a frame.
         // Empty diagrams still render the pane toolbar and construction header.
-        assert(draw->TotalVtxCount>(s.w.objects.size()<2?250:900));
+        size_t visible=0;for(auto& [i,g]:s.w.objects)if(!s.hidden(i))++visible;
+        assert(draw->TotalVtxCount>(visible<2?250:900));
+    }
+    static void ribbonEditor(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        using namespace RibbonVisual;
+        s.w=Workspace{};s.nodes.clear();s.edges.clear();
+        Group n{Kind::Abstract,1,1};n.structure=Structure::Set;n.base="N";n.rank=1;n.tex="\\mathbb{N}";
+        Group r=n;r.base="R";r.tex="\\mathbb{R}";
+        int a=s.w.add(n),b=s.w.add(n),c=s.w.add(r);
+        int f=s.w.byRule(a,b,Morph::Function,{}),g=s.w.byRule(b,c,Morph::Function,{});
+        s.w.arrows.at(g).formula=RealMath::Formula("1/x");s.w.arrows.at(g).relation=Relation::Sequence;
+        s.selectArrow(f);s.selectNode(a);
+        assert(!s.arrow&&s.ribbonSlice(s.views[0]).objects==std::set<int>{a});
+        s.layout=0;s.views[0]={MathDocument::Ribbons};s.views[0].whole=true;
+        frame(s);auto scope=s.ribbonSlice(s.views[0]);assert(scope.objects.size()==3&&scope.arrows.size()==2);
+        // Same window construction used by Whole, chain and multiselection.
+        struct ProbeCanvas {bool over=true;bool hit(float,float,float,float){return over;}void text(float,float,const char*,ImU32,int){}};
+        ProbeCanvas probe;auto& v=s.views[0];auto& io=ImGui::GetIO();
+        Strip left,right,real;left.numeric=right.numeric=NumberDomain::Natural;real.numeric=NumberDomain::Real;
+        io.MouseWheel=5;numericalRow(probe,v,left,a,320,18);
+        assert(v.scroll.at({a,-10}).goal==0&&left.samples.front()==0);
+        io.MouseWheel=-8;numericalRow(probe,v,left,a,320,18);io.MouseWheel=0;
+        for(int i=0;i<30;i++)numericalRow(probe,v,left,a,320,18);
+        numericalRow(probe,v,right,b,320,18);assert(left.samples.front()>0&&right.samples.front()==0);
+        numericalRow(probe,v,real,c,320,18);assert(real.samples.front()<0&&real.samples.back()>0);
+        auto old=v.scroll.at({a,-10}).offset;probe.over=false;numericalRow(probe,v,left,a,320,18);
+        assert(std::abs(v.scroll.at({a,-10}).offset-old)<.01f);
+        s.generateFree(a);int symbolic=s.object;assert(s.w.objects.at(symbolic).symbolicFree&&s.w.objects.at(symbolic).freeBasis==a);
+        assert(!s.hidden(a));
+        Group z{Kind::Cyclic,3,1};z.structure=Structure::Ring;int d=s.w.add(z);
+        s.generateFree(d);auto free=s.object;
+        assert(s.w.objects.at(free).freeWord&&s.w.objects.at(free).rank==3&&s.w.objects.at(free).freeBasis==d);
+        int inc=s.w.nextArrow-1;assert(s.w.arrows.at(inc).generatorInclusion&&s.w.evaluate(inc,{2})==Map{3});
+        Group q{Kind::Abstract,1,1};q.freeWord=true;q.rank=2;int e=s.w.add(q);s.addBasis(e);
+        int basis=s.w.objects.at(e).freeBasis;assert(basis&&s.hidden(basis)&&s.w.objects.at(basis).size()==2);
+        s.shownBasis.insert(basis);assert(!s.hidden(basis));
+        s.selectNode(e);s.views[0].mode=MathDocument::Diagram;s.views[0].whole=false;
+        frame(s);s.histories[s.active]={};s.captureHistory();
+        float x=s.w.objects.at(e).x;s.w.objects.at(e).x=x+.1f;s.captureHistory();
+        assert(s.historyStep(false)&&s.w.objects.at(e).x==x);
+        assert(s.historyStep(true)&&std::abs(s.w.objects.at(e).x-x-.1f)<.001f);
+        s.eraseSelection();s.captureHistory();assert(!s.w.objects.contains(e)&&!s.w.objects.contains(basis));
+        assert(s.historyStep(false)&&s.w.objects.contains(e)&&s.w.objects.contains(basis));
+        // Real UI keyboard shortcuts act on the graph as a whole.
+        frame(s);io.AddMousePosEvent(850,450);frame(s);io.AddKeyEvent(ImGuiMod_Ctrl,true);
+        io.AddKeyEvent(ImGuiKey_A,true);frame(s);io.AddKeyEvent(ImGuiKey_A,false);frame(s);
+        assert(s.nodes.size()==s.w.objects.size());
+        io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
+        io.AddKeyEvent(ImGuiKey_Escape,true);frame(s);io.AddKeyEvent(ImGuiKey_Escape,false);frame(s);
+        assert(s.nodes.empty()&&s.edges.empty()&&!s.arrow);
     }
     static void ribbons(MathSandbox& s,auto& frame){
         using namespace Algebra;
@@ -530,6 +580,7 @@ int main() {
     frame(second);SandboxTest::editing(second,frame);
     MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
+    MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
     io.DisplaySize={800,500};
     frame(first);
     ImGui::DestroyContext();

@@ -216,6 +216,24 @@ middle button and reset with **Fit**.
   the theorem. Other statuses distinguish a numerical example, a schematic
   general case, an unverified binding, and a checked mismatch. The explanation
   describes the authored construction, not a proof about a user's edits.
+- Ribbons show independent scrollable windows on the infinite number
+  carriers ℕ, ℤ, ℚ, ℝ and ℂ, including **Whole diagram**. Wheel over a
+  strip moves its window; ℕ stops at zero. ℚ/ℝ/ℂ are sampled windows, not
+  finite enumerations. Ctrl+wheel changes the grid on ℚ/ℝ or the imaginary
+  slice on ℂ. Existing free-module coordinate controls still work.
+- Free groups and manually created free modules have a generating-set
+  object and canonical inclusion. Show/hide that automatically created
+  basis using the free object's right-click menu. Right-click any
+  noncategorical carrier to generate its free group; finite carriers up
+  to 26 elements support the reduced-word editor, while larger or abstract
+  carriers retain a symbolic family of generators without fake enumeration.
+- In the Diagram, click a node for a node-only selection; dragging an
+  existing multiselection moves the group. Ctrl+A selects visible nodes
+  and arrows, Delete removes the selection, Escape cancels/clears. Ctrl+Z
+  and Ctrl+Y (or Ctrl+Shift+Z) undo/redo document edits, including moves,
+  generation, map edits and deletion, separately for each cached document.
+  Up to 24 graph-edit snapshots are kept in memory per document; this
+  does not add full-document disk persistence or clipboard paste.
 - **Table edits** undoes/redoes up to 32 finite map-table edits per document;
   unrelated objects are not rolled back. For migrated finite atlas examples,
   **Save changed tables** writes a versioned per-card overlay under

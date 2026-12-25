@@ -18,6 +18,7 @@ enum class Morph { Group, Function, Ring, Module, Formal };
 enum class Form { Auto, Set, Group, Cyclic, Quotient, Cosets, Interval, Product, Ring, Module, Zero, Category };
 enum class Relation { Map, Inclusion, Projection, Action, Sequence, Operation };
 enum class Kind { Cyclic, Dihedral, Product, Abstract, Tabulated };
+enum class NumberDomain { None, Natural, Integer, Rational, Real, Complex };
 
 // Normal form r^i s^j, indexed by i + n*j. For a direct product s commutes
 // with r. For D_n, s^2=1 and s r s = r^-1.
@@ -35,6 +36,8 @@ struct Group {
     std::string tex;
     int rank=0; // -1 for a countable basis
     bool freeWord=false;
+    int freeBasis=0;
+    bool symbolicFree=false;
     int integerStep=1;
     std::string base;
     Form form=Form::Auto;
@@ -42,6 +45,19 @@ struct Group {
     std::string divisor;
     int subgroup=0,ambient=0;
     bool unionSet=false;
+    NumberDomain numbers(const std::string& label="")const{
+        if(!abstract()||freeWord||module()||form==Form::Interval||form==Form::Product||form==Form::Category||
+           form==Form::Quotient||form==Form::Zero||rank>1||rank<0||integerStep!=1)return NumberDomain::None;
+        const std::string& t=label.empty()?tex:label;
+        for(auto [b,d]:std::initializer_list<std::pair<const char*,NumberDomain>>{
+            {"N",NumberDomain::Natural},{"Z",NumberDomain::Integer},{"Q",NumberDomain::Rational},
+            {"R",NumberDomain::Real},{"C",NumberDomain::Complex}}){
+            std::string symbol="\\mathbb{"+std::string(b)+"}";
+            if((rank==1&&base==b)||t==symbol||t=="("+symbol+",+)")return d;
+        }
+        return NumberDomain::None;
+    }
+    bool operator==(const Group&)const=default;
     bool realLine()const{return abstract()&&rank==1&&base=="R";}
     bool lattice()const{return abstract() && rank!=0 && !freeWord && base=="Z";}
     bool strips()const{return abstract() && rank!=0 && !freeWord;}
@@ -213,6 +229,12 @@ struct Arrow {
     // Representative pairs in the diagram, never a finite lookup table.
     std::vector<std::pair<std::string,std::string>> representatives;
     int projection=0;
+    bool generatorInclusion=false;
+    bool sameState(const Arrow& o)const{
+        return *this==o&&first==o.first&&second==o.second&&type==o.type&&columns==o.columns&&rules==o.rules&&
+            polynomial==o.polynomial&&formula.source==o.formula.source&&relation==o.relation&&regular==o.regular&&
+            representatives==o.representatives&&projection==o.projection&&generatorInclusion==o.generatorInclusion;
+    }
     bool operator==(const Arrow& other) const {
         return from == other.from && to == other.to && image == other.image && path == other.path;
     }
@@ -475,6 +497,28 @@ struct Workspace {
     std::map<int,Group> objects;
     std::map<int,Arrow> arrows;
     int nextObject = 1, nextArrow = 1;
+    bool sameState(const Workspace& o)const{
+        if(objects!=o.objects||arrows.size()!=o.arrows.size()||nextObject!=o.nextObject||nextArrow!=o.nextArrow)return false;
+        for(auto& [k,f]:arrows)if(!o.arrows.contains(k)||!f.sameState(o.arrows.at(k)))return false;
+        return true;
+    }
+    // Finite carriers are indexed by their actual elements. The free group
+    // uses reduced signed words when their basis fits the word editor.
+    // Infinite/large carriers retain a symbolic generator family.
+    int freeGroup(int basis){
+        auto& b=objects.at(basis);
+        Group g{Kind::Abstract,1,1};g.form=Form::Group;g.freeBasis=basis;
+        g.freeWord=!b.abstract()&&b.size()<=26;
+        g.symbolicFree=!g.freeWord;g.rank=g.freeWord?b.size():0;
+        g.alias="Free group";g.x=b.x;g.y=b.y;
+        int target=add(g);
+        std::vector<Map> columns;
+        if(g.freeWord)for(int i=1;i<=g.rank;i++)columns.push_back({i});
+        int k=byRule(basis,target,Morph::Function,std::move(columns),{"s\\mapsto [s]"});
+        auto& f=arrows.at(k);f.relation=Relation::Inclusion;f.generatorInclusion=true;
+        if(g.symbolicFree)f.representatives={{"s","[s]"},{"t","[t]"}};
+        return k;
+    }
     int add(Group group) {
         if(group.size()==1) group.a=group.b=0;
         int id = nextObject++;
@@ -550,6 +594,8 @@ struct Workspace {
             return Map{f.image[x[0]]};
         }
         if(f.path.empty())return x;
+        if(f.generatorInclusion&&src.base=="N"&&dst.module()&&dst.rank<0&&x.size()==1&&x[0]>=0)
+            return Map{1,x[0]};
         if(f.columns.empty())return {};
         if(!src.abstract()){
             if(x.size()!=1||x[0]<0||x[0]>=int(f.columns.size()))return {};
@@ -718,7 +764,7 @@ struct Workspace {
     }
     void remove(int object, int arrow) {
         if (object){
-            for(auto& [i,g]:objects)if(g.parent==object)g.parent=0;
+            for(auto& [i,g]:objects){if(g.parent==object)g.parent=0;if(g.freeBasis==object)g.freeBasis=0;}
             objects.erase(object);
         }
         // Parents always precede their composites.

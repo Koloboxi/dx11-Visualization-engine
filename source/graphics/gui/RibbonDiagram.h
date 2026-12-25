@@ -26,6 +26,9 @@ inline Slice scope(const Workspace& w,int object,int arrow,const std::set<int>& 
         for(int i:edges)if(w.arrows.contains(i)&&visible(w.arrows.at(i)))s.include(w,i);
         if(nodes.empty()&&!s.arrows.empty())return s;
     }else{
+        if(nodes.size()==1&&edges.empty()&&!arrow&&w.objects.contains(*nodes.begin())&&!hidden(*nodes.begin())){
+            s.objects.insert(*nodes.begin());return s;
+        }
         if(w.objects.contains(object)&&!hidden(object))s.objects.insert(object);
         if(arrow&&visible(w.arrows.at(arrow)))s.include(w,arrow);
         if(!expand||(arrow&&w.arrows.at(arrow).relation!=Relation::Inclusion))return s;
@@ -141,6 +144,8 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
 struct Strip {
     std::vector<S> cells;
     std::vector<double> samples;
+    NumberDomain numeric=NumberDomain::None;
+    double numericalCenter=0,numericalStep=1;
     struct Position {float x,y,alpha;};
     std::vector<Position> positions;
     std::vector<Map> values;
@@ -171,7 +176,12 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
     auto link=[&](int x,int y,C color){
         if(x>=0&&y>=0&&x<int(a.cells.size())&&y<int(b.cells.size()))flow.paths.push_back({x,y,color});
     };
-    if(!f.image.empty()){
+    if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree){
+        for(int k=0;k<int(a.cells.size());++k){
+            auto j=std::find(b.cells.begin(),b.cells.end(),"["+a.cells[k]+"]");
+            if(j!=b.cells.end())link(k,int(j-b.cells.begin()),mint);
+        }
+    }else if(!f.image.empty()){
         for(int k=0;k<int(f.image.size());k++)link(k,f.image[k],f.image[k]==0&&f.type!=Morph::Function?gold:mint);
     }else if(w.objects.at(f.from).form==Form::Zero&&f.type!=Morph::Function){
         if(b.values.empty())link(0,0,gold);
@@ -179,6 +189,12 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
             if(std::all_of(b.values[j].begin(),b.values[j].end(),[](int n){return !n;}))link(0,j,gold);
     }else if(w.objects.at(f.to).form==Form::Zero&&f.type!=Morph::Function){
         for(int j=0;j<int(a.cells.size());j++)if(a.cells[j]!="\\cdots")link(j,0,gold);
+    }else if(!a.samples.empty()&&!b.samples.empty()&&(w.realMap(i)||f.relation==Relation::Inclusion||f.formula.valid())){
+        for(int k=0;k<int(a.samples.size());k++){
+            std::optional<double> y=f.relation==Relation::Inclusion?std::optional<double>(a.samples[k]):w.evaluateReal(i,a.samples[k]);
+            if(!y)continue;
+            for(int j=0;j<int(b.samples.size());j++)if(std::abs(b.samples[j]-*y)<1e-10)link(k,j,mint);
+        }
     }else if((!a.values.empty()||!b.values.empty())&&f.representatives.empty()){
         for(int k=0;k<int(a.cells.size());++k){
             if(w.objects.at(f.from).abstract()&&a.values.empty())break;
@@ -227,8 +243,8 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
         }
     }else if(w.objects.at(f.from).abstract()&&w.objects.at(f.to).abstract()){
         bool hom=f.type==Morph::Group||f.type==Morph::Module||f.type==Morph::Ring;
-        if(hom)link(0,0,gold);
-        if(f.path.empty())for(int k=hom?1:0;k<int(a.cells.size());++k)if(a.cells[k]!="\\cdots")link(k,k,mint);
+        if(hom&&a.numeric==NumberDomain::None&&b.numeric==NumberDomain::None)link(0,0,gold);
+        if(f.path.empty()&&a.numeric==NumberDomain::None&&b.numeric==NumberDomain::None)for(int k=hom?1:0;k<int(a.cells.size());++k)if(a.cells[k]!="\\cdots")link(k,k,mint);
     }
     return flow;
 }
@@ -275,6 +291,48 @@ inline void scroll(auto& state,bool hold,bool wheel){
     else if(wheel&&io.MouseWheel)state.goal=std::clamp(state.goal-io.MouseWheel,-100000.f,100000.f);
     state.offset+=(state.goal-state.offset)*(1-std::exp(-26*io.DeltaTime));
     if(std::abs(state.goal-state.offset)<.002f)state.offset=state.goal;
+}
+inline void numericalRow(auto& c,auto& v,Strip& a,int id,float width,float hh){
+    const auto kind=a.numeric;auto& state=v.scroll[{id,-10}];auto& imag=v.scroll[{id,-11}];auto& scale=v.scroll[{id,-12}];
+    bool over=c.hit(a.x,a.y,width*.5f,hh);auto& io=ImGui::GetIO();v.rowHover|=over;
+    bool dense=kind==NumberDomain::Rational||kind==NumberDomain::Real;
+    auto& active=kind==NumberDomain::Complex&&io.KeyCtrl?imag:dense&&io.KeyCtrl?scale:state;
+    if(over&&io.MouseWheel)active.goal=std::clamp(active.goal-io.MouseWheel,-100000.f,100000.f);
+    scale.goal=std::clamp(scale.goal,0.f,12.f);
+    if(kind==NumberDomain::Natural)state.goal=std::max(0.f,state.goal);
+    for(auto* q:{&state,&imag,&scale}){
+        q->offset+=(q->goal-q->offset)*(1-std::exp(-26*io.DeltaTime));
+        if(std::abs(q->goal-q->offset)<.002f)q->offset=q->goal;
+    }
+    bool integer=kind==NumberDomain::Natural||kind==NumberDomain::Integer;
+    a.pitch=std::min(62.f,width/7.6f);a.half=hh;
+    a.cells.clear();a.values.clear();a.samples.clear();a.positions.clear();
+    int center=int(std::floor(state.offset)),j=int(std::round(imag.offset));
+    int denominator=integer?1:2+int(std::round(scale.offset)); // every denominator reachable within current UI precision
+    if(kind==NumberDomain::Real)denominator=1<<std::clamp(1+int(std::round(scale.offset)),1,13);
+    a.numericalStep=1.0/denominator;a.numericalCenter=state.offset*a.numericalStep;
+    for(int k=center-4;k<=center+4;k++){
+        if(kind==NumberDomain::Natural&&k<0)continue;
+        float dx=k-state.offset,alpha=std::clamp((3.8f-std::abs(dx))*.85f,0.f,1.f);
+        if(alpha<.01f)continue;
+        double x=k*a.numericalStep;
+        int divisor=std::gcd(std::abs(k),denominator);
+        S label=kind==NumberDomain::Rational&&k%denominator?std::to_string(k/divisor)+"/"+std::to_string(denominator/divisor):decimal(x);
+        if(kind==NumberDomain::Complex&&j)label+=(j>0?"+":"-")+std::to_string(std::abs(j))+"i";
+        a.cells.push_back(label);a.positions.push_back({a.x+dx*a.pitch,a.y,alpha});
+        if(integer)a.values.push_back({k});
+        if(kind!=NumberDomain::Complex)a.samples.push_back(x);
+    }
+    // A continuation mark is outside the actual sampled cells, so it
+    // can't be mistaken for an element or a link endpoint.
+    c.text(a.x+3.75f*a.pitch,a.y,"...",muted,14);
+    if(kind!=NumberDomain::Natural||state.offset>4)c.text(a.x-3.75f*a.pitch,a.y,"...",muted,14);
+    {
+        const char* hint=integer?"Wheel: scroll":"sample window";
+        if(dense&&over)hint="Wheel: scroll sample window; Ctrl+wheel: finer grid";
+        if(kind==NumberDomain::Complex)hint=over?"Wheel: real slice; Ctrl+wheel: imaginary slice":"complex sample slice";
+        c.text(a.x,a.y+hh+11,hint,muted,11);
+    }
 }
 inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float width,float hh){
     const int count=g.rank<0?5:std::max(g.rank,1);
@@ -323,6 +381,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(int id:s.objects){
         auto& g=w.objects.at(id);
         strips[id].cells=elements(g);
+        strips[id].numeric=g.numbers(name(id));
         if(g.form==Form::Cosets&&g.subgroup&&w.objects.contains(g.subgroup)){
             auto d=name(g.subgroup);
             if(g.abstract())strips[id].cells={d,"g"+d,"\\cdots","h"+d};
@@ -416,7 +475,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             return g.abstract()&&!g.rank&&(g.form==Form::Set||g.form==Form::Group||
                 g.form==Form::Ring||g.form==Form::Module||g.form==Form::Zero);
         };
-        if(!simple(a)||!simple(b)||prepared.contains(f.to)||a.form==Form::Zero||b.form==Form::Zero)continue;
+        if(strips[id].numeric!=NumberDomain::None||strips[f.to].numeric!=NumberDomain::None||!simple(a)||!simple(b)||prepared.contains(f.to)||a.form==Form::Zero||b.form==Form::Zero)continue;
         auto& src=strips.at(id).cells;auto& dst=strips.at(f.to).cells;
         usedSources.insert(id);
         if(generated.insert(f.to).second&&!usedSources.contains(f.to)){
@@ -479,7 +538,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float width=std::max(48.f,space-(whole?14:24));
             a.pitch=std::min(single?72.f:48.f,width/std::max<size_t>(1,a.cells.size()));
             if(g.form==Form::Category){a.cells.clear();a.half=17;continue;}
-            if((whole||!single)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
+            if(a.numeric!=NumberDomain::None){
+                numericalRow(c,view,a,id,width,hh);
+            }else if((whole||!single)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
                 moduleRows(c,view,a,id,g,width,hh);
             }else if(g.freeWord){
                 a.values.push_back({});
@@ -495,6 +556,27 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     taken=interact(key(id),a.values.empty()?Map{i}:a.values.at(i),p.x,p.y,loop?(id?1:2):0,a.coordinates.empty()?-1:a.coordinates[i]);
                 if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
             }
+        }
+    }
+    for(auto& row:levels)for(int src:row)for(int k:s.arrows){
+        auto& f=w.arrows.at(k);if(f.from!=src)continue;
+        auto& a=strips.at(src);auto& b=strips.at(loop?0:f.to);
+        if(b.numeric==NumberDomain::Real&&!a.samples.empty()&&w.realMap(k)){
+            auto inputs=a.samples;
+            for(double x:inputs){
+                auto y=w.evaluateReal(k,x);if(!y||std::abs((*y-b.numericalCenter)/b.numericalStep)>3.7)continue;
+                if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
+                float px=b.x+float((*y-b.numericalCenter)/b.numericalStep)*b.pitch;
+                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,b.y-10,1});
+                if(c.hit(px,b.y-10,b.pitch*.25f,8)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
+            }
+        }
+        if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree){
+            b.cells.clear();b.values.clear();b.positions.clear();b.samples.clear();
+            b.cells.push_back("1");
+            for(auto& label:a.cells)if(label!="\\cdots")b.cells.push_back("["+label+"]");
+            b.cells.push_back("\\cdots");
+            b.pitch=std::min(b.pitch,48.f);
         }
     }
     auto text=[&](float x,float y,const S& value,float width,C color,float px){
