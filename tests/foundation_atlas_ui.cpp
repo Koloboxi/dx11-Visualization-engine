@@ -21,8 +21,8 @@ struct SandboxTest {
                 assert(c.supplemental&&a.chapterOf(c)==0&&a.number(c)==6&&a.hasExample(c));
                 assert(c.code.empty()&&c.steps.size()==3&&c.details.size()==3&&c.frames.size()==3&&!c.definitions.empty());
                 if(firstSupplement<0)firstSupplement=i;++newCards;
-            }else if(c.id.starts_with("VIII.")){assert(a.chapterOf(c)==3);++tensor;}
-            else if(c.id.starts_with("A."))assert(a.chapterOf(c)==4);
+            }else if(c.id.starts_with("VIII.")){assert(a.chapterOf(c)==4);++tensor;}
+            else if(c.id.starts_with("A."))assert(a.chapterOf(c)==5);
         }
         assert(old==122&&newCards==8&&firstSupplement==lastI+1);
         auto select=[&](const std::string& id,bool example){

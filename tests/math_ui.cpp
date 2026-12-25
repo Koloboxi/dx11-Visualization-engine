@@ -753,10 +753,26 @@ struct SandboxTest {
         for(auto id:{"VIII.1.1","VIII.1.2a","VIII.1.2b","VIII.1.3","VIII.1.4a","VIII.1.4b","VIII.1.5a","VIII.1.5b"})assert(ids.contains(id));
         for(auto id:{"VIII.2.1","VIII.2.2a","VIII.2.2b","VIII.2.2c","VIII.2.2d","VIII.2.3a","VIII.2.3b","VIII.2.4",
                      "VIII.3.1","VIII.3.2","VIII.3.3a","VIII.3.3b","VIII.4.1","VIII.4.2a","VIII.4.2b","VIII.4.2c","VIII.4.3","VIII.4.4"})assert(ids.contains(id));
-        assert(atlas.cards.size()==size_t(legacyCards+26));
+        const auto chapterIVIds=ChapterIVAtlas::ids();
+        assert(chapterIVIds.size()>=22);
+        std::set<std::string> chapterIVSections;
+        for(auto& id:chapterIVIds){
+            assert(ids.contains(id));
+            auto subsection=id;
+            if(!subsection.empty()&&subsection.back()>='a'&&subsection.back()<='z')subsection.pop_back();
+            chapterIVSections.insert(subsection);
+        }
+        for(int section=1;section<=6;section++){
+            constexpr int counts[]={4,5,3,4,3,3};
+            for(int subsection=1;subsection<=counts[section-1];subsection++)
+                assert(chapterIVSections.contains("IV."+std::to_string(section)+"."+std::to_string(subsection)));
+        }
+        assert(chapterIVSections.size()==22);
+        assert(atlas.cards.size()==size_t(legacyCards+26)+chapterIVIds.size());
         auto chapter=[&](const std::string& id){auto it=std::find_if(atlas.cards.begin(),atlas.cards.end(),[&](auto& c){return c.id==id;});assert(it!=atlas.cards.end());return atlas.chapterOf(*it);};
         assert(chapter("I.1.1")==chapter("VIII.1.1")&&chapter("VIII.1.1")!=chapter("VIII.2.1"));
         assert(chapter("VIII.2.1")==chapter("VIII.3.1")&&chapter("VIII.3.1")==chapter("VIII.4.1"));
+        assert(chapter(chapterIVIds.front())==3&&chapter(chapterIVIds.back())==3&&chapter("VIII.2.1")==4&&chapter("A.1.1")==5);
         assert(atlas.dictionary.size()>=97);
         for(auto& d:atlas.dictionary){
             assert(!d.name.empty()&&!d.body.empty()&&!d.first.empty());
@@ -905,7 +921,7 @@ struct SandboxTest {
         }
         atlas.current=0;frame(s);
         assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
-        assert(atlas.cards.size()==148&&generalSteps>=legacyGeneralSteps+26&&exampleCards==legacyExampleCards+26&&exampleSteps>=legacyExampleSteps+26);
+        assert(atlas.cards.size()==148+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==117+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
         std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
         atlas.open=false;frame(s);
@@ -923,7 +939,7 @@ struct SandboxTest {
         frame(s);
         atlas.open=true;frame(s);
         assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
-        assert(atlas.cards.size()==148&&generalSteps>=legacyGeneralSteps+26&&exampleCards==legacyExampleCards+26&&exampleSteps>=legacyExampleSteps+26);
+        assert(atlas.cards.size()==148+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==117+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
         std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
     }

@@ -416,3 +416,32 @@ formalized catalogue and Formulae.bin remain untouched.
 masks, including authored diagram labels, into FoundationFormulae.bin and
 the bounded TensorFormulae cache parts. New cards explicitly state Lean
 formalization is absent.
+
+### Chapter IV: Groups, second encounter
+
+The atlas has a separate IV chapter, covering all 22 numbered subsections
+with 25 cards: conjugation, the class formula, Cauchy and Sylow theorems,
+composition and derived series, symmetric and alternating groups, direct
+and semidirect products, and finite abelian groups. Choose **Example inputs**
+to select a concrete group case; this creates genuine finite carriers and
+maps and is undoable, with saved scenes retaining the selected example.
+General statements remain schematic when not formalized. Finite checks do
+not establish infinite/general theorems, and unsupported subgroup enumeration
+does not present a partial list as complete. The finite-table group engine
+supports orders up to 128, including S5 and A5, and explicitly bounds subgroup
+enumeration. The IV.6.1 and IV.6.2 examples compute cyclic decomposition and
+invariant factors for the represented finite abelian groups.
+
+The original Lean catalogue and prior formula masks are preserved. Run
+`python Data/Math/typeset.py --chapter-iv-only` to validate prior caches and
+generate just the new Chapter IV masks. The new proof panels state when
+Lean has not been formalized.
+
+For explicit finite Cartesian products, enable **Stack products** in the
+Map Ribbons view to display ordered factor rows sharing the same tuple
+columns instead of flattened tuple labels. Wheel-scroll the synchronized
+window; selecting any factor cell selects the complete tuple. Canonical
+projections follow the corresponding factor rows. The view option is
+independent per ribbon view, is saved in scene JSON, and the original flat
+mode remains the default. Abstract products with explicit factors show
+schematic factor rows, not invented finite witnesses.

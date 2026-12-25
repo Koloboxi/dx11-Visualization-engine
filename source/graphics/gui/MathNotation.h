@@ -32,7 +32,10 @@ inline void typeset(ImFontAtlas* atlas){
     std::map<int,std::vector<unsigned char>> masks;
     uint16_t hdr[3];
     size_t area=0;
-    for(auto cache:{"Formulae.bin","FoundationFormulae.bin","TensorFormulae.bin","TensorFormulae2.bin","TensorFormulae3.bin"}){
+    for(auto cache:{"Formulae.bin","FoundationFormulae.bin","TensorFormulae.bin","TensorFormulae2.bin","TensorFormulae3.bin",
+                   "Group12Formulae.bin","Group12Formulae2.bin","Group12Formulae3.bin",
+                   "Group34Formulae.bin","Group34Formulae2.bin","Group34Formulae3.bin",
+                   "Group56Formulae.bin","Group56Formulae2.bin","Group56Formulae3.bin"}){
         std::ifstream in(data()/cache,std::ios::binary);
         while(in.read(reinterpret_cast<char*>(hdr),sizeof hdr)){
             auto [n,w,h]=hdr;
@@ -127,9 +130,9 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
             else if(cmd=="ker" || cmd=="coker" || cmd=="im") {word=cmd+" ";font=roman;}
             else if(!cmd.empty()){
                 static const std::map<std::string,std::string> symbols={
-                    {"forall","∀"},{"exists","∃"},{"in","∈"},{"notin","∉"},{"subset","⊂"},{"subseteq","⊆"},
+                    {"trianglelefteq","⊴"},{"lhd","⊲"},{"unlhd","⊴"},{"rhd","⊳"},{"unrhd","⊵"},{"rtimes","⋊"},{"ltimes","⋉"},{"mid","∣"},{"nmid","∤"},{"vert","|"},{"forall","∀"},{"exists","∃"},{"in","∈"},{"notin","∉"},{"subset","⊂"},{"subseteq","⊆"},
                     {"cong","≅"},{"simeq","≃"},{"equiv","≡"},{"Rightarrow","⇒"},{"implies","⇒"},{"iff","⇔"},
-                    {"leftarrow","←"},{"sqcup","⊔"},{"coprod","∐"},{"oplus","⊕"},{"otimes","⊗"},{"cap","∩"},{"cup","∪"},{"ne","≠"},
+                    {"leftarrow","←"},{"sqcup","⊔"},{"coprod","∐"},{"bigoplus","⨁"},{"oplus","⊕"},{"otimes","⊗"},{"cap","∩"},{"cup","∪"},{"ne","≠"},
                     {"le","≤"},{"ge","≥"},{"cdot","⋅"},{"infty","∞"},{"ldots","…"},{"cdots","⋯"},
                     {"delta","δ"},{"epsilon","ε"},{"lambda","λ"},{"psi","ψ"},{"gamma","γ"},{"Gamma","Γ"},{"sigma","σ"},
                     {"theta","θ"},{"rho","ρ"},{"mu","μ"},{"tau","τ"},{"Lambda","Λ"},{"odot","⊙"},{"wedge","∧"},{"bigwedge","⋀"},{"land","∧"},{"lor","∨"},{"neg","¬"},{"emptyset","∅"},{"varnothing","∅"}

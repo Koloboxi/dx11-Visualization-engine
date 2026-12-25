@@ -8,6 +8,7 @@ from PIL import Image, ImageOps
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--supplement-only', action='store_true', help='Keep original Formulae.bin unchanged; generate only missing masks for supplements.')
+parser.add_argument('--chapter-iv-only', action='store_true', help='Validate existing I–III, VIII and A masks and append only Chapter IV caches.')
 args = parser.parse_args()
 data = Path(__file__).parent.resolve()
 build = Path('intermediate/formulas').resolve()
@@ -56,7 +57,7 @@ formulas.update(r'\mathbb{R};\mathbb{Z};\mathbb{Q};\mathbb{C};\mathbb{N};\mathbb
 # Supplemental catalogues are independent of Lean. Keep exact IDs and
 # original definition/formula validation, and deduplicate cached masks.
 supplements = {}
-for prefix in ['Foundation','Tensor']:
+for prefix in ['Foundation','Tensor','Group12','Group34','Group56']:
     rows = data/(prefix+'Supplement.tsv')
     if not rows.exists():
         continue
@@ -65,7 +66,7 @@ for prefix in ['Foundation','Tensor']:
     for row in rows.read_text('utf8').splitlines():
         if not row.strip() or row.startswith('#'):continue
         id_, kind, title, statement, steps, frames = row.split('\t')
-        assert id_ not in ids and id_.startswith('VIII.'), id_
+        assert id_ not in ids and id_.startswith('IV.' if prefix.startswith('Group') else 'VIII.'), id_
         assert len(frames.split(';'))==len(steps.split('~')), id_
         ids.add(id_)
         additional.update(re.findall(r'\$(.*?)\$', row))
@@ -141,15 +142,26 @@ def bake(keys, path):
     print(path.name,len(keys), 'formulae,', len(result), 'bytes')
 
 base = data/'Formulae.bin'
-if not args.supplement_only:
+if not args.supplement_only and not args.chapter_iv_only:
     bake(formulas,base)
 seen = cache_keys(base)
 assert formulas <= seen, formulas-seen
 for prefix, additions in supplements.items():
     missing = additions-seen
     path = data/(prefix+'Formulae.bin')
+    if args.chapter_iv_only and not prefix.startswith('Group'):
+        keys=set()
+        for i in range(1,4):
+            part=path if i==1 else data/(prefix+'Formulae'+str(i)+'.bin')
+            if not part.exists():continue
+            part_keys=cache_keys(part)
+            assert not (keys & part_keys)
+            keys.update(part_keys)
+        assert keys==missing, missing-keys
+        seen.update(keys)
+        continue
     bake(missing,path)
-    if prefix == 'Tensor':
+    if prefix == 'Tensor' or prefix.startswith('Group'):
         blob = path.read_bytes()
         chunks = [bytearray()]
         pos = 0
@@ -160,10 +172,13 @@ for prefix, additions in supplements.items():
                 chunks.append(bytearray())
             chunks[-1].extend(blob[pos:end])
             pos = end
-        assert len(chunks)<=3, 'Register additional tensor cache files in the loader'
+        assert len(chunks)<=3, 'Register additional supplemental cache files in the loader'
         keys = set()
         for i in range(3):
             part = path if i==0 else data/(prefix+'Formulae'+str(i+1)+'.bin')
+            if i>=len(chunks) and prefix.startswith('Group'):
+                if part.exists():part.unlink()
+                continue
             part.write_bytes(chunks[i] if i<len(chunks) else b'')
             part_keys = cache_keys(part)
             assert not (keys & part_keys)
@@ -173,3 +188,22 @@ for prefix, additions in supplements.items():
         keys = cache_keys(path)
     assert keys==missing, missing-keys
     seen.update(keys)
+
+# Guard the production texture mask limit; every prior and new authored key
+# must fit rather than being silently dropped by the renderer.
+mask_keys=set()
+area=0
+for prefix in ['','Foundation','Tensor','Group12','Group34','Group56']:
+    for i in range(1,4):
+        path=data/(prefix+'Formulae'+('' if i==1 else str(i))+'.bin')
+        if not path.exists():continue
+        blob=path.read_bytes()
+        pos=0
+        while pos<len(blob):
+            n,w,h=struct.unpack_from('<HHH',blob,pos);pos+=6
+            assert n and 0<w<=1800 and 0<h<=200 and pos+n+w*h<=len(blob),path
+            key=blob[pos:pos+n].decode('ascii');pos+=n+w*h
+            if key not in mask_keys:
+                mask_keys.add(key);area+=w*h
+assert seen <= mask_keys and area<=16_000_000, (len(mask_keys),area)
+print('Verified combined mask budget:',len(mask_keys),'formulae,',area,'pixels')

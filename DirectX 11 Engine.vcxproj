@@ -1,4 +1,4 @@
-<?xml version="1.0" encoding="utf-8"?>
+﻿<?xml version="1.0" encoding="utf-8"?>
 <Project DefaultTargets="Build" xmlns="http://schemas.microsoft.com/developer/msbuild/2003">
   <ItemGroup Label="ProjectConfigurations">
     <ProjectConfiguration Include="Debug|Win32">
@@ -273,6 +273,11 @@
     <ClInclude Include="source\graphics\FoundationAtlas.h" />
     <ClInclude Include="source\graphics\AnalysisAtlas.h" />
     <ClInclude Include="source\graphics\TensorAtlas.h" />
+    <ClInclude Include="source\graphics\GroupTheory.h" />
+    <ClInclude Include="source\graphics\GroupAtlas12.h" />
+    <ClInclude Include="source\graphics\GroupAtlas34.h" />
+    <ClInclude Include="source\graphics\GroupAtlas56.h" />
+    <ClInclude Include="source\graphics\ChapterIVAtlas.h" />
     <ClInclude Include="source\graphics\AtlasMapEdits.h" />
     <ClInclude Include="source\graphics\MathSceneIO.h" />
     <ClInclude Include="source\graphics\gui\Panel.h" />
@@ -305,6 +310,18 @@
     <None Include="Data\Math\TensorFormulae.bin" />
     <None Include="Data\Math\TensorFormulae2.bin" />
     <None Include="Data\Math\TensorFormulae3.bin" />
+    <None Include="Data\Math\Group12Definitions.tsv" />
+    <None Include="Data\Math\Group12Formulae.bin" />
+    <None Include="Data\Math\Group12Notation.tsv" />
+    <None Include="Data\Math\Group12Supplement.tsv" />
+    <None Include="Data\Math\Group34Definitions.tsv" />
+    <None Include="Data\Math\Group34Formulae.bin" />
+    <None Include="Data\Math\Group34Notation.tsv" />
+    <None Include="Data\Math\Group34Supplement.tsv" />
+    <None Include="Data\Math\Group56Definitions.tsv" />
+    <None Include="Data\Math\Group56Formulae.bin" />
+    <None Include="Data\Math\Group56Notation.tsv" />
+    <None Include="Data\Math\Group56Supplement.tsv" />
     <ClInclude Include="source\graphics\gui\PrimitivesWindow.h" />
     <ClInclude Include="source\graphics\gui\SceneAreaWindow.h" />
     <ClInclude Include="source\graphics\gui\SceneWindow.h" />

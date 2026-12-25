@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "../Algebra.h"
+#include "../FiniteDiagram.h"
 #include "StudyVisual.h"
 #include "FreeCayley.h"
 #include "MapPlot.h"
@@ -151,6 +152,63 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
     }
     if(hot)c.formula(c.mouse.x,step*order.size()*.5f+10,decimal(probe),gold,16);
 }
+// Only products certified by construction metadata (including limits
+// of discrete diagrams) or the explicit cyclic-product representation are
+// decomposed. A tuple-looking label on an arbitrary carrier is not evidence.
+struct ProductSpec {
+    Map factors,legs,sizes;
+    bool finite=false,coordinate=false,cyclic=false;
+    int count()const{return int(sizes.size());}
+    int projection(int arrow)const{
+        auto i=std::find(legs.begin(),legs.end(),arrow);
+        return i==legs.end()?-1:int(i-legs.begin());
+    }
+};
+inline std::optional<ProductSpec> productSpec(const Workspace& w,int id){
+    auto it=w.objects.find(id);if(it==w.objects.end())return {};
+    const auto& g=it->second;ProductSpec p;
+    bool explicitProduct=g.constructionKind==Categorical::Product||
+        (g.constructionKind==FiniteDiagram::Limit&&g.constructionEdges.empty());
+    if(!explicitProduct){
+        // Kind::Product explicitly stores the componentwise additive/group
+        // operation on C_n x C_m, unlike a guessed pair from arbitrary labels.
+        if(g.constructionKind||g.detachedConstruction||g.kind!=Kind::Product||
+           g.ring()||g.set()||g.n<1||g.m<2)return {};
+        p.finite=p.cyclic=true;p.sizes={g.n,g.m};return p;
+    }
+    if(g.form==Form::Category||g.constructionFactors.size()<2||
+       g.constructionFactors.size()!=g.constructionArrows.size())return {};
+    p.factors=g.constructionFactors;p.legs=g.constructionArrows;p.finite=g.constructionExact&&!g.abstract();
+    long long total=1;int rank=0;bool coordinates=g.abstract()&&g.rank>0&&!g.base.empty();
+    for(int j=0;j<int(p.factors.size());++j){
+        auto h=w.objects.find(p.factors[j]);auto leg=w.arrows.find(p.legs[j]);
+        if(h==w.objects.end()||leg==w.arrows.end()||leg->second.from!=id||leg->second.to!=p.factors[j])return {};
+        const auto& a=h->second;p.sizes.push_back(a.size());
+        if(p.finite){
+            if(a.abstract()||leg->second.image.size()!=size_t(g.size()))return {};
+            if(total>4096||a.size()>4096)return {};
+            total*=a.size();
+        }
+        coordinates=coordinates&&a.abstract()&&a.rank>0&&a.base==g.base&&!a.freeWord&&a.integerStep==g.integerStep;
+        rank+=std::max(0,a.rank);
+    }
+    if(p.finite&&total!=g.size())return {};
+    // Projected coordinates come from the actual canonical maps, verified
+    // against the same tuple ordering used by Categorical/FiniteDiagram.
+    if(p.finite)for(int x=0;x<g.size();++x){
+        auto tuple=Categorical::decodeTuple(x,p.sizes);
+        for(int j=0;j<p.count();++j)if(w.arrows.at(p.legs[j]).image[x]!=tuple[j])return {};
+    }
+    p.coordinate=coordinates&&rank==g.rank;
+    return p;
+}
+inline Map productTuple(const Workspace& w,const ProductSpec& spec,int value){
+    if(spec.cyclic)return Categorical::decodeTuple(value,spec.sizes);
+    Map tuple;for(int arrow:spec.legs)tuple.push_back(w.arrows.at(arrow).image.at(value));return tuple;
+}
+inline std::pair<int,int> productWindow(int total,int extent,int start){
+    int length=std::min(total,std::max(1,extent));return {std::clamp(start,0,std::max(0,total-length)),length};
+}
 struct Strip {
     std::vector<S> cells;
     std::vector<double> samples;
@@ -167,6 +225,12 @@ struct Strip {
     double axisLo=0,axisHi=1;
     float axisLeft=0,axisRight=1;
     std::vector<std::pair<double,double>> axisHighlights;
+    std::optional<ProductSpec> product;
+    struct ProductLayer{int factor;S title;std::vector<S> labels;float y;bool continuous=false;double center=0;};
+    std::vector<ProductLayer> productLayers;
+    float productHH=0,productWidth=0,productCenter=0;
+    int productFirst=0,productTotal=0,productLayerFirst=0;
+    bool productStack=false;
     bool functionGraph=false; int graphSource=0; std::vector<double> graphY;
     std::vector<std::vector<double>> graphInputs,graphOutputs;
     bool realCoordinates=false; // R-valued module coordinate rows, evaluator may only support integer probes
@@ -213,6 +277,13 @@ inline void fibers(Strip& a,const Group& h){
 inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
     auto& f=w.arrows.at(i);
     Flow flow(i);
+    if((a.productStack&&a.product&&!a.product->finite)||(b.productStack&&b.product&&!b.product->finite))
+        return flow; // factor strips are schematic, not enumerated tuple witnesses
+    if(a.productStack&&a.product){
+        int factor=a.product->projection(i);
+        if(factor>=0&&std::none_of(a.productLayers.begin(),a.productLayers.end(),[&](const auto& r){return r.factor==factor;}))
+            return flow; // projection row outside visible vertical window
+    }
     auto link=[&](int x,int y,C color){
         if(x>=0&&y>=0&&x<int(a.cells.size())&&y<int(b.cells.size()))flow.paths.push_back({x,y,color});
     };
@@ -338,6 +409,16 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
         bool hom=f.type==Morph::Group||f.type==Morph::Module||f.type==Morph::Ring;
         if(hom&&a.numeric==NumberDomain::None&&b.numeric==NumberDomain::None)link(0,0,gold);
         if(f.path.empty()&&a.numeric==NumberDomain::None&&b.numeric==NumberDomain::None)for(int k=hom?1:0;k<int(a.cells.size());++k)if(a.cells[k]!="\\cdots")link(k,k,mint);
+    }
+    if(a.product&&a.product->coordinate){
+        int factor=a.product->projection(i);
+        if(factor>=0){
+            int offset=0;for(int j=0;j<factor;j++)offset+=w.objects.at(a.product->factors[j]).rank;
+            int rank=w.objects.at(a.product->factors[factor]).rank;
+            flow.paths.erase(std::remove_if(flow.paths.begin(),flow.paths.end(),[&](const auto& p){
+                return p.from<int(a.coordinates.size())&&(a.coordinates[p.from]<offset||a.coordinates[p.from]>=offset+rank);
+            }),flow.paths.end());
+        }
     }
     return flow;
 }
@@ -499,6 +580,78 @@ inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float widt
             value[g.rank<0?0:row]=k*g.integerStep;
             a.values.push_back(std::move(value));a.coordinates.push_back(row);
         }
+    }
+}
+// Tuple columns are only a view of actual elements. A repeated factor
+// value is not a repeated tuple; every column has a unique model index.
+inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int key,
+                       const ProductSpec& spec,float width,float hh,float height,auto name){
+    a.product=spec;a.productStack=true;a.basisIndexed=spec.finite;a.numeric=NumberDomain::None;
+    a.cells.clear();a.values.clear();a.positions.clear();a.samples.clear();a.coordinates.clear();
+    auto& io=ImGui::GetIO();
+    a.productWidth=std::max(42.f,width-68.f);
+    a.productCenter=a.x+std::min(28.f,width*.12f);
+    a.productHH=std::max(5.f,std::min(hh,13.f));float rowStep=2*a.productHH+6;
+    int shown=std::clamp(int((height-4)/rowStep),1,std::min(8,spec.count()));
+    a.half=(shown-1)*rowStep*.5f+a.productHH;
+    bool over=c.hit(a.x,a.y,width*.5f,a.half+7);v.rowHover|=over;
+    auto& rows=v.scroll[{id,-81}];
+    if(over&&io.KeyCtrl&&io.MouseWheel)rows.goal-=io.MouseWheel;
+    auto [first,length]=productWindow(spec.count(),shown,int(std::round(rows.goal)));
+    rows.offset=rows.goal=float(first);a.productLayerFirst=first;
+    const auto& g=w.objects.at(key);
+    int total=spec.finite?g.size():0;
+    a.productTotal=total;
+    int count=std::max(1,std::min(16,int(a.productWidth/38.f)));
+    int start=0,visible=0;
+    if(spec.finite){
+        auto& offset=v.scroll[{id,-80}];
+        if(over&&!io.KeyCtrl&&io.MouseWheel)offset.goal-=io.MouseWheel;
+        auto window=productWindow(total,count,int(std::round(offset.goal)));start=window.first;visible=window.second;
+        offset.offset=offset.goal=float(start);a.productFirst=start;
+        a.pitch=std::min(64.f,a.productWidth/std::max(1,visible));
+        for(int col=0;col<visible;col++){
+            int element=start+col;a.cells.push_back(g.label(element));a.values.push_back({element});
+            a.positions.push_back({a.productCenter+a.pitch*(col-(visible-1)*.5f),a.y,1});
+        }
+    }
+    for(int j=first;j<first+length;j++){
+        float y=a.y+(j-first-(length-1)*.5f)*rowStep;
+        S title=spec.cyclic?"C_{"+std::to_string(spec.sizes[j])+"}":name(spec.factors[j]);
+        Strip::ProductLayer layer{j,std::move(title),{},y,false};
+        if(spec.finite){
+            for(int col=0;col<visible;col++){
+                int value=productTuple(w,spec,start+col).at(j);
+                layer.labels.push_back(spec.cyclic?std::to_string(value):w.objects.at(spec.factors[j]).label(value));
+            }
+        }else{
+            const auto& factor=w.objects.at(spec.factors[j]);
+            layer.continuous=realCarrier(factor,factor.numbers(layer.title),layer.title)&&factor.form!=Form::Interval;
+            // Each schematic row shows its own carrier, never claims a
+            // synchronized tuple or computed projection. Bound the sample.
+            auto domain=factor.numbers(layer.title);
+            bool rowHover=over&&c.hit(a.productCenter,y,a.productWidth*.5f,a.productHH+2);
+            auto& shift=v.scroll[{id,-100-j}];
+            if(rowHover&&!io.KeyCtrl&&io.MouseWheel)shift.goal=std::clamp(shift.goal-io.MouseWheel,-100000.f,100000.f);
+            if(layer.continuous){
+                shift.offset=shift.goal;layer.center=shift.offset;
+            }else if(!factor.abstract()){
+                auto window=productWindow(factor.size(),std::min(10,count),int(std::round(shift.goal)));
+                shift.offset=shift.goal=float(window.first);
+                for(int k=0;k<window.second;k++)layer.labels.push_back(factor.label(window.first+k));
+            }else if(domain==NumberDomain::Natural||domain==NumberDomain::Integer||domain==NumberDomain::Rational||domain==NumberDomain::Complex){
+                if(domain==NumberDomain::Natural)shift.goal=std::max(0.f,shift.goal);
+                shift.offset=shift.goal;int start=int(std::round(shift.offset));
+                for(int k=0;k<std::min(7,count);k++){
+                    double value=start+k;S label=decimal(domain==NumberDomain::Rational?value*.5:value);
+                    if(domain==NumberDomain::Complex)label+="+0i";
+                    layer.labels.push_back(std::move(label));
+                }
+            }else{
+                auto values=elements(factor);if(values.size()>10){values.resize(9);values.push_back("\\cdots");}layer.labels=std::move(values);
+            }
+        }
+        a.productLayers.push_back(std::move(layer));
     }
 }
 inline int wordAnchor(Strip& a,const FreeCayley::Anchor& anchor){
@@ -759,11 +912,12 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 for(int other:s.objects)if(other!=id){
                     auto& h=w.objects.at(other);
                     float dx=std::abs(g.x-h.x)*c.width;
-                    auto extent=[](const Group& group){
+                    auto extent=[&](const Group& group,int node){
+                        if(view.stackedProducts)if(auto p=productSpec(w,node))return 16.f*std::min(p->count(),8);
                         if(group.freeWord||group.symbolicFree)return 190.f; // half of the largest embedded Cayley chart
                         return 14.f*(!group.strips()?1:group.rank<0?5:group.rank);
                     };
-                    if(dx>1&&std::abs(g.y-h.y)*c.height<45+extent(g)+extent(h))space=std::min(space,dx);
+                    if(dx>1&&std::abs(g.y-h.y)*c.height<45+extent(g,key(id))+extent(h,other))space=std::min(space,dx);
                 }
             }
             float width=std::max(48.f,space-(whole?14:24));
@@ -806,6 +960,35 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     ++view.plottedArrows;view.plottedPoints+=int(data.points.size());continue;
                 }
             }
+            if(view.stackedProducts)if(auto p=productSpec(w,key(id))){
+                if(p->coordinate){
+                    a.product=*p;
+                    a.samples.clear();a.values.clear();a.positions.clear();a.coordinates.clear();
+                    moduleRows(c,view,a,id,g,width,hh);
+                    // The existing numeric coordinate renderer owns wheel,
+                    // evaluation and pin semantics. Skip the following
+                    // alternative layout branches but reuse cell interaction.
+                }else{
+                    float height=whole?std::min(275.f,std::max(38.f,2*(c.height*.5f-std::abs(a.y))-36)):
+                        std::min(275.f,std::max(38.f,dy*.75f));
+                    if(!whole&&s.objects.size()==1)height=std::min(340.f,c.height-48);
+                    if(whole)for(int other:s.objects)if(other!=key(id)){
+                        auto& neighbor=w.objects.at(other);float dx=std::abs(g.x-neighbor.x)*c.width,dy=std::abs(g.y-neighbor.y)*c.height;
+                        if(dx<width*.48f&&dy>10.f)height=std::min(height,std::max(38.f,dy*.82f-26.f));
+                    }
+                    stackedRow(c,view,a,w,id,key(id),*p,width,hh,height,name);
+                    for(int i=0;i<int(a.cells.size());++i){
+                        auto q=a.pos(i);
+                        for(auto& row:a.productLayers)if(c.hit(q.x,row.y,a.pitch*.47f,a.productHH)){
+                            hover=id;index=i;
+                            bool taken=interact(key(id),a.values[i],q.x,row.y,loop?(id?1:2):0,-1);
+                            if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
+                        }
+                    }
+                    if(a.cells.empty()&&c.hit(a.x,a.y,width*.5f,a.half)&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
+                    continue;
+                }
+            }
             if(g.freeWord||g.symbolicFree){
                 float height=whole?std::min(380.f,std::max(80.f,2*(c.height*.5f-std::abs(a.y))-28)):std::min(290.f,std::max(90.f,dy*.83f));
                 if(!whole&&s.objects.size()==1)height=std::min(440.f,c.height-42);
@@ -828,7 +1011,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 }
                 continue;
             }
-            if(railBases.contains(key(id))){
+            if(a.product&&a.product->coordinate){
+                // Coordinate stack already prepared by the product branch.
+            }else if(railBases.contains(key(id))){
                 basisRow(c,view,a,w,railBases.at(key(id)),width,hh);
             }else if(realCarrier(g,a.numeric,name(key(id)))){
                 realRow(c,view,a,id,width,hh,g.form==Form::Interval?&g:nullptr,puncturedReal(g.tex)||puncturedReal(name(key(id))));
@@ -1040,8 +1225,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(int id:s.arrows){
         auto& f=w.arrows.at(id);
         groups[{f.from,f.to}].push_back(id);
-        Flow next=symbolic.contains(id)?symbolic.at(id):connect(w,id,strips.at(f.from),strips.at(loop?0:f.to));
-        if(f.first&&s.arrows.contains(f.first)&&s.arrows.contains(f.second)&&f.image.empty()&&!w.realMap(id)&&strips.at(f.from).values.empty()&&strips.at(f.to).values.empty()){
+        Flow next=symbolic.contains(id)&&!strips.at(f.from).productStack&&!strips.at(loop?0:f.to).productStack?symbolic.at(id):connect(w,id,strips.at(f.from),strips.at(loop?0:f.to));
+        if(f.first&&s.arrows.contains(f.first)&&s.arrows.contains(f.second)&&f.image.empty()&&!w.realMap(id)&&!strips.at(f.from).productStack&&!strips.at(loop?0:f.to).productStack&&strips.at(f.from).values.empty()&&strips.at(f.to).values.empty()){
             const Flow *leftFlow=nullptr,*rightFlow=nullptr;
             for(auto& flow:flows){
                 if(flow.id==f.first)leftFlow=&flow;
@@ -1172,8 +1357,18 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
             if((a.freeGraph&&!a.generatorPorts[path.from])||(b.freeGraph&&!b.generatorPorts[path.to]))width=std::min(2.5f,width);
             auto p=a.pos(path.from),q=b.pos(path.to);
-            if(!a.freeGraph&&!a.functionGraph&&!a.realAxis&&!a.realCoordinates&&!a.sampleWitnesses.contains(path.from)){p.x+=lane*width*2;p.y+=dir*hh;}
-            if(!b.freeGraph&&!b.functionGraph&&!b.realAxis&&!b.realCoordinates&&!b.sampleWitnesses.contains(path.to)){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
+            if(a.productStack&&!a.productLayers.empty()){
+                int factor=a.product->projection(i);
+                auto row=std::find_if(a.productLayers.begin(),a.productLayers.end(),[&](const auto& l){return l.factor==factor;});
+                if(row==a.productLayers.end())row=dir>0?std::prev(a.productLayers.end()):a.productLayers.begin();
+                p.y=row->y+dir*a.productHH;
+            }
+            if(b.productStack&&!b.productLayers.empty()){
+                float side=arch?dir:-dir;const auto& row=side>0?b.productLayers.back():b.productLayers.front();
+                q.y=row.y+side*b.productHH;
+            }
+            if(!a.productStack&&!a.freeGraph&&!a.functionGraph&&!a.realAxis&&!a.realCoordinates&&!a.sampleWitnesses.contains(path.from)){p.x+=lane*width*2;p.y+=dir*hh;}
+            if(!b.productStack&&!b.freeGraph&&!b.functionGraph&&!b.realAxis&&!b.realCoordinates&&!b.sampleWitnesses.contains(path.to)){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
             if(a.functionGraph||b.functionGraph)width=std::min(width,.7f);
             if(a.realAxis||b.realAxis||a.realCoordinates||b.realCoordinates||a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,4.f);
             auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
@@ -1231,6 +1426,52 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(auto& [id,a]:strips){
         int real=key(id);
         C head=real==selected?blue:white;
+        if(a.productStack){
+            auto& spec=*a.product;
+            float labelWidth=std::min(std::max(65.f,a.productWidth),MathNotation::label(nullptr,{},17,head,name(real))+14);
+            c.box(a.x,a.y-a.half-15,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
+            text(a.x,a.y-a.half-15,name(real),labelWidth,head,17);
+            for(auto& row:a.productLayers){
+                float usedWidth=spec.finite?std::max(40.f,a.pitch*float(a.cells.size())):
+                    row.continuous?a.productWidth:std::max(40.f,std::min(52.f,a.productWidth/std::max<size_t>(1,row.labels.size()))*float(row.labels.size()));
+                float labelX=a.productCenter-usedWidth*.5f-29;
+                text(labelX,row.y,row.title,54,head,13);
+                C base=spec.cyclic?tint(real):tint(spec.factors[row.factor]);
+                if(row.continuous){
+                    float l=a.productCenter-a.productWidth*.5f,r=a.productCenter+a.productWidth*.5f;
+                    drawRealRibbon(c.dl,c.at(l,row.y),c.at(r,row.y),base,6*c.z);
+                    for(int i=-2;i<=2;++i){
+                        float x=a.productCenter+i*a.productWidth/6;
+                        c.dl->AddLine(c.at(x,row.y-4),c.at(x,row.y+4),base,1*c.z);
+                        text(x,row.y+10,decimal(row.center+i),40,muted,11);
+                    }
+                    continue;
+                }
+                float pitch=spec.finite?a.pitch:std::min(52.f,a.productWidth/std::max<size_t>(1,row.labels.size()));
+                for(int i=0;i<int(row.labels.size());++i){
+                    float x=spec.finite?a.pos(i).x:a.productCenter+pitch*(i-(int(row.labels.size())-1)*.5f);
+                    int strength=spec.finite?lit.intensity[{id,i}]:0;C col=strength?gold:base;
+                    c.box(x,row.y,pitch*.46f,a.productHH,fade(col,strength?100:38),fade(col,strength?255:174));
+                    text(x,row.y,row.labels[i],pitch*.86f,white,13);
+                    if(spec.finite)if(auto value=cellValue(id,i))
+                        ElementProbes::highlight(c,probes,real,*value,x,row.y,std::min(a.productHH,pitch*.43f)+2);
+                }
+            }
+            if(spec.finite&&hover==id&&index>=0&&index<int(a.cells.size())){
+                float x=a.pos(index).x;
+                c.dl->AddRect(c.at(x-a.pitch*.49f,a.y-a.half-2),c.at(x+a.pitch*.49f,a.y+a.half+2),gold,4*c.z,0,1.8f*c.z);
+                text(a.x,a.y+a.half+21,a.cells[index],a.productWidth,gold,15);
+            }
+            S note;
+            if(spec.finite){
+                if(a.productTotal==0)note="empty product carrier";
+                else if(a.productTotal>int(a.cells.size()))note="tuples "+std::to_string(a.productFirst+1)+"-"+std::to_string(a.productFirst+a.cells.size())+" / "+std::to_string(a.productTotal)+" (wheel)";
+            }else note="schematic factor strips (wheel); no tuple evaluation";
+            if(spec.count()>int(a.productLayers.size()))note+=(note.empty()?"":" | ")+S("factors ")+std::to_string(a.productLayerFirst+1)+"-"+std::to_string(a.productLayerFirst+a.productLayers.size())+" / "+std::to_string(spec.count())+" (Ctrl+wheel)";
+            if(!note.empty())c.text(a.x,a.y+a.half+10,note,muted,10);
+            if(c.hit(a.x,a.y-a.half-15,labelWidth/2,10)&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(real);
+            continue;
+        }
         if(a.freeGraph){
             float labelWidth=std::min(a.graphWidth,std::max(65.f,MathNotation::label(nullptr,{},18,head,name(real))+14));
             c.box(a.x,a.y-a.half-8,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
@@ -1327,7 +1568,16 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             c.box(a.x,a.y-a.half-14,labelWidth/2,11,IM_COL32(19,24,36,247),fade(head,0));
             text(a.x,a.y-a.half-14,name(real),labelWidth,head,17);
         }
-        for(auto [y,j]:a.rows)text(a.x-3.5f*a.pitch,y,"e_{"+std::to_string(j)+"}",a.pitch,muted,15);
+        for(auto [y,j]:a.rows){
+            S label="e_{"+std::to_string(j)+"}";
+            if(a.product&&a.product->coordinate){
+                int k=j-1;for(int factor:a.product->factors){
+                    int rank=w.objects.at(factor).rank;
+                    if(k<rank){label=name(factor)+(rank>1?"_{"+std::to_string(k+1)+"}":"");break;}k-=rank;
+                }
+            }
+            text(a.x-3.5f*a.pitch,y,label,a.pitch,muted,15);
+        }
         if(a.realCoordinates)for(auto [y,alpha]:a.axisRows){
             ++view.realAxesDrawn;
             float l=a.x-a.coordinateWidth*.5f+8,r=a.x+a.coordinateWidth*.5f-8;
@@ -1371,7 +1621,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         const auto& f=w.arrows.at(dynamics->arrow);
         for(auto& [id,row]:strips)AnalysisLab::drawAxis(c,*dynamics,row,key(id)==f.from&&(!loop||id!=0),key(id)==f.to&&(!loop||id==0));
     }
-    for(auto& [id,a]:strips)if(!a.functionGraph){
+    for(auto& [id,a]:strips)if(!a.functionGraph&&!a.productStack){
         for(int i=0;i<int(a.cells.size())&&!a.realCoordinates;i++)if(auto v=cellValue(id,i)){
             auto pos=a.pos(i);if(pos.alpha<.12f)continue;
             ElementProbes::highlight(c,probes,key(id),*v,pos.x,pos.y,a.freeGraph&&!a.generatorPorts[i]?5.f:a.realAxis?6.f:std::min(hh,a.pitch*.45f)+2);

@@ -39,19 +39,21 @@ class StudyAtlas {
     static constexpr auto blue=IM_COL32(92,184,255,255),green=IM_COL32(103,230,182,255),
         gold=IM_COL32(255,195,102,255),white=IM_COL32(231,239,254,255);
     static constexpr const char* types[]={"Все","Определение","Лемма","Теорема"};
-    static constexpr const char* chapters[]={"Множества и категории","II   Группы","III  Кольца и модули","VIII  Тензоры","A   Анализ и топология"};
+    static constexpr const char* chapters[]={"Множества и категории","II   Группы","III  Кольца и модули","IV  Группы, продолжение","VIII  Тензоры","A   Анализ и топология"};
     static constexpr const char* sections[][10]={
         {"Множества","Функции","Категории","Морфизмы","Универсальные свойства","Функторы, пределы и сравнение функторов"},
         {"Группы","Примеры","Категория Grp","Гомоморфизмы","Свободные группы","Подгруппы","Факторгруппы","Изоморфизмы","Действия","Групповые объекты"},
         {"Кольца","Морфизмы","Идеалы","Простые и максимальные идеалы","Модули","Суммы и произведения","Комплексы"},
+        {"Сопряжение и классы","Теоремы Силова","Композиционные ряды и разрешимость","Симметрические группы","Произведения и расширения","Конечные абелевы группы"},
         {nullptr,"Тензорное произведение","Бимодули и смена скаляров","Многолинейность и степени"},
         {"Вещественные числа","Последовательности","Функции","Топология"}};
     static int chapterOf(const Card& c){
         if(c.id.starts_with("I.")||c.id.starts_with("VIII.1."))return 0;
         if(c.id.starts_with("II."))return 1;
         if(c.id.starts_with("III."))return 2;
-        if(c.id.starts_with("VIII."))return 3;
-        if(c.id.starts_with("A."))return 4;
+        if(c.id.starts_with("IV."))return 3;
+        if(c.id.starts_with("VIII."))return 4;
+        if(c.id.starts_with("A."))return 5;
         return -1;
     }
     static int number(const Card& c){
@@ -113,6 +115,7 @@ class StudyAtlas {
         }
         loadSupplement("FoundationSupplement.tsv");
         loadSupplement("TensorSupplement.tsv");
+        for(auto file:{"Group12Supplement.tsv","Group34Supplement.tsv","Group56Supplement.tsv"})loadSupplement(file);
         auto loadDefinitions=[&](const char* file){
         std::ifstream definitions(MathNotation::data()/file);
         for(S row;getline(definitions,row);){
@@ -129,7 +132,7 @@ class StudyAtlas {
             dictionary.push_back(std::move(entry));
         }
         };
-        for(auto file:{"Definitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv"})loadDefinitions(file);
+        for(auto file:{"Definitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv","Group12Definitions.tsv","Group34Definitions.tsv","Group56Definitions.tsv"})loadDefinitions(file);
         std::ifstream presets(MathNotation::data()/"Scenes.tsv");
         for(S row;getline(presets,row);){
             if(row.ends_with('\r'))row.pop_back();
@@ -174,7 +177,7 @@ class StudyAtlas {
         }
         std::erase_if(cards,[](const Card& c){
             return c.model.empty() || c.labels.empty() || c.preset.empty() || c.frames.size()!=c.steps.size() ||
-                chapterOf(c)<0 || chapterOf(c)>4 || number(c)<1 || number(c)>10 ||
+                chapterOf(c)<0 || chapterOf(c)>=int(std::size(chapters)) || number(c)<1 || number(c)>10 ||
                 !sections[chapterOf(c)][number(c)-1];
         });
         std::stable_sort(cards.begin(),cards.end(),[](auto& a,auto& b){

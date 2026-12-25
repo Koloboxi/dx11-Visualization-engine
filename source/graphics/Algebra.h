@@ -355,21 +355,48 @@ inline Realization realize(const Group& g,const Map& elements,const Map& classes
         }
     }
     if(g.kind==Kind::Tabulated){
-        // Proper subquotients of S4, A4 and Q8 can include A4.
-        Map reps,number(g.size(),-1);
+        // Keep the actual multiplication table for a subquotient that does not
+        // admit one of the compact presentations above. The identity class is
+        // numbered zero and the returned elements are the exact representatives.
+        Map reps{0},number(g.size(),-1);number[classes[0]]=0;
         for(int i:elements)if(number[classes[i]]<0){
             number[classes[i]]=int(reps.size());reps.push_back(i);
         }
-        if(order==g.size())return {g,reps};
+        if(int(reps.size())!=order)throw std::logic_error("Invalid subquotient representatives");
+        if(order==g.size()){Map same(order);std::iota(same.begin(),same.end(),0);return {g,same};}
         Group h{Kind::Tabulated,order,1};
-        h.alias=order==12?"A4":"Group "+std::to_string(order);
-        h.tex=order==12?"A_4":"G_{"+std::to_string(order)+"}";
+        h.alias="Group "+std::to_string(order);
+        h.tex="G_{"+std::to_string(order)+"}";
         for(int a:reps){
             h.labels.push_back(g.label(a));
-            for(int b:reps)h.products.push_back(number[classes[g.mul(a,b)]]);
+            for(int b:reps){
+                int value=number[classes[g.mul(a,b)]];
+                if(value<0)throw std::logic_error("Subquotient is not closed");
+                h.products.push_back(value);
+            }
         }
-        for(int i=1;i<order;i++)for(int j=i+1;j<order;j++)
-            if(!extend(h,h,{i,j},{i,j}).empty()){h.generators={i,j};return {h,reps};}
+        // A finite group may require more than two generators (e.g. C2^3).
+        // Each added generator strictly increases the reached subgroup.
+        Map reached(order);reached[0]=1;
+        for(int a=1;a<order;a++)if(!reached[a]){
+            h.generators.push_back(a);
+            Map q{0};std::fill(reached.begin(),reached.end(),0);reached[0]=1;
+            for(size_t i=0;i<q.size();i++)for(int x:h.generators){
+                int y=h.mul(q[i],x);
+                if(!reached[y]){reached[y]=1;q.push_back(y);}
+            }
+        }
+        // Keep the familiar A4 name only after finding an actual isomorphism,
+        // rather than classifying an arbitrary group solely by its order.
+        if(order==12){
+            auto a4=permutations(4,true);
+            for(auto& f:hom(h,a4,4096)){
+                if(std::set<int>(f.begin(),f.end()).size()==size_t(order)){
+                    h.alias="A4";h.tex="A_4";break;
+                }
+            }
+        }
+        return {std::move(h),std::move(reps)};
     }
     throw std::logic_error("Unsupported subquotient");
 }
