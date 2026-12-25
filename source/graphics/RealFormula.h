@@ -21,15 +21,24 @@ struct Formula {
     std::vector<Term> terms;
     std::string source,error;
     bool valid()const{return error.empty()&&!terms.empty();}
-    double operator()(double x)const{
-        if(!valid())return NAN;
+    double operator()(double x)const{return evaluate(&x,1);}
+    double operator()(const std::vector<double>& x)const{return evaluate(x.data(),x.size());}
+    int variablesUsed()const{
+        int n=0;for(auto t:terms)if(t.op==Variable)n=std::max(n,int(t.constant)+1);return n;
+    }
+    bool potentiallyDiscontinuous()const{
+        return std::any_of(terms.begin(),terms.end(),[](auto t){return t.op==Div||t.op==Rem||t.op==Tan||
+            t.op==Sign||t.op==Floor||t.op==Ceil||t.op==Round||t.op>=Less;});
+    }
+    double evaluate(const double* x,size_t count)const{
+        if(!valid()||size_t(variablesUsed())>count)return NAN;
         double stack[512];
         for(size_t i=0;i<terms.size();i++){
             auto t=terms[i];
             double a=i?stack[t.a]:0,b=i?stack[t.b]:0;
             auto run=[&]()->double{
                 if(t.op==If)return std::isfinite(a)?stack[a?t.b:t.c]:NAN;
-                if(t.op==Variable)return x;
+                if(t.op==Variable)return x[size_t(t.constant)];
                 if(t.op==Number)return t.constant;
                 if(!std::isfinite(a)||((t.b||t.op==Div)&&!std::isfinite(b)))return NAN;
                 switch(t.op){
@@ -53,7 +62,7 @@ struct Formula {
         return stack[terms.size()-1];
     }
     Formula()=default;
-    explicit Formula(std::string text):source(std::move(text)){
+    explicit Formula(std::string text,int dimensions=1):source(std::move(text)),dimensions(std::clamp(dimensions,1,26)){
         try{
             if(source.size()>2048)fail("Expression too long");
             input=source;
@@ -76,7 +85,7 @@ struct Formula {
 private:
     std::string input;
     size_t pos=0;
-    int depth=0,bar=0;
+    int depth=0,bar=0,dimensions=1;
     [[noreturn]] void fail(const std::string& msg)const{
         throw std::invalid_argument(msg+" at "+std::to_string(pos+1));
     }
@@ -142,7 +151,15 @@ private:
         while(std::isalpha((unsigned char)input[pos]))++pos;
         std::string name=input.substr(start,pos-start);
         if(name.empty())fail("Expected x, a number or a function");
-        if(name=="x")return emit(Variable);
+        if(name=="x"){
+            int index=0;
+            if(std::isdigit((unsigned char)input[pos])){
+                while(std::isdigit((unsigned char)input[pos])){index=index*10+input[pos++]-'0';if(index>dimensions)fail("Coordinate out of range");}
+                if(index<1)fail("Coordinates start at x1");
+                --index;
+            }
+            return emit(Variable,0,0,0,index);
+        }
         if(name=="pi"||name=="e")return emit(Number,0,0,0,name=="pi"?3.141592653589793:2.718281828459045);
         if(name=="log"||name=="atan")while(std::isdigit((unsigned char)input[pos]))name+=input[pos++];
         static const std::map<std::string,Op> names={

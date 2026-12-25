@@ -2,17 +2,20 @@
 #include "../MathSceneIO.h"
 #include "../AnalysisAtlas.h"
 #include "CategoryPanel.h"
+#include "PropertiesPanel.h"
 #include "../FiniteDiagram.h"
 #include "Panel.h"
 #include "StudyAtlas.h"
 #include "FreeCayley.h"
 #include "MapPlot.h"
+#include "AnalysisLabVisual.h"
 #include "RibbonDiagram.h"
 #include "../imgui/imgui_stdlib.h"
 #include "../imgui/imgui.h"
 #include <cmath>
 #include <array>
 #include <set>
+#include <sstream>
 
 struct MathDocument {
     using Group = Algebra::Group;
@@ -59,12 +62,13 @@ struct MathDocument {
         int plottedArrows=0;
         int plottedPoints=0;
         int realAxesDrawn=0;
-        int plotDrag=0;
+        int plotDrag=0,plotRotate=0;
         bool plotCaptured=false;
         std::map<int,std::array<float,4>> plotRects;
     };
     Algebra::Workspace w;
     CategoryDiagram::Records categories;
+    std::vector<ElementProbes::Pin> elementPins;
     int object = 1, arrow = 1, target = 2;
     using Morph=Algebra::Morph;
     using Structure=Algebra::Structure;
@@ -79,6 +83,8 @@ struct MathDocument {
     std::vector<Str> rules;
     Str inputWord;
     Str realInput="sin(x)";
+    std::vector<Str> coordinateInput;
+    int numericalRank=1;
     float intervalBounds[2]={-1,1};
     int intervalCount=1,abstractForm=0;
     Map argument;
@@ -146,6 +152,7 @@ struct MathDocument {
     std::vector<AtlasMapEdits::Batch> undoTables,redoTables;
     Str tableMessage;
     AnalysisAtlas::Inputs analysisInputs;
+    AnalysisLab::State analysisLab;
     int exampleOrder=0,exampleDivisor=0; // zero denotes the authored defaults
     int lastStep=-1;
     std::map<int,int> examples;
@@ -164,6 +171,85 @@ class MathSandbox final : public Panel, private MathDocument {
     std::map<Str,History> histories;
     int shortcutFrame=-1;
     CategoryPanel::State categoryPanel;
+    PropertiesPanel::State propertiesPanel;
+    bool probesOpen=false;
+    int probeObject=0,probeIndex=0;
+    double probeNumber=0;
+    Str probeWord,probeNotice;
+    std::vector<ElementProbes::Trace> elementTraces;
+    std::optional<Algebra::Workspace> tracedWorkspace;
+    std::vector<ElementProbes::Pin> tracedPins;
+    void refreshProbes(){
+        if(elementPins.empty()){elementTraces.clear();tracedWorkspace.reset();tracedPins.clear();return;}
+        if(tracedWorkspace&&tracedPins==elementPins&&tracedWorkspace->sameState(w))return;
+        elementTraces=ElementProbes::traces(w,elementPins);tracedWorkspace=w;tracedPins=elementPins;
+    }
+    void toggleProbe(int id,ElementProbes::Value v){
+        if(!ElementProbes::toggle(elementPins,w,id,std::move(v)))probeNotice="Unsupported element or six probes already pinned";
+        else{probeNotice.clear();refreshProbes();}
+    }
+    void probeWindow(const Str& suffix){
+        if(!probesOpen)return;
+        auto title="Element probes"+suffix+"_probes";
+        ImGui::SetNextWindowSize({410,445},ImGuiCond_FirstUseEver);
+        if(ImGui::Begin(title.c_str(),&probesOpen)){
+            if(!w.objects.contains(probeObject))probeObject=object;
+            if(w.objects.contains(probeObject)){
+                auto display=[&](int i){return notation(i)+" ["+std::to_string(i)+"]";};
+                if(ImGui::BeginCombo("Carrier",display(probeObject).c_str())){
+                    for(auto& [i,g]:w.objects)if(!hidden(i)&&ImGui::Selectable(display(i).c_str(),i==probeObject)){probeObject=i;probeIndex=0;probeWord.clear();}
+                    ImGui::EndCombo();
+                }
+                const auto& g=w.objects.at(probeObject);std::optional<ElementProbes::Value> input;
+                if(!g.abstract()&&g.size()>0){
+                    probeIndex=std::clamp(probeIndex,0,g.size()-1);
+                    if(ImGui::BeginCombo("Element",g.label(probeIndex).c_str())){
+                        for(int i=0;i<g.size();i++)if(ImGui::Selectable(g.label(i).c_str(),i==probeIndex))probeIndex=i;
+                        ImGui::EndCombo();
+                    }input=ElementProbes::discrete(w,probeObject,{probeIndex});
+                }else if(g.freeWord){
+                    ImGui::InputText("Reduced word",&probeWord);
+                    if(auto word=Algebra::word(probeWord,g.rank))input=ElementProbes::discrete(w,probeObject,*word);
+                }else if(g.graphOf&&w.arrows.contains(g.graphOf)&&!w.realMap(g.graphOf)||g.abstract()&&g.rank>1&&!g.symbolicFree){
+                    ImGui::InputText(g.graphOf?"Parameter coordinates (comma separated)":"Coordinates (comma separated)",&probeWord);
+                    std::vector<double> coords;std::istringstream parser(probeWord);double x;char comma;
+                    bool valid=true;while(parser>>x){coords.push_back(x);if(!(parser>>comma))break;if(comma!=','){valid=false;break;}}
+                    if(valid&&parser.eof()){
+                        if(g.graphOf){auto& original=w.arrows.at(g.graphOf);if(auto v=ElementProbes::realTuple(w,original.from,std::move(coords)))input=ElementProbes::graphPoint(w,probeObject,*v);}
+                        else input=ElementProbes::realTuple(w,probeObject,std::move(coords));
+                    }
+                }else if(MapPlot::scalar(ElementProbes::scalarCarrier(w,probeObject))){
+                    ImGui::InputDouble("Value",&probeNumber,0.,0.,"%.9g");input=ElementProbes::scalar(w,probeObject,probeNumber);
+                }
+                ImGui::BeginDisabled(!input.has_value());if(ImGui::Button("Toggle pin")&&input)toggleProbe(probeObject,*input);ImGui::EndDisabled();
+            }
+            ImGui::SameLine();if(ImGui::Button("Clear all")){elementPins.clear();refreshProbes();}
+            if(!probeNotice.empty())ImGui::TextWrapped("%s",probeNotice.c_str());
+            ImGui::SeparatorText("Pinned elements");
+            int remove=-1;
+            for(auto& t:elementTraces){
+                if(!w.objects.contains(t.pin.object))continue;
+                ImGui::PushID(t.pin.slot);ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(ElementProbes::color(t.pin.slot)),"P%d  %s: %s",t.pin.slot+1,notation(t.pin.object).c_str(),ElementProbes::label(w,t.pin.object,t.pin.value).c_str());
+                ImGui::SameLine();if(ImGui::SmallButton("Remove"))remove=t.pin.slot;
+                if(ImGui::TreeNode("Trace")){
+                    for(auto& [id,hits]:t.nodes){
+                        ImGui::Text("%s",notation(id).c_str());
+                        Str values;int n=0;for(auto& h:hits){if(n++>=12){values+=" ...";break;}if(!values.empty())values+=", ";if(h.numerical)values+="~";values+=ElementProbes::label(w,id,h.value);}
+                        ImGui::TextWrapped("%s",values.c_str());
+                    }ImGui::TreePop();
+                }
+                bool numeric=false;for(auto& [id,hits]:t.nodes)for(auto& h:hits)numeric|=h.numerical;
+                ImGui::TextDisabled("%s%s%s",numeric?"Numerical values":"Exact computed values",t.sampled?"; bounded inverse search":"",t.truncated?"; capped trace":t.unknown?"; unevaluated paths":"");
+                ImGui::PopID();
+            }
+            if(remove>=0){std::erase_if(elementPins,[&](auto& p){return p.slot==remove;});refreshProbes();}
+            if(std::any_of(elementTraces.begin(),elementTraces.end(),[](auto& t){return t.sampled;}))ImGui::TextWrapped("Inverse search is not exhaustive on infinite carriers: integer |k| <= 64, rational denominator <= 8, real [-16,16] / interval, reduced words of length <= 3, or integer coordinate box [-2,2].");
+            if(std::any_of(elementTraces.begin(),elementTraces.end(),[](auto& t){return t.unknown;}))ImGui::TextWrapped("Symbolic maps or multidimensional real inverses may be unevaluated. Plot highlights can show sampled inverse witnesses only, not a complete fibre.");
+        }ImGui::End();
+    }
+    bool analysisOpen=false;
+    Point analysisButtonMin{},analysisButtonMax{},analysisExampleMin{},analysisExampleMax{},
+        analysisFocusMin{},analysisFocusMax{},analysisParameterMin{},analysisParameterMax{};
     static bool edited(const MathDocument& a,const MathDocument& b){
         if(a.w.nextObject!=b.w.nextObject||a.w.nextArrow!=b.w.nextArrow||a.w.objects.size()!=b.w.objects.size()||
            a.w.arrows.size()!=b.w.arrows.size())return true;
@@ -175,13 +261,15 @@ class MathSandbox final : public Panel, private MathDocument {
         for(auto& [i,f]:a.w.arrows)if(!b.w.arrows.contains(i)||!f.sameState(b.w.arrows.at(i)))return true;
         auto present=[](auto value){std::erase_if(value,[](auto& p){return p.second.empty();});return value;};
         auto props=[](auto value){std::erase_if(value,[](auto& p){return p.second==0;});return value;};
-        return a.categories!=b.categories||a.analysisInputs!=b.analysisInputs||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
+        return a.categories!=b.categories||a.analysisLab!=b.analysisLab||a.analysisInputs!=b.analysisInputs||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
             present(a.names)!=present(b.names)||present(a.nodeTex)!=present(b.nodeTex)||present(a.edgeTex)!=present(b.edgeTex)||
             props(a.properties)!=props(b.properties)||a.shownBasis!=b.shownBasis||a.ownedBasis!=b.ownedBasis;
     }
     void captureHistory(){
         auto& h=histories[active];auto& self=static_cast<MathDocument&>(*this);
         categories.prune(w);
+        ElementProbes::prune(elementPins,w);
+        if(analysisLab.arrow&&!w.arrows.contains(analysisLab.arrow))analysisLab.arrow=0;
         if(!h.baseline||h.baseline->lastStep!=lastStep){h.baseline=self;h.gesture=false;return;}
         bool held=ImGui::IsMouseDown(0);
         if(edited(*h.baseline,self)){
@@ -198,7 +286,8 @@ class MathSandbox final : public Panel, private MathDocument {
         auto step=lastStep;auto computedNow=computed;
         int oldLayout=layout;float oldRatio=ratio;
         std::array<View,4> oldViews{views[0],views[1],views[2],views[3]};
-        self=std::move(snapshot);lastStep=step;computed=computedNow;layout=oldLayout;ratio=oldRatio;
+        auto pins=std::move(elementPins);
+        self=std::move(snapshot);elementPins=std::move(pins);ElementProbes::prune(elementPins,w);lastStep=step;computed=computedNow;layout=oldLayout;ratio=oldRatio;
         for(int i=0;i<4;i++)views[i]=std::move(oldViews[i]);
         auto reset=[](View& v){v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;v.pending.reset();v.previousNodes.clear();v.previousEdges.clear();};
         for(auto& v:views)reset(v);for(auto& [i,v]:windows)reset(v);
@@ -254,12 +343,12 @@ class MathSandbox final : public Panel, private MathDocument {
             self.views[i]=previous.views[i];
             auto& v=self.views[i];
             v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
-            v.pending.reset();v.plotDrag=0;v.plotCaptured=false;v.plotRects.clear();v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.pending.reset();v.plotDrag=v.plotRotate=0;v.plotCaptured=false;v.plotRects.clear();v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
             v.epsilon=float(inputs.epsilon);
         }
         for(auto& [id,v]:windows){
             v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
-            v.pending.reset();v.plotDrag=0;v.plotCaptured=false;v.plotRects.clear();v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.pending.reset();v.plotDrag=v.plotRotate=0;v.plotCaptured=false;v.plotRects.clear();v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
             v.epsilon=float(inputs.epsilon);
         }
         // Re-select the current proof step on the rebuilt graph.
@@ -518,6 +607,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(family>=7&&family<=11){
             if(family!=7&&baseKind==4)baseKind=0;
             ImGui::Combo("Base",&baseKind,bases,family==7?5:4);
+            if(family==7&&baseKind!=3)ImGui::SliderInt("Coordinates",&numericalRank,1,26);
         }
         if(ImGui::Button("+ Add object",{-1,0})){
             Group g{family<=2?Kind(family):family==3||family>=7?Kind::Abstract:Kind::Cyclic,
@@ -544,6 +634,10 @@ class MathSandbox final : public Panel, private MathDocument {
                 g.alias=Str(family==7?"Set ":family==8?"Group ":family==9?"Ring ":family==10?"Polynomial ":"Free module ")+b;
                 g.structure=family==7?Structure::Set:family==8?Structure::Group:family==11?Structure::Module:Structure::Ring;
                 sample=baseKind==4?"1,2,3,...":baseKind==0?"...,-2,-1,0,1,2,...":baseKind==1?"-1/2,0,1/3,1,...":baseKind==2?"-1,0,1,\\pi,...":"0,1,i,1+i,...";
+                if(family==7&&baseKind!=3&&numericalRank>1){
+                    g.rank=numericalRank;tex+="^{"+std::to_string(g.rank)+"}";g.alias+="^"+std::to_string(g.rank);
+                    sample="(x_1,\\ldots,x_{"+std::to_string(g.rank)+"})";
+                }
                 if(family==8){tex="("+tex+",+)";sample+="    a+b";}
                 if(family==9)sample+="    a+b,ab";
                 if(family==10){tex+="[x]";g.alias+="[x]";sample="a_0+a_1x+...+a_nx^n";}
@@ -860,11 +954,12 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         auto pair=std::pair{object,target};
         if(pair!=cachedPair){
-            cachedPair=pair;lastEditor=-1;
+            cachedPair=pair;lastEditor=-1;coordinateInput.clear();
             mapKind=g.set()||dst.set()?1:g.ring()&&dst.ring()?2:g.module()&&dst.module()?3:
                 (g.abstract()&&!g.rank&&!g.ring())||(dst.abstract()&&!dst.rank&&!dst.ring())?4:0;
             if(arrow&&w.arrows.at(arrow).to==target){
                 auto& map=w.arrows.at(arrow);mapKind=int(map.type);
+                for(auto& p:map.coordinateFormulas)coordinateInput.push_back(p.source);
                 if(map.formula.valid())realInput=map.formula.source;
                 else if(g.realLine()&&map.path.empty())realInput="x";
                 else if(map.polynomial.size()==4)realInput=realFormulaText(map.polynomial.data());
@@ -885,11 +980,48 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(formal&&finite){ImGui::TextWrapped("Choose a function or homomorphism.");return;}
         if(!editing&&fn&&object!=target&&g.set()&&dst.set()&&g.abstract()&&dst.abstract()&&
-           g.form==Form::Set&&dst.form==Form::Set){
+           g.form==Form::Set&&dst.form==Form::Set&&!(Algebra::coordinateCarrier(g)&&Algebra::coordinateCarrier(dst)&&g.rank!=dst.rank)){
             if(ImGui::Button("+ Inclusion")){finishMap(includeObjects(object,target),popup);return;}
         }
         if(!editing&&fn&&object!=target&&g.form==Form::Interval&&dst.form==Form::Interval&&dst.lo<=g.lo&&g.hi<=dst.hi){
             if(ImGui::Button("+ Inclusion")){finishMap(includeObjects(object,target),popup);return;}
+        }
+        if(fn&&Algebra::coordinateFormulaEndpoints(g,dst)){
+            ImGui::TextUnformatted("Coordinate functions (x1, x2, ...)");
+            if(int(coordinateInput.size())!=dst.rank){
+                coordinateInput.resize(dst.rank);
+                for(int j=0;j<dst.rank;j++)if(coordinateInput[j].empty()){
+                    coordinateInput[j]=g.rank==1?(j?"cos(x1)":"sin(x1)"):"x"+std::to_string(j%g.rank+1);
+                }
+            }
+            std::vector<RealMath::Formula> parsed;bool valid=true;
+            if(dst.rank>5)ImGui::BeginChild("coordinate-formulas",{0,188},true);
+            for(int j=0;j<dst.rank;j++){
+                ImGui::PushID(j);ImGui::SetNextItemWidth(-1);
+                ImGui::Text("y%d =",j+1);
+                ImGui::InputTextWithHint("##coordinate-formula","x1^2 + x2^2",&coordinateInput[j]);
+                RealMath::Formula formula(coordinateInput[j],g.rank);
+                if(!formula.valid()){valid=false;ImGui::TextWrapped("%s",formula.error.c_str());}
+                parsed.push_back(std::move(formula));ImGui::PopID();
+            }
+            if(dst.rank>5)ImGui::EndChild();
+            ImGui::BeginDisabled(!valid);
+            if(ImGui::Button(editing?"Apply changes":"+ Create map")){
+                int k=w.byRule(object,target,Morph::Function,{});
+                w.arrows.at(k).coordinateFormulas=parsed;commit(k);
+            }
+            if(!popup&&arrow&&w.arrows.at(arrow).to==target&&!w.arrows.at(arrow).first&&
+                w.arrows.at(arrow).type==Morph::Function){
+                ImGui::SameLine();
+                if(ImGui::Button("Update")){
+                    auto fresh=w.arrows.at(arrow);fresh.coordinateFormulas=parsed;fresh.columns.clear();fresh.rules.clear();
+                    fresh.formula={};fresh.polynomial.clear();if(fresh.path.empty())fresh.path={arrow};
+                    updateMap(arrow,std::move(fresh));
+                }
+            }
+            ImGui::EndDisabled();
+            if(!editing&&object==target){ImGui::SameLine();if(ImGui::Button("+ Identity"))finishMap(w.link(object,object,{},true,type),popup);}
+            return;
         }
         if(fn&&(g.realLine()||g.base=="N"&&g.rank==1)&&dst.realLine()){
             ImGui::TextUnformatted("f(x)");
@@ -1074,6 +1206,11 @@ class MathSandbox final : public Panel, private MathDocument {
         if(!f.image.empty())return;
         auto& g=w.objects.at(f.from);auto& h=w.objects.at(f.to);
         if(f.formula.valid())MathNotation::expression(edge(arrow)+"(x)="+f.formula.source,18);
+        if(!f.coordinateFormulas.empty()){
+            for(size_t j=0;j<f.coordinateFormulas.size();j++)MathNotation::expression(
+                "y_{"+std::to_string(j+1)+"}="+f.coordinateFormulas[j].source,17);
+            return;
+        }
         if(f.polynomial.size()==4)MathNotation::expression(edge(arrow)+"(x)="+realFormulaText(f.polynomial.data()),18);
         if(auto pair=latticeEnds(arrow)){
             MathNotation::expression("\\ker "+edge(arrow)+"="+pair->first,16);
@@ -1447,6 +1584,7 @@ class MathSandbox final : public Panel, private MathDocument {
         return f;
     }
     bool ribbonHit(View& v,int id,const Map& value,float x,float y,int role,int coord=-1){
+        if(ElementProbes::pinGesture())return true;
         if(v.binding&&w.arrows.contains(v.binding)){
             auto& f=w.arrows.at(v.binding);
             if(role!=1&&id==f.to&&(ImGui::IsMouseClicked(0)||
@@ -1568,7 +1706,10 @@ class MathSandbox final : public Panel, private MathDocument {
             auto x=[&](int i){return center+(i-(a.rank-1)*.5f)*step;};
             std::vector<Point> strip;
             for(int i=0;i<a.rank;++i)strip.push_back({x(i),y+(lower?17:-17)});
-            FreeCayley::draw(c,v,a,lower?-key:key,lower?y+26:y-graphSize,lower?y+graphSize:y-26,strip,step*.39f,lower&&wordMap?&letters:nullptr);
+            FreeCayley::Preview preview;
+            FreeCayley::draw(c,v,a,lower?-key:key,lower?y+26:y-graphSize,lower?y+graphSize:y-26,strip,step*.39f,lower&&wordMap?&letters:nullptr,&preview);
+            if(preview.hover&&ElementProbes::pinGesture())if(auto value=ElementProbes::discrete(w,key,preview.hover->word))toggleProbe(key,*value);
+            for(auto& t:elementTraces)if(auto it=t.nodes.find(key);it!=t.nodes.end())for(auto& h:it->second)if(auto point=preview.locate(h.value.coordinates))ElementProbes::marker(c,point->x,point->y,5+t.pin.slot*.8f,t.pin.slot,h.numerical);
             for(int i=0;i<a.rank;++i){
                 auto col=FreeCayley::colors[i%3];
                 if(c.hit(x(i),y,step*.46f,16))ribbonHit(v,key,{i+1},x(i),y,lower?2:1);
@@ -1601,6 +1742,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
                 c.box(x(i),y,step*.46f,16,fade(col,.2f),col);
                 c.formula(x(i),y,Str(1,char('a'+i)),ink,18);
+                if(c.hit(x(i),y,step*.46f,16)&&ElementProbes::pinGesture())toggleProbe(key,{{i+1},{}});
+                ElementProbes::highlight(c,elementTraces,key,{{i+1},{}},x(i),y,15);
             }
         };
         if(g.freeWord)basis(g,object,startY,false);
@@ -1686,6 +1829,11 @@ class MathSandbox final : public Panel, private MathDocument {
                     c.box(x,r.y,r.step*.46f,std::min(16.f,pitch*.42f),fade(col,(hot?.48f:.17f)*opacity),fade(col,.88f*opacity));
                     auto value=a.abstract()?std::to_string(k*a.integerStep):a.label(k);
                     fit(x,r.y,value,fade(ink,opacity),r.step*.82f,15);
+                    if(a.rank>=0){Map element(std::max(a.rank,1),0);element[r.i]=k*a.integerStep;
+                        if(under(a,r,k)&&ElementProbes::pinGesture())toggleProbe(id,{element,{}});
+                        int layer=0;for(auto& t:elementTraces)if(auto it=t.nodes.find(id);it!=t.nodes.end())for(auto& h:it->second)
+                            if(r.i<int(h.value.coordinates.size())&&h.value.coordinates[r.i]==element[r.i]){ElementProbes::marker(c,x,r.y,13,t.pin.slot,h.numerical,layer++);break;}
+                    }
                 }
             }
         };
@@ -1734,6 +1882,8 @@ class MathSandbox final : public Panel, private MathDocument {
             c.dl->AddCircleFilled(c.at(p.x,p.y),dot*c.z,bg);
             c.dl->AddCircle(c.at(p.x,p.y),dot*c.z,muted,0,1.4f*c.z);
             c.formula(p.x,p.y,g.label(i),ink,std::min(14.f,dot*.85f));
+            if(c.hit(p.x,p.y,dot,dot)&&ElementProbes::pinGesture())toggleProbe(object,{{i},{}});
+            ElementProbes::highlight(c,elementTraces,object,{{i},{}},p.x,p.y,dot+2);
         }
     }
     void table(Canvas& c, Group& g,bool product) {
@@ -1746,21 +1896,29 @@ class MathSandbox final : public Panel, private MathDocument {
             bool hot=c.hit(x,y,step/2,step/2);
             if (hot && !head) {
                 ImGui::SetTooltip("%s * %s = %s",g.label(i).c_str(),g.label(j).c_str(),g.label(k).c_str());
-                if (ImGui::IsMouseClicked(0)) { g.a=i; g.b=j; start=ImGui::GetTime(); }
+                if (ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()) { g.a=i; g.b=j; start=ImGui::GetTime(); }
             }
             c.box(x,y,step*.48f,step*.48f,head?bg:tint(k,85),
                 hot || (i==g.a && j==g.b)?ink:i==g.a?blue:j==g.b?gold:bg);
             c.formula(x,y,g.label(k),head?mint:ink,step<32?10.f:14.f);
+            if(hot&&ElementProbes::pinGesture())toggleProbe(object,{{k},{}});
+            int bands=0;for(auto& t:elementTraces)if(auto h=t.find(object,{{k},{}})){
+                float a=step*.44f-2*bands++;if(a>2)c.dl->AddRect(c.at(x-a,y-a),c.at(x+a,y+a),ElementProbes::faded(ElementProbes::color(t.pin.slot),h->numerical),2*c.z,0,1.8f*c.z);
+            }
         }
     }
 
     Str notation(int i){
-        if(names.contains(i)&&!names.at(i).empty())return names.at(i);
+        if(names.contains(i)&&!names.at(i).empty())return names.at(i)+(w.objects.at(i).detachedConstruction?Str("^{\\mathrm{old}}"):Str{});
         auto def=definition(i);
         return def.empty()?symbol(i):def;
     }
     Str definition(int i) {
         auto& g=w.objects.at(i);
+        if(g.detachedConstruction){
+            Str label=nodeTex.contains(i)&&!nodeTex.at(i).empty()?nodeTex.at(i):groupFormula(g);
+            return "\\mathrm{snapshot}("+label+")";
+        }
         if(derived.contains(i)){
             auto [key,ker]=derived.at(i);
             if(w.arrows.contains(key)&&(!computed||g.abstract())){
@@ -2004,6 +2162,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::PopItemWidth();ImGui::EndPopup();return;
             }
         }
+            if(ImGui::MenuItem("Inspect mathematical properties")){selectArrow(edgeMenu);propertiesPanel.open=true;}
             if(ImGui::InputTextWithHint("##renameEdge","Map name (LaTeX)",&edgeTex[edgeMenu])&&ends.contains(edgeMenu))nameEnds(edgeMenu);
             if(f.relation==Relation::Action&&ImGui::MenuItem("Curry action")){
                 if(int k=curry(edgeMenu))finishMap(k,false);
@@ -2053,6 +2212,7 @@ class MathSandbox final : public Panel, private MathDocument {
             auto& g=w.objects.at(nodeMenu);
             ImGui::Text("%s",name(nodeMenu).c_str());
             ImGui::InputTextWithHint("##rename","Name (LaTeX)",&names[nodeMenu]);
+            if(ImGui::MenuItem("Inspect mathematical properties")){selectNode(nodeMenu);propertiesPanel.open=true;}
             if(!g.abstract())ImGui::Text("Order %d",g.size());
             if(g.freeBasis&&ownedBasis.contains(g.freeBasis)&&w.objects.contains(g.freeBasis)){
                 bool show=shownBasis.contains(g.freeBasis);
@@ -2328,6 +2488,11 @@ class MathSandbox final : public Panel, private MathDocument {
             if(f.universalKind)c.dashedBezier(a,p,q,b,color);
             else c.dl->AddBezierCubic(c.at(a.x,a.y),c.at(p.x,p.y),c.at(q.x,q.y),c.at(b.x,b.y),color,c.z*2);
             c.tip(b.x,b.y,b.x-q.x,b.y-q.y,color);
+            int traceLane=0;for(auto& t:elementTraces)if(auto it=t.arrows.find(i);it!=t.arrows.end()&&!it->second.empty()){
+                float off=(++traceLane)*3.f;Point shift{dy/len*off,-dx/len*off};
+                auto pt=[&](Point r){return c.at(r.x+shift.x,r.y+shift.y);};
+                c.dl->AddBezierCubic(pt(a),pt(p),pt(q),pt(b),ElementProbes::faded(ElementProbes::color(t.pin.slot),it->second.front().numerical),1.6f*c.z);
+            }
             if(v.decorated){
                 int flags=morphism(i);
                 if(flags==Iso){
@@ -2364,6 +2529,10 @@ class MathSandbox final : public Panel, private MathDocument {
                 y-=direction*dx/len*17;
             }
             MathNotation::label(c.dl,c.at(x,y),22*c.z,color,edge(i));
+            if(analysisLab.arrow==i&&AnalysisLab::supports(w,i,analysisLab.mode)){
+                c.text(x,y+21,AnalysisLab::summary(analysisLab),
+                    AnalysisLab::statusColor(AnalysisLab::derive(w,analysisLab).evidence),11);
+            }
             if(freq.size()>1&&(freq[f.type]<top||std::count_if(freq.begin(),freq.end(),[&](auto& p){return p.second==top;})>1)){
                 float mx=(a.x+b.x+3*(p.x+q.x))/8,my=(a.y+b.y+3*(p.y+q.y))/8;
                 c.text(2*mx-x,2*my-y,Str("(")+typeName(f.type)+")",IM_COL32(138,148,166,255),13);
@@ -2399,6 +2568,17 @@ class MathSandbox final : public Panel, private MathDocument {
             if(v.boxing&&(crossing?(a.x+rx>=lo.x&&a.x-rx<=hi.x&&a.y+17>=lo.y&&a.y-17<=hi.y):
                 (inside({a.x-rx,a.y-17})&&inside({a.x+rx,a.y+17}))))nodes.insert(i);
             if(nodes.contains(i))c.dl->AddRect(c.at(a.x-rx,a.y-17),c.at(a.x+rx,a.y+17),blue,4);
+            int probeLane=0;for(auto& t:elementTraces)if(auto it=t.nodes.find(i);it!=t.nodes.end()&&!it->second.empty()){
+                auto& hits=it->second;auto& h=hits.front();float yy=a.y-8+18*probeLane++;
+                Str label="P_{"+std::to_string(t.pin.slot+1)+"}: "+ElementProbes::label(w,i,h.value);
+                if(hits.size()>1)label+=" +"+std::to_string(hits.size()-1);
+                auto color=ElementProbes::faded(ElementProbes::color(t.pin.slot),h.numerical);
+                float width=std::min(112.f,std::max(40.f,MathNotation::label(nullptr,{},14,color,label)+10));
+                float side=a.x+rx+width+9<c.width*.5f?1.f:-1.f;
+                float x=a.x+side*(rx+width*.5f+6);
+                c.box(x,yy,width*.5f,8,IM_COL32(19,24,36,246),RibbonVisual::fade(color,120));
+                c.formula(x,yy,label,color,14);
+            }
             if(c.hit(a.x,a.y,rx,17)){
 
                 if(ImGui::IsMouseClicked(1)){
@@ -2447,6 +2627,7 @@ class MathSandbox final : public Panel, private MathDocument {
             bindings=std::move(scene->steps);attachFreeBases();select(w.objects.begin()->first);
             if(AnalysisAtlas::supported(card.id)){
                 for(auto& v:views)v.epsilon=float(analysisInputs.epsilon);
+                if(analysisOpen)initializeAnalysisAtlas();
             }
             if(arrow)selectArrow(arrow);
             return;
@@ -3105,11 +3286,18 @@ class MathSandbox final : public Panel, private MathDocument {
         ImGui::Combo("##ribbonProjection",&v.plotMode,"Bands\0Plot\0Hybrid\0");
         if(v.plotMode!=MapPlot::Bands){
             int id=arrow&&scope.arrows.contains(arrow)&&MapPlot::kind(w,arrow)!=MapPlot::Kind::None?arrow:0;
+            if(!id&&scope.objects.size()==1&&w.objects.contains(object)){
+                int k=w.objects.at(object).graphOf;if(k&&MapPlot::kind(w,k)!=MapPlot::Kind::None)id=k;
+            }
             if(!id)for(int k:scope.arrows)if(MapPlot::kind(w,k)!=MapPlot::Kind::None){id=k;break;}
             if(id){
                 auto& f=w.arrows.at(id);auto& g=w.objects.at(f.from);auto& h=w.objects.at(f.to);
                 auto& opt=v.plotOptions.try_emplace(id,MapPlot::defaults(w,id)).first->second;
                 if(ImGui::GetContentRegionAvail().x>85)ImGui::SameLine();
+                if(SpatialPlot::eligible(w,id)){
+                    ImGui::Checkbox("3D",&opt.space.enabled);
+                    if(ImGui::GetContentRegionAvail().x>85)ImGui::SameLine();
+                }
                 if(ImGui::Button("Plot range"))ImGui::OpenPopup("plot-range");
                 if(ImGui::BeginPopup("plot-range")){
                     ImGui::TextUnformatted(edge(id).c_str());
@@ -3124,16 +3312,40 @@ class MathSandbox final : public Panel, private MathDocument {
                         adjust("x center",opt.center,-100000,100000,.1f);
                         adjust("x radius",opt.radius,.00001f,100000,.1f);
                     }
-                    adjust("y center",opt.rangeCenter,-1e9f,1e9f,.1f);
-                    adjust("y radius (0 = auto)",opt.rangeRadius,0,1e9f,.1f);
-                    if(g.abstract()&&g.rank>1){
-                        ImGui::SliderInt("Input coordinate",&opt.xCoordinate,0,g.rank-1);
-                        ImGui::SliderInt("Other coordinates",&opt.slice,-64,64);
-                        ImGui::Checkbox("Sample second coordinate too",&opt.scatter);
+                    if(opt.space.enabled&&SpatialPlot::eligible(w,id)){
+                        int n=Algebra::coordinateDimension(g),m=Algebra::coordinateDimension(h);
+                        opt.space.axes=SpatialPlot::validAxes(opt.space.axes,n+m);
+                        if(n+m>3)ImGui::TextDisabled("Three-coordinate projection; other inputs held fixed");
+                        for(int j=0;j<3;j++){
+                            ImGui::PushID(j);ImGui::SetNextItemWidth(150);
+                            if(ImGui::BeginCombo("Axis",SpatialPlot::axisName(opt.space.axes[j],n).c_str())){
+                                for(int k=0;k<n+m;k++)if(ImGui::Selectable(SpatialPlot::axisName(k,n).c_str(),opt.space.axes[j]==k)){
+                                    for(int u=0;u<3;u++)if(u!=j&&opt.space.axes[u]==k)opt.space.axes[u]=opt.space.axes[j];
+                                    opt.space.axes[j]=k;
+                                }
+                                ImGui::EndCombo();
+                            }
+                            ImGui::PopID();
+                        }
+                        auto varied=SpatialPlot::variedAxes(opt.space.axes,n);
+                        for(int k=0;k<n;k++)if(std::find(varied.begin(),varied.end(),k)==varied.end()){
+                            std::string label="Fixed x"+std::to_string(k+1);
+                            adjust(label.c_str(),opt.space.fixed[k],-100000,100000,.1f);
+                            opt.space.fixed[k]=SpatialPlot::fixedValue(g,opt.space.fixed[k],std::clamp(opt.denominator,1,16));
+                        }
+                        ImGui::TextDisabled("Right drag: rotate | Middle drag: pan");
+                    }else{
+                        adjust("y center",opt.rangeCenter,-1e9f,1e9f,.1f);
+                        adjust("y radius (0 = auto)",opt.rangeRadius,0,1e9f,.1f);
+                        if(g.abstract()&&g.rank>1){
+                            ImGui::SliderInt("Input coordinate",&opt.xCoordinate,0,g.rank-1);
+                            ImGui::SliderInt("Other coordinates",&opt.slice,-64,64);
+                            ImGui::Checkbox("Sample second coordinate too",&opt.scatter);
+                        }
+                        if(h.abstract()&&h.rank>1)ImGui::SliderInt("Output coordinate",&opt.yCoordinate,0,h.rank-1);
                     }
-                    if(h.abstract()&&h.rank>1)ImGui::SliderInt("Output coordinate",&opt.yCoordinate,0,h.rank-1);
-                    if(MapPlot::kind(w,id)==MapPlot::Kind::Rational)ImGui::SliderInt("Sample denominator",&opt.denominator,1,16);
-                    if(ImGui::Button("Reset plot range"))opt=MapPlot::defaults(w,id);
+                    if(MapPlot::kind(w,id)==MapPlot::Kind::Rational||g.base=="Q")ImGui::SliderInt("Sample denominator",&opt.denominator,1,16);
+                    if(ImGui::Button("Reset plot range")){bool spatial=opt.space.enabled;opt=MapPlot::defaults(w,id);opt.space.enabled=spatial;}
                     ImGui::EndPopup();
                 }
             }
@@ -3149,7 +3361,8 @@ class MathSandbox final : public Panel, private MathDocument {
             if(ImGui::GetContentRegionAvail().x>110)ImGui::SameLine();
             if(ImGui::Checkbox("Chain",&v.expandInclusions))scope=ribbonSlice(v);
         }
-        if(!v.whole&&scope.arrows.size()==1&&arrow&&scope.arrows.contains(arrow)&&
+        if(!(analysisLab.arrow&&scope.arrows.contains(analysisLab.arrow)&&AnalysisLab::supports(w,analysisLab.arrow,analysisLab.mode))&&
+           !v.whole&&scope.arrows.size()==1&&arrow&&scope.arrows.contains(arrow)&&
            scope.objects.size()==size_t(w.arrows.at(arrow).from==w.arrows.at(arrow).to?1:2)){
             auto& f=w.arrows.at(arrow);
             auto& g=w.objects.at(f.from);
@@ -3165,8 +3378,24 @@ class MathSandbox final : public Panel, private MathDocument {
                     if(id=="A.2.9"){if(arrow==3)l=p.center+p.other;if(arrow==4)l=p.center*p.other;}
                 }
                 v.realAxesDrawn=w.objects.at(f.to).realLine()?1:0;
+                bool handled=false;
                 RibbonVisual::sequence([&](double n){return w.evaluateReal(arrow,n).value_or(NAN);},
-                    notation(f.from),notation(f.to),v.epsilon,l,mark,w.objects.at(f.to).realLine());
+                    notation(f.from),notation(f.to),v.epsilon,l,mark,w.objects.at(f.to).realLine(),
+                    [&](auto& p,double x,double y,Point a,Point b,bool sourceHit,bool targetHit,bool targetVisible){
+                        auto from=ElementProbes::scalar(w,f.from,x),to=ElementProbes::scalar(w,f.to,y);
+                        if(!handled&&ElementProbes::pinGesture()&&(sourceHit||targetHit)){
+                            auto value=sourceHit?from:to;if(value){toggleProbe(sourceHit?f.from:f.to,*value);handled=true;}
+                        }
+                        for(auto& t:elementTraces){
+                            auto col=ElementProbes::color(t.pin.slot);float radius=5+t.pin.slot*.8f;
+                            auto ah=from?t.find(f.from,*from):nullptr,bh=to?t.find(f.to,*to):nullptr;
+                            bool linked=false;if(from&&to)if(auto it=t.arrows.find(arrow);it!=t.arrows.end())for(auto& path:it->second)if(ElementProbes::match(*from,path.from)&&ElementProbes::match(*to,path.to)){linked=true;break;}
+                            bool sampledInverse=from&&to&&t.canReverse(f.to,*to)&&!ah;
+                            if(targetVisible&&(linked||sampledInverse))p.dl->AddLine(a,b,ElementProbes::faded(col,true),1.75f);
+                            if(ah||sampledInverse)p.dl->AddCircle(a,radius,ElementProbes::faded(col,!ah||ah->numerical),20,1.8f);
+                            if(targetVisible&&bh)p.dl->AddCircle(b,radius,ElementProbes::faded(col,bh->numerical),20,1.8f);
+                        }
+                    },&v.rangeCenter);
                 if(mark)ImGui::SliderFloat("##epsilon",&v.epsilon,.01f,2.f,"epsilon = %.3f");
                 ImGui::EndChild();return true;
             }
@@ -3192,7 +3421,18 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
                 float height=std::max(120.f,ImGui::GetContentRegionAvail().y-4);
                 v.realAxesDrawn=2;v.probe=RibbonVisual::realBands([&](double x){return w.evaluateReal(arrow,x).value_or(NAN);},
-                    notation(f.from),notation(f.to),edge(arrow),height,(l+r)/2,std::max(1e-8,(r-l)/2),v.rangeRadius,v.rangeCenter);
+                    notation(f.from),notation(f.to),edge(arrow),height,(l+r)/2,std::max(1e-8,(r-l)/2),v.rangeRadius,v.rangeCenter,
+                    [&](auto& p,auto X,auto Y,float top,float bottom,double xmin,double xmax,double ymin,double ymax,const auto& hover){
+                        if(hover.side&&ElementProbes::pinGesture())if(auto value=ElementProbes::scalar(w,hover.side==1?f.from:f.to,hover.side==1?hover.x:hover.y))toggleProbe(hover.side==1?f.from:f.to,*value);
+                        for(auto& t:elementTraces){auto col=ElementProbes::color(t.pin.slot);
+                            for(bool target:{false,true})if(auto it=t.nodes.find(target?f.to:f.from);it!=t.nodes.end())for(auto& h:it->second)if(auto x=ElementProbes::asScalar(h.value)){
+                                if(target?*x>=ymin&&*x<=ymax:*x>=xmin&&*x<=xmax)p.dl->AddCircle(p.pt(target?Y(*x):X(*x),target?bottom:top),6+t.pin.slot*.8f,ElementProbes::faded(col,h.numerical),20,1.8f);
+                            }
+                            if(auto it=t.arrows.find(arrow);it!=t.arrows.end())for(auto& path:it->second){auto x=ElementProbes::asScalar(path.from),y=ElementProbes::asScalar(path.to);
+                                if(x&&y&&*x>=xmin&&*x<=xmax&&*y>=ymin&&*y<=ymax)p.dl->AddBezierCubic(p.pt(X(*x),top),p.pt(X(*x),.41f),p.pt(Y(*y),.48f),p.pt(Y(*y),bottom),ElementProbes::faded(col,path.numerical),2.1f,24);
+                            }
+                        }
+                    },&v.domainCenter,&v.rangeCenter,&v.rangeRadius);
                 return true;
             }
         }
@@ -3207,7 +3447,8 @@ class MathSandbox final : public Panel, private MathDocument {
         SceneJson scroll=SceneJson::array();
         for(auto& [key,value]:v.scroll)scroll.push_back({key.first,key.second,value.goal});
         SceneJson plots=SceneJson::array();
-        for(auto& [id,p]:v.plotOptions)plots.push_back({id,p.center,p.radius,p.rangeCenter,p.rangeRadius,p.xCoordinate,p.yCoordinate,p.slice,p.denominator,p.scatter});
+        for(auto& [id,p]:v.plotOptions)plots.push_back({id,p.center,p.radius,p.rangeCenter,p.rangeRadius,p.xCoordinate,p.yCoordinate,p.slice,p.denominator,p.scatter,
+            p.space.enabled,p.space.axes,p.space.fixed,p.space.yaw,p.space.pitch,p.space.panX,p.space.panY});
         return {{"plotMode",v.plotMode},{"plotOptions",plots},{"mode",v.mode},{"zoom",v.zoom},{"pan",{v.pan.x,v.pan.y}},{"length",v.length},
             {"decorated",v.decorated},{"product",v.product},{"whole",v.whole},{"reading",int(v.reading)},
             {"expandInclusions",v.expandInclusions},{"domainCenter",v.domainCenter},{"domainRadius",v.domainRadius},
@@ -3234,6 +3475,17 @@ class MathSandbox final : public Panel, private MathDocument {
                 p.rangeCenter=number(a.at(3),-1e9f,1e9f);p.rangeRadius=number(a.at(4),0,1e9f);
                 p.xCoordinate=integer(a.at(5),0,25);p.yCoordinate=integer(a.at(6),0,25);
                 p.slice=integer(a.at(7),-64,64);p.denominator=integer(a.at(8),1,16);p.scatter=a.at(9).get<bool>();
+                if(a.size()>10){
+                    require(a.size()==17,"Invalid spatial plot state");
+                    p.space.enabled=a.at(10).get<bool>();
+                    require(a.at(11).is_array()&&a.at(11).size()==3,"Invalid 3D axes");
+                    for(int j=0;j<3;j++)p.space.axes[j]=integer(a.at(11).at(j),0,51);
+                    require(p.space.axes[0]!=p.space.axes[1]&&p.space.axes[0]!=p.space.axes[2]&&p.space.axes[1]!=p.space.axes[2],"Duplicate 3D axes");
+                    require(a.at(12).is_array()&&a.at(12).size()==26,"Invalid slice coordinates");
+                    for(int j=0;j<26;j++)p.space.fixed[j]=number(a.at(12).at(j),-100000,100000);
+                    p.space.yaw=number(a.at(13),-6.284f,6.284f);p.space.pitch=number(a.at(14),-1.48f,1.48f);
+                    p.space.panX=number(a.at(15),-.85f,.85f);p.space.panY=number(a.at(16),-.85f,.85f);
+                }
                 v.plotOptions[id]=p;
             }
         }
@@ -3260,6 +3512,10 @@ class MathSandbox final : public Panel, private MathDocument {
             {"statement",atlas.open?atlas.card().statement:statement},{"lean",atlas.open?atlas.card().code:leanDraft},
             {"proof",SceneJson::array()},{"currentStep",atlas.open?atlas.frame():currentStep},
             {"categoryRecords",CategoryDiagram::encode(categories,w)}};
+        js["elementPins"]=SceneJson::array();
+        for(auto& pin:elementPins)if(ElementProbes::canonical(w,pin.object,pin.value))
+            js["elementPins"].push_back({pin.object,pin.slot,pin.value.coordinates,pin.value.scalar?SceneJson(*pin.value.scalar):SceneJson(nullptr),pin.value.tuple});
+        js["analysisLab"]=AnalysisLab::encode(analysisLab,w);
         for(int k:shownBasis)if(isNode(k)&&ownedBasis.contains(k))js["shownBasis"].push_back(k);
         for(int k:nodes)if(isNode(k))js["nodes"].push_back(k);
         for(int k:edges)if(isArrow(k))js["edges"].push_back(k);
@@ -3295,6 +3551,22 @@ class MathSandbox final : public Panel, private MathDocument {
         LoadedScene out;auto& d=out.doc;d.w=decode(j);
         auto& m=j.at("document");
         if(m.contains("categoryRecords"))d.categories=CategoryDiagram::decode(m.at("categoryRecords"),d.w);
+        if(m.contains("elementPins")){
+            auto& pins=m.at("elementPins");require(pins.is_array()&&pins.size()<=ElementProbes::maxPins,"Invalid element probes");
+            std::set<int> slots;
+            for(auto& p:pins){require(p.is_array()&&(p.size()==4||p.size()==5),"Invalid probe record");int id=integer(p.at(0),1,100000000),slot=integer(p.at(1),0,ElementProbes::maxPins-1);
+                integers(p.at(2),128,-100000000,100000000);ElementProbes::Value v{p.at(2).get<Map>(),{}};
+                if(!p.at(3).is_null()){require(p.at(3).is_number(),"Invalid numerical probe");v.scalar=p.at(3).get<double>();}
+                if(p.size()==5){require(p.at(4).is_array()&&p.at(4).size()<=52,"Invalid real tuple");for(auto& x:p.at(4)){require(x.is_number()&&std::isfinite(x.get<double>()),"Invalid tuple coordinate");v.tuple.push_back(x.get<double>());}}
+                auto cv=ElementProbes::canonical(d.w,id,v);require(cv.has_value()&&slots.insert(slot).second,"Invalid or duplicate probe");
+                // Old records encoded integral coordinates in R^n; normalize
+                // those into the numerical tuple representation without loss.
+                require(*cv==v||p.size()==4&&!cv->tuple.empty(),"Noncanonical probe value");
+                require(std::none_of(d.elementPins.begin(),d.elementPins.end(),[&](auto& x){return x.object==id&&x.value==*cv;}),"Duplicate element probe");
+                d.elementPins.push_back({id,slot,std::move(*cv)});
+            }
+        }
+        if(m.contains("analysisLab"))d.analysisLab=AnalysisLab::decode(m.at("analysisLab"),d.w);
         auto node=[&](int k){require(!k||d.w.objects.contains(k),"Unknown object in document");};
         auto arr=[&](int k){require(!k||d.w.arrows.contains(k),"Unknown arrow in document");};
         auto getMap=[&](auto& target,const char* key,const auto& check){
@@ -3409,10 +3681,33 @@ class MathSandbox final : public Panel, private MathDocument {
             s.step({h},"A symbolic family indexed by N, not a finite list.",Evidence::Schematic);
             s.step({k},"The free Z-module has two basis vectors; its carrier B is initially hidden.",Evidence::Schematic);
             out.claim="Free groups on sets and a free module on its basis.";
+        }else if(title=="Spatial graphs and projections"){
+            auto number=[&](Str base,int rank,float x,float y){
+                Str t="\\mathbb{"+base+"}"+(rank>1?"^{"+std::to_string(rank)+"}":"");
+                int k=s.symbol(t,Form::Set,x,y);auto& g=s.w.objects.at(k);g.base=base;g.rank=rank;g.alias=base+"^"+std::to_string(rank);
+                return k;
+            };
+            int r=number("R",1,.77f,.18f),r2=number("R",2,.2f,.18f),r3=number("R",3,.2f,.66f),z2=number("Z",2,.77f,.66f);
+            auto add=[&](int a,int b,Str name,std::initializer_list<Str> formulas){
+                int f=s.w.byRule(a,b,Morph::Function,{});s.edges[f]=name;
+                for(auto& text:formulas)s.w.arrows.at(f).coordinateFormulas.emplace_back(text,s.w.objects.at(a).rank);
+                return f;
+            };
+            int f=add(r2,r,"f",{"sin(x1)*cos(x2)"}),g=add(r,r2,"g",{"cos(x1)","sin(x1)"}),
+                h=add(z2,r,"h",{"x1*x2"}),k=add(r3,r2,"k",{"sin(x1)+x3","x1*x2"});
+            s.step({f},"A sampled graph surface of a real function of two variables.",Evidence::Numerical);
+            s.step({g},"A sampled parametric curve in the graph of R → R².",Evidence::Numerical);
+            s.step({h},"Integer pairs evaluate to a discrete point cloud, not an interpolated surface.",Evidence::Numerical);
+            s.step({k},"Choose three coordinates of a five-dimensional graph and hold the remaining input coordinates fixed.",Evidence::Numerical);
+            out.claim="Real and discrete graphs, including a projected higher-dimensional graph.";
         }else throw std::runtime_error("Unknown demo");
         auto& d=out.doc;d.w=std::move(s.w);d.nodeTex=std::move(s.nodes);d.edgeTex=std::move(s.edges);d.bindings=std::move(s.steps);d.chain=std::move(chain);
         d.layout=3;d.views[0]={Ribbons};d.views[0].whole=true;d.views[1]={Proof};d.views[2]={Diagram};d.views[3]={Cayley};
         d.object=d.w.objects.begin()->first;d.target=d.object;d.arrow=0;
+        if(title=="Spatial graphs and projections"){
+            d.layout=0;d.views[0].whole=false;d.views[0].plotMode=MapPlot::Plot;
+            d.arrow=d.w.arrows.begin()->first;auto& arrow=d.w.arrows.at(d.arrow);d.object=arrow.from;d.target=arrow.to;d.edges={d.arrow};
+        }
         for(auto& step:d.bindings)out.proof.push_back({step.witness,"",0,step.arrows.empty()?0:step.arrows.front()});
         if(out.proof.empty())out.proof.push_back({"Inspect the diagram.","",0,0});
         return out;
@@ -3452,7 +3747,7 @@ class MathSandbox final : public Panel, private MathDocument {
             catch(const std::exception& e){sceneMessage=e.what();}
         }
         ImGui::SeparatorText("Ready-made scenes");
-        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases"}){
+        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases","Spatial graphs and projections"}){
             if(ImGui::Selectable(title)){try{auto out=demoScene(title);installScene(std::move(out));sceneName=title;sceneMessage="Opened: "+sceneName;ImGui::CloseCurrentPopup();}
                 catch(const std::exception& e){sceneMessage=e.what();}}
         }
@@ -3469,17 +3764,20 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::SeparatorText("Ribbons and views");
             ImGui::TextWrapped("Right-click a map to create its graph as an object, with its two projections and inclusion into the ambient product. Select parallel arrows for equalizer/coequalizer, or arrows with a shared target/source for pullback/pushout. A cone or cocone family can induce a checked unique morphism; symbolic rules remain unchecked.");
             ImGui::TextWrapped("Select multiple objects, then right-click a selected object (or empty diagram space) to construct their product or coproduct in the largest common supported category. Select a matching family of arrows and right-click for a unique universal morphism. Dashed arrows with an existence/uniqueness label are mediators; their context menu distinguishes checked finite maps from symbolic universal rules.");
-            ImGui::TextWrapped("Wheel over a number strip or real number line scrolls independently; Ctrl+wheel changes the rational sample or real line scale, or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
-            ImGui::TextWrapped("Ribbons projection: Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions.");
+            ImGui::TextWrapped("Wheel over a number strip or real number line scrolls independently; Ctrl+wheel changes the rational sample or real line scale, or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Alt+click an element, graph point or table entry to fix a colored probe; repeat on the same element to remove it. Probes panel also supports entering a full coordinate tuple, removing pins or clearing all. Alt+click on a real coordinate ribbon selects that coordinate with other coordinates zero; Alt+click a plotted point to pin its complete tuple, including fixed slice coordinates. Traces follow forward and reverse compositions separately; numerical inverse search is bounded and not a proof. General multidimensional inverse solving is not inferred from a projection. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
+            ImGui::TextWrapped("Ribbons projection: Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
             ImGui::SeparatorText("Categories and functors");
             ImGui::TextWrapped("Open Categories to create a finite free DAG index category or a one-object relation preset. Identities and composites are generated; a directed cycle in a free graph is rejected. Assign each object and generating morphism to a real object/map in the selected workspace category, or to another finite category. Matching relations are checked; symbolic workspace maps are explicitly unchecked. Find limit/colimit builds a cone in Diagram for supported workspace targets, or checks all cones and unique mediators in a finite target category within a search budget. The finite cospan example creates a ready-to-use functor.");
+            ImGui::SeparatorText("Mathematical properties");
+            ImGui::TextWrapped("Open Properties or right-click an object/morphism to inspect its evidence. Exact finite checks list witnesses; symbolic declarations and numerical samples are not proofs. An old categorical result is retained as a detached snapshot when its defining data changes.");
             ImGui::SeparatorText("Documents and proof");
+            ImGui::TextWrapped("Analysis: attach an investigation to a computable real-valued map. Epsilon-delta, sequence tail, tangent candidate, signed Riemann sums and finite open covers update the shared plot annotations. Show linked plot fits a Ribbons view. Numerical tests are not proof; a finite open cover uses strict endpoint inequalities.");
             ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
         }ImGui::End();
     }
     void pane(View& v) {
         v.plottedArrows=v.plottedPoints=v.realAxesDrawn=0;
-        v.plotCaptured=false;v.plotRects.clear();if(!ImGui::IsMouseDown(2))v.plotDrag=0;
+        v.plotCaptured=false;v.plotRects.clear();if(!ImGui::IsMouseDown(2))v.plotDrag=0;if(!ImGui::IsMouseDown(1))v.plotRotate=0;
         ImGui::SetNextItemWidth(125);
         ImGui::Combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
         ImGui::SameLine();
@@ -3516,7 +3814,10 @@ class MathSandbox final : public Panel, private MathDocument {
         if(w.objects.empty()&&v.mode!=Diagram){ImGui::NewLine();return;}
         if (ImGui::Button("Fit")) {
             int id=v.mode==Ribbons&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1?*scope.arrows.begin():0;
-            if(id&&MapPlot::kind(w,id)!=MapPlot::Kind::None)v.plotOptions[id]=MapPlot::defaults(w,id);
+            if(id&&MapPlot::kind(w,id)!=MapPlot::Kind::None){
+                bool spatial=v.plotOptions.contains(id)?v.plotOptions.at(id).space.enabled:SpatialPlot::eligible(w,id);
+                v.plotOptions[id]=MapPlot::defaults(w,id);v.plotOptions[id].space.enabled=spatial;
+            }
             else{v.zoom=1;v.pan={};v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.yaw=.58f;v.tilt=.42f;}
         }
         if(!w.objects.empty()){
@@ -3634,11 +3935,19 @@ class MathSandbox final : public Panel, private MathDocument {
             MapPlot::Box box{0,0,c.width-12,c.height-12};
             if(MapPlot::navigate(c,w,data,box,options,v))data=MapPlot::build(w,plotArrow,options);
             MapPlot::draw(c,w,data,box,notation(f.from),notation(f.to),graphPlot?notation(object):edge(plotArrow),true,graphPlot);
+            if(!data.spatial)AnalysisLab::drawOverlay(c,w,data,box,&analysisLab);
+            ElementProbes::plot(c,w,data,box,elementTraces,[&](int id,auto value){toggleProbe(id,std::move(value));},graphPlot?object:0);
             v.plottedArrows=1;v.plottedPoints=int(data.points.size());
         }else if (v.mode==Diagram) diagram(c,v);
         else if(v.mode==Cayley&&(g.freeWord||g.symbolicFree)){
             auto opt=FreeCayley::overviewOptions(w,object);
-            FreeCayley::draw(c,v,g,object,12-c.height*.5f,c.height*.5f-12,{},0,nullptr,nullptr,opt);
+            FreeCayley::Preview probePreview;
+            FreeCayley::draw(c,v,g,object,12-c.height*.5f,c.height*.5f-12,{},0,nullptr,&probePreview,opt);
+            if(!g.symbolicFree){
+                if(probePreview.hover&&ElementProbes::pinGesture())if(auto value=ElementProbes::discrete(w,object,probePreview.hover->word))toggleProbe(object,*value);
+                for(auto& t:elementTraces)if(auto it=t.nodes.find(object);it!=t.nodes.end())for(auto& h:it->second)if(auto point=probePreview.locate(h.value.coordinates))
+                    ElementProbes::marker(c,point->x,point->y,5+t.pin.slot*.8f,t.pin.slot,h.numerical);
+            }
             if(g.symbolicFree)c.text(0,c.height*.5f-8,opt.schematic?"schematic basis charts":"sampled basis charts",muted,12);
         }
         else if(infinite)infiniteRibbons(c,v);
@@ -3646,7 +3955,7 @@ class MathSandbox final : public Panel, private MathDocument {
             [&](int i){return notation(i);},[&](int i){return edge(i);},
             [&](int i){return tint(i);},[&](int i){select(i);nodes={i};edges.clear();},v,
             [&](int id,const Map& val,float x,float y,int role,int coord=-1){return ribbonHit(v,id,val,x,y,role,coord);},
-            [&](int id){finishMap(id,false);});
+            [&](int id){finishMap(id,false);},elementTraces,[&](int id,auto value){toggleProbe(id,std::move(value));},&analysisLab);
         else if(g.abstract()){
             c.formula(0,-52,notation(object),mint,28);
             if(samples.contains(object))c.formula(0,10,samples.at(object));
@@ -3657,6 +3966,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 float x=(i%6-2.5f)*44,y=(i/6-1.5f)*46;
                 c.dl->AddCircle(c.at(x,y),17*z,blue);
                 c.formula(x,y,g.label(i),ink,16);
+                if(c.hit(x,y,17,17)&&ElementProbes::pinGesture())toggleProbe(object,{{i},{}});
+                ElementProbes::highlight(c,elementTraces,object,{{i},{}},x,y,19);
             }
         }
         else if (v.mode==Cayley) graph(c,g);
@@ -3679,6 +3990,158 @@ class MathSandbox final : public Panel, private MathDocument {
         if(canvasDragging&&!v.plotCaptured){v.pan.x+=io.MouseDelta.x;v.pan.y+=io.MouseDelta.y;}
         if(v.mode==Ribbons&&hover&&io.MouseWheel&&!v.rowHover&&!v.plotCaptured)
             v.zoom=std::clamp(v.zoom*std::pow(1.13f,io.MouseWheel),.25f,5.f);
+    }
+
+    void initializeAnalysisAtlas(){
+        if(!atlas.open||!AnalysisAtlas::supported(atlas.card().id))return;
+        const auto& id=atlas.card().id;auto& p=analysisInputs;
+        int mode=id.starts_with("A.2.")||id=="A.4.3"?AnalysisLab::Tail:
+            id.starts_with("A.3.")?AnalysisLab::EpsilonDelta:
+            id=="A.4.6"||id=="A.4.7"?AnalysisLab::Cover:-1;
+        if(mode<0)return;
+        int candidate=0;
+        for(auto& [k,f]:w.arrows)if(AnalysisLab::supports(w,k,mode)){
+            if(mode==AnalysisLab::Cover&&w.objects.at(f.from).form!=Form::Interval)continue;
+            if(!candidate)candidate=k;
+            if(id=="A.2.7"&&f.first){candidate=k;break;}
+        }
+        if(!candidate)return;
+        analysisLab=AnalysisLab::bind(w,candidate,mode);
+        analysisLab.epsilon=p.epsilon;analysisLab.delta=std::min(p.radius*.5,1.);
+        if(mode==AnalysisLab::Tail){
+            analysisLab.limit=p.center+(id=="A.2.7"?p.radius:0);
+            analysisLab.tail=8;analysisLab.count=24;
+        }else if(mode==AnalysisLab::EpsilonDelta){
+            analysisLab.x=p.center;
+            if(auto y=MapPlot::evaluateScalar(w,candidate,p.center);y&&std::abs(*y)<=10000)analysisLab.limit=*y;
+        }
+    }
+    void addAnalysisExample(){
+        using namespace Algebra;
+        auto& p=analysisLab;int mode=p.mode;
+        Group a{Kind::Abstract,1,1},b{Kind::Abstract,1,1};
+        a.structure=b.structure=Structure::Set;a.form=b.form=Form::Set;
+        a.base=mode==AnalysisLab::Tail?"N":"R";b.base="R";a.rank=b.rank=1;
+        a.tex=mode==AnalysisLab::Tail?"\\mathbb{N}":"\\mathbb{R}";b.tex="\\mathbb{R}";
+        a.x=.20f;a.y=.33f;b.x=.76f;b.y=.33f;
+        if(mode==AnalysisLab::Cover){
+            a.form=Form::Interval;a.lo=-1;a.hi=1;a.tex="[-1,1]";
+        }
+        int ai=w.add(a),bi=w.add(b);
+        int k=w.byRule(ai,bi,Morph::Function,{});
+        auto& f=w.arrows.at(k);
+        f.formula=RealMath::Formula(mode==AnalysisLab::Tail?"(-1)^x/(x+1)":mode==AnalysisLab::Cover?"x":"x^2");
+        if(mode==AnalysisLab::Tail)f.relation=Relation::Sequence;
+        if(mode==AnalysisLab::Cover){f.relation=Relation::Inclusion;w.objects.at(ai).parent=bi;}
+        edgeTex[k]=mode==AnalysisLab::Tail?"x_n":mode==AnalysisLab::Cover?"\\iota":"f";
+        analysisLab=AnalysisLab::bind(w,k,mode);
+        if(mode==AnalysisLab::Tail){analysisLab.limit=0;analysisLab.count=28;}
+        nodes.clear();edges={k};selectArrow(k);
+    }
+    void focusAnalysisPlot(){
+        auto& p=analysisLab;if(!AnalysisLab::supports(w,p.arrow,p.mode))return;
+        nodes.clear();edges={p.arrow};selectArrow(p.arrow);
+        int activeViews=layout==3?4:layout?2:1;
+        bool found=false;
+        auto fit=[&](View& v){if(v.mode==Ribbons){
+            if(!v.whole)v.plotMode=MapPlot::Plot;else if(v.plotMode==MapPlot::Bands)v.plotMode=MapPlot::Hybrid;
+            v.plotOptions[p.arrow]=AnalysisLab::frameOptions(w,p);found=true;
+        }};
+        for(int i=0;i<activeViews;i++)fit(views[i]);for(auto& [k,v]:windows)fit(v);
+        if(!found){views[0].mode=Ribbons;views[0].whole=false;fit(views[0]);}
+    }
+    void analysisWindow(const Str& suffix){
+        if(!analysisOpen)return;
+        ImGui::SetNextWindowSize({540,715},ImGuiCond_FirstUseEver);
+        Str title="Dynamic analysis###analysis"+suffix.substr(3);
+        if(ImGui::Begin(title.c_str(),&analysisOpen,ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoDocking)){
+            auto& p=analysisLab;
+            int mode=p.mode;
+            if(ImGui::Combo("Investigation",&mode,"Epsilon-delta\0Sequence tail\0Secant / tangent\0Riemann sums\0Open covers\0")){
+                int k=AnalysisLab::supports(w,p.arrow,mode)?p.arrow:AnalysisLab::supports(w,arrow,mode)?arrow:0;
+                p=AnalysisLab::bind(w,k,mode);
+            }
+            Str selected=p.arrow&&w.arrows.contains(p.arrow)?edgeName(p.arrow)+" ["+std::to_string(p.arrow)+"]":"Choose a map";
+            if(ImGui::BeginCombo("Actual map",selected.c_str())){
+                for(auto& [k,f]:w.arrows)if(!hidden(f.from)&&!hidden(f.to)&&AnalysisLab::supports(w,k,p.mode)){
+                    ImGui::PushID(k);
+                    Str label=edgeName(k)+" : "+notation(f.from)+" -> "+notation(f.to)+" ["+std::to_string(k)+"]";
+                    if(ImGui::Selectable(label.c_str(),p.arrow==k))p=AnalysisLab::bind(w,k,p.mode);
+                    ImGui::PopID();
+                }
+                ImGui::EndCombo();
+            }
+            if(ImGui::Button("Add example map"))addAnalysisExample();
+            analysisExampleMin=ImGui::GetItemRectMin();analysisExampleMax=ImGui::GetItemRectMax();
+            ImGui::SameLine();
+            ImGui::BeginDisabled(!AnalysisLab::supports(w,p.arrow,p.mode));
+            if(ImGui::Button("Show linked plot"))focusAnalysisPlot();
+            analysisFocusMin=ImGui::GetItemRectMin();analysisFocusMax=ImGui::GetItemRectMax();
+            ImGui::EndDisabled();
+            if(AnalysisLab::supports(w,p.arrow,p.mode)){
+                auto& f=w.arrows.at(p.arrow);
+                ImGui::Separator();
+                MathNotation::expression(edge(p.arrow)+": "+notation(f.from)+"\\to "+notation(f.to),19);
+                if(f.formula.valid())ImGui::TextWrapped("f(x) = %s",f.formula.source.c_str());
+                auto field=[&](const char* label,double& d,float lo,float hi,float speed=.025f){
+                    float value=float(d);
+                    ImGui::SetNextItemWidth(std::min(260.f,ImGui::GetContentRegionAvail().x*.58f));
+                    if(ImGui::DragFloat(label,&value,speed,lo,hi,"%.5g",ImGuiSliderFlags_AlwaysClamp)&&std::isfinite(value))
+                        d=std::clamp(double(value),lo>0?std::max(.000001,double(lo)):double(lo),double(hi));
+                    if(&d==&p.delta){analysisParameterMin=ImGui::GetItemRectMin();analysisParameterMax=ImGui::GetItemRectMax();}
+                };
+                if(p.mode==AnalysisLab::EpsilonDelta||p.mode==AnalysisLab::Tangent)
+                    field("Point a",p.x,-10000,10000);
+                if(p.mode==AnalysisLab::EpsilonDelta||p.mode==AnalysisLab::Tail){
+                    field("Proposed limit L",p.limit,-10000,10000);
+                    field("Epsilon",p.epsilon,.000001f,10000,.01f);
+                    if(p.mode==AnalysisLab::EpsilonDelta)field("Delta",p.delta,.000001f,10000,.01f);
+                    else{ImGui::SliderInt("Tail start N",&p.tail,0,100000,"%d",ImGuiSliderFlags_AlwaysClamp|ImGuiSliderFlags_Logarithmic);
+                        ImGui::SliderInt("Sample count",&p.count,1,128);}
+                }else if(p.mode==AnalysisLab::Tangent){
+                    field("Step h",p.h,.000001f,10000,.01f);
+                }else{
+                    field("Closed interval left",p.left,-10000,10000);
+                    field("Closed interval right",p.right,-10000,10000);
+                    if(p.mode==AnalysisLab::Riemann){
+                        ImGui::SliderInt("Partition size",&p.count,1,128);
+                        ImGui::Combo("Sample rule",&p.rule,"Left\0Midpoint\0Right\0");
+                    }else{
+                        ImGui::SliderInt("Open intervals",&p.coverCount,1,24);
+                        field("Open radius",p.coverRadius,.000001f,10000,.01f);
+                    }
+                }
+                auto result=AnalysisLab::derive(w,p);
+                ImGui::Separator();
+                ImGui::TextColored(ImGui::ColorConvertU32ToFloat4(AnalysisLab::statusColor(result.evidence)),"%s",result.headline.c_str());
+                if(!result.detail.empty())ImGui::TextWrapped("%s",result.detail.c_str());
+                auto start=ImGui::GetCursorScreenPos();float width=ImGui::GetContentRegionAvail().x;
+                float height=std::max(210.f,std::min(300.f,ImGui::GetContentRegionAvail().y-10));
+                Canvas c{ImGui::GetWindowDrawList(),{start.x+width*.5f,start.y+height*.5f},{},width,height,1,false};
+                auto data=MapPlot::build(w,p.arrow,AnalysisLab::frameOptions(w,p));
+                if(p.mode==AnalysisLab::Cover&&p.left<p.right){
+                    // Covers live in ambient R; the map's curve still stops
+                    // at the actual source-domain boundary. Show the complete
+                    // open interval endpoints in the editor preview.
+                    data.lo=std::min(data.lo,p.left-p.coverRadius*1.1);
+                    data.hi=std::max(data.hi,p.right+p.coverRadius*1.1);
+                }
+                MapPlot::Box box{0,0,width-4,height-4};
+                MapPlot::draw(c,w,data,box,notation(f.from),notation(f.to),edge(p.arrow),true);
+                AnalysisLab::drawOverlay(c,w,data,box,&p);
+                ImGui::Dummy({width,height});
+                if(p.mode==AnalysisLab::Cover&&ImGui::TreeNode("Candidate intervals")){
+                    for(size_t i=0;i<result.intervals.size();i++){
+                        auto v=result.intervals[i];
+                        ImGui::Text("%s(%s, %s)",std::find(result.chosen.begin(),result.chosen.end(),int(i))!=result.chosen.end()?"* ":"",
+                            AnalysisLab::display(v.lo).c_str(),AnalysisLab::display(v.hi).c_str());
+                    }
+                    ImGui::TreePop();
+                }
+                if(ImGui::Button("Clear investigation"))p.arrow=0;
+            }else ImGui::TextWrapped("Select a computable scalar map of the matching domain. Tail uses N to R; other investigations use real-valued functions on R or intervals.");
+        }
+        ImGui::End();
     }
 public:
     MathSandbox() {
@@ -3767,7 +4230,23 @@ public:
         if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();sceneTools();
         if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
         if(ImGui::Button("Categories"))categoryPanel.open=!categoryPanel.open;
-        ImGui::SameLine();if(ImGui::Button("Help"))helpOpen=!helpOpen;
+        if(ImGui::GetContentRegionAvail().x>88)ImGui::SameLine();
+        if(ImGui::Button("Properties"))propertiesPanel.open=!propertiesPanel.open;
+        propertiesPanel.buttonMin=ImGui::GetItemRectMin();propertiesPanel.buttonMax=ImGui::GetItemRectMax();
+        if(ImGui::GetContentRegionAvail().x>95)ImGui::SameLine();
+        if(ImGui::Button(("Probes ("+std::to_string(elementPins.size())+")").c_str()))probesOpen=!probesOpen;
+        if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
+        if(ImGui::Button("Analysis")){
+            analysisOpen=!analysisOpen;
+            if(analysisOpen&&!analysisLab.arrow){
+                initializeAnalysisAtlas();
+                if(!analysisLab.arrow&&AnalysisLab::supports(w,arrow,analysisLab.mode))
+                    analysisLab=AnalysisLab::bind(w,arrow,analysisLab.mode);
+            }
+        }
+        analysisButtonMin=ImGui::GetItemRectMin();analysisButtonMax=ImGui::GetItemRectMax();
+        if(ImGui::GetContentRegionAvail().x>55)ImGui::SameLine();if(ImGui::Button("Help"))helpOpen=!helpOpen;
+        ElementProbes::prune(elementPins,w);refreshProbes();
         Point p=ImGui::GetCursorScreenPos(), size=ImGui::GetContentRegionAvail();
         bool cols=layout==1 || layout==3, rows=layout>=2;
         float x=cols?size.x*ratio:size.x, y=rows?size.y*(cols?.5f:ratio):size.y;
@@ -3802,6 +4281,15 @@ public:
             if (!open) it=windows.erase(it); else ++it;
         }
         categoryWindow(suffix);
+        if(propertiesPanel.open){
+            int map=w.arrows.contains(arrow)?arrow:0;
+            int flags=map&&properties.contains(map)?properties.at(map):0;
+            Str caption;
+            if(map){auto& f=w.arrows.at(map);caption=edge(map)+": "+notation(f.from)+"\\to "+notation(f.to);}
+            PropertiesPanel::draw(propertiesPanel,w,object,map,flags,w.objects.contains(object)?notation(object):Str{},caption,suffix);
+        }else propertiesPanel.cached.reset();
+        probeWindow(suffix);
+        analysisWindow(suffix);
         captureHistory();
         helpWindow();
     }

@@ -56,6 +56,7 @@ struct Group {
     bool constructionExact=false;
     bool emptySet=false; // finite empty carrier, n=m=1 sentinel (no elements)
     int graphOf=0; // original arrow for a graph object
+    int detachedConstruction=0; // historical result; no current universal certificate
     int ringOne()const{return ringUnit<0?1%n:ringUnit;}
     int ringMul(int u,int v)const{return ringProducts.empty()?u*v%n:ringProducts.at(u*size()+v);}
     void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionEdges.clear();constructionExact=false;graphOf=0;}
@@ -229,6 +230,31 @@ inline std::vector<Map> hom(const Group& g, const Group& h,size_t budget=std::nu
     return result;
 }
 
+inline bool coordinateCarrier(const Group& g){
+    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank>=1&&g.rank<=26&&
+        (g.base=="R"||g.base=="Q"||g.base=="N"||g.base=="Z");
+}
+inline bool realCoordinates(const Group& g){return coordinateCarrier(g)&&g.base=="R";}
+inline int coordinateDimension(const Group& g){return g.abstract()?coordinateCarrier(g)?g.rank:0:1;}
+inline bool allowsCoordinates(const Group& g,const std::vector<double>& x){
+    if(coordinateDimension(g)!=int(x.size())||g.emptySet||x.empty())return false;
+    for(double v:x){
+        if(!std::isfinite(v))return false;
+        if(!g.abstract()&&(std::floor(v)!=v||v<0||v>=g.size()))return false;
+        if(g.base=="N"&&(std::floor(v)!=v||v<0))return false;
+        if(g.base=="Z"&&(std::floor(v)!=v||(g.integerStep?std::fmod(v,g.integerStep)!=0:v!=0)))return false;
+    }
+    if(g.form==Form::Interval){
+        if(x.front()<g.lo||x.front()>g.hi||g.tex.starts_with("(")&&x.front()==g.lo||g.tex.ends_with(")")&&x.front()==g.hi)return false;
+    }
+    if(x.size()==1&&x.front()==0&&
+        (g.tex=="R^*"||g.tex=="R*"||g.tex=="\\mathbb{R}^*"||g.tex=="\\mathbb{R}^{*}"||
+        g.tex=="\\mathbb{R}^\\times"||g.tex=="\\mathbb{R}^{\\times}"))return false;
+    return true;
+}
+inline bool coordinateFormulaEndpoints(const Group& g,const Group& h){
+    return coordinateCarrier(g)&&coordinateCarrier(h)&&h.base=="R"&&(g.rank>1||h.rank>1);
+}
 struct Arrow {
     int from, to;
     Map image;
@@ -240,6 +266,7 @@ struct Arrow {
     std::vector<std::string> rules;
     std::vector<float> polynomial; // real function, constant term first
     RealMath::Formula formula;
+    std::vector<RealMath::Formula> coordinateFormulas; // one computable expression per real output coordinate
     Relation relation=Relation::Map;
     bool regular=false;
     // Representative pairs in the diagram, never a finite lookup table.
@@ -252,9 +279,14 @@ struct Arrow {
     int universalKind=0,universalObject=0;
     Map universalLegs;
     void clearUniversal(){universalKind=universalObject=0;universalLegs.clear();}
+    bool sameCoordinateFormulas(const Arrow& o)const{
+        return coordinateFormulas.size()==o.coordinateFormulas.size()&&
+            std::equal(coordinateFormulas.begin(),coordinateFormulas.end(),o.coordinateFormulas.begin(),
+                [](auto& a,auto& b){return a.source==b.source;});
+    }
     bool sameState(const Arrow& o)const{
         return *this==o&&first==o.first&&second==o.second&&type==o.type&&columns==o.columns&&rules==o.rules&&
-            polynomial==o.polynomial&&formula.source==o.formula.source&&relation==o.relation&&regular==o.regular&&
+            polynomial==o.polynomial&&formula.source==o.formula.source&&sameCoordinateFormulas(o)&&relation==o.relation&&regular==o.regular&&
             representatives==o.representatives&&projection==o.projection&&generatorInclusion==o.generatorInclusion&&
             emptyMap==o.emptyMap&&universalKind==o.universalKind&&universalObject==o.universalObject&&universalLegs==o.universalLegs;
     }
@@ -619,11 +651,60 @@ struct Workspace {
         if(!std::isfinite(y))return {};
         return y;
     }
+    // Computable coordinate maps use real arithmetic for formula-defined functions and
+    // explicit linear column rules; finite target indices and discrete coordinates
+    // are still validated as such. Arbitrary LaTeX rules are never evaluated.
+    bool coordinateMap(int id,int depth=0)const{
+        if(depth>64||!arrows.contains(id))return false;
+        auto& f=arrows.at(id);auto& g=objects.at(f.from);auto& h=objects.at(f.to);
+        int n=coordinateDimension(g),m=coordinateDimension(h);
+        if(n<1||m<1||f.type==Morph::Formal)return false;
+        if(f.first)return coordinateMap(f.first,depth+1)&&coordinateMap(f.second,depth+1);
+        if(!f.coordinateFormulas.empty())return coordinateFormulaEndpoints(g,h)&&f.type==Morph::Function&&
+            int(f.coordinateFormulas.size())==m&&std::all_of(f.coordinateFormulas.begin(),f.coordinateFormulas.end(),
+                [&](auto& p){return p.valid()&&p.variablesUsed()<=n;});
+        if(f.formula.valid()||!f.polynomial.empty())return n==1&&m==1&&g.abstract()&&h.abstract();
+        if(f.path.empty())return n==m;
+        if(!g.abstract())return !f.image.empty()||!f.columns.empty()||g.emptySet;
+        if(f.columns.empty())return false;
+        if(realCoordinates(g)||g.base=="Q")return h.abstract()&&(h.base=="Q"||h.base=="R")&&
+            (f.type==Morph::Function||f.type==Morph::Module&&g.module()&&h.module()&&g.base==h.base)&&
+            int(f.columns.size())==n&&std::all_of(f.columns.begin(),f.columns.end(),[&](auto& col){return int(col.size())==m;});
+        return true;
+    }
+    std::optional<std::vector<double>> evaluateCoordinates(int id,const std::vector<double>& x,int depth=0)const{
+        if(!coordinateMap(id,depth))return {};
+        auto& f=arrows.at(id);auto& g=objects.at(f.from);auto& h=objects.at(f.to);
+        if(!allowsCoordinates(g,x))return {};
+        std::vector<double> y;
+        if(f.first){
+            auto u=evaluateCoordinates(f.first,x,depth+1);if(!u)return {};
+            return evaluateCoordinates(f.second,*u,depth+1);
+        }
+        if(!f.coordinateFormulas.empty()){
+            for(auto& p:f.coordinateFormulas)y.push_back(p(x));
+        }else if(f.formula.valid()||!f.polynomial.empty()){
+            auto v=evaluateReal(id,x[0]);if(!v)return {};y.push_back(*v);
+        }else if(f.path.empty()&&f.image.empty())y=x;
+        else if(g.abstract()&&h.abstract()&&!f.columns.empty()&&(realCoordinates(g)||g.base=="Q")){
+            y.assign(size_t(coordinateDimension(h)),0);
+            for(size_t i=0;i<x.size();i++)for(size_t j=0;j<y.size();j++)y[j]+=x[i]*f.columns[i][j];
+        }else{
+            Map v;for(double a:x){if(std::floor(a)!=a||std::abs(a)>1e8)return {};v.push_back(int(a));}
+            auto u=evaluate(id,v);if(!u)return {};for(int a:*u)y.push_back(a);
+        }
+        if(!allowsCoordinates(h,y))return {};
+        return y;
+    }
     // Points are finite element indices, integer coordinates, or signed letters.
     std::optional<Map> evaluate(int id,const Map& x)const{
         auto& f=arrows.at(id);
         auto& src=objects.at(f.from);auto& dst=objects.at(f.to);
         if(src.emptySet)return {};
+        if(!f.coordinateFormulas.empty()){
+            std::vector<double> args(x.begin(),x.end());auto y=evaluateCoordinates(id,args);
+            if(!y)return {};Map v;for(double a:*y){if(std::floor(a)!=a||std::abs(a)>2147483647.)return {};v.push_back(int(a));}return v;
+        }
         // Inputs and outputs use ambient coordinates, including for dZ.
         if(src.integerStep!=1 && (x.size()!=1 ||
             (src.integerStep ? x[0]%src.integerStep!=0 : x[0]!=0)))return {};
@@ -725,7 +806,12 @@ struct Workspace {
                 if(g.constructionFactors.size()==3&&objects.contains(g.constructionFactors[2]))stale|=objects.at(g.constructionFactors[2]).constructionKind!=3;
                 if(stale){g.alias="Detached graph snapshot";g.tex="\\Gamma_{\\mathrm{old}}";}
             }
-            if(stale)g.clearConstruction();
+            if(stale){
+                g.detachedConstruction=g.constructionKind;
+                static constexpr const char* captions[]={"","Detached product snapshot","Detached coproduct snapshot","Detached limit snapshot","Detached colimit snapshot","Detached graph snapshot"};
+                if(g.detachedConstruction>=1&&g.detachedConstruction<=5)g.alias=captions[g.detachedConstruction];
+                g.clearConstruction();
+            }
         }
         for(auto& [key,f]:arrows)if(f.universalKind){
             bool stale=changed.contains(key)||!objects.contains(f.universalObject)||

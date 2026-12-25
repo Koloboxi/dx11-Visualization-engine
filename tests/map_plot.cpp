@@ -31,7 +31,7 @@ int main(){
     assert(e.kind==MapPlot::Kind::Rational&&e.segments.empty()&&e.points.size()>20);
     assert(std::any_of(e.points.begin(),e.points.end(),[](auto p){return p.x!=std::floor(p.x);}));
     int v=number("Z",2),u=number("Z",3);int k=w.byRule(v,u,Morph::Module,{{2,1,-1},{3,0,4}});
-    auto opts=MapPlot::defaults(w,k);opts.xCoordinate=1;opts.yCoordinate=2;opts.slice=2;
+    auto opts=MapPlot::defaults(w,k);opts.space.enabled=false;opts.xCoordinate=1;opts.yCoordinate=2;opts.slice=2;
     auto multi=MapPlot::build(w,k,opts);assert(multi.kind==MapPlot::Kind::Coordinate&&multi.segments.empty());
     for(auto& p:multi.points)assert(p.valid&&p.input.size()==2&&p.output.size()==3&&p.input[0]==2&&p.y==4*p.x-2);
     opts.scatter=true;auto cloud=MapPlot::build(w,k,opts);
@@ -49,6 +49,48 @@ int main(){
     auto nat=MapPlot::defaults(w,seq);nat.center=-10;nat.radius=2;
     auto naturalWindow=MapPlot::build(w,seq,nat);
     assert(naturalWindow.lo==0&&naturalWindow.points.front().x>=0);
+    // A nonlinear real surface, a parametric curve and a genuine discrete cloud.
+    int r2=number("R",2),r3=number("R",3);
+    auto coord=[&](int a,int b,std::vector<std::string> expressions){
+        int id=w.byRule(a,b,Morph::Function,{});
+        for(auto& text:expressions)w.arrows.at(id).coordinateFormulas.emplace_back(text,w.objects.at(a).rank);
+        return id;
+    };
+    int surface=coord(r2,r,{"x1^2+x2^2"});
+    assert(w.evaluateCoordinates(surface,{1.5,2.5})==std::optional<std::vector<double>>{{8.5}});
+    assert(!RealMath::Formula("x3",2).valid());
+    auto surfaceOpt=MapPlot::defaults(w,surface);assert(surfaceOpt.space.enabled);
+    auto surf=MapPlot::build(w,surface,surfaceOpt);
+    assert(surf.spatial&&surf.space.faces.size()>500&&surf.space.edges.size()>500);
+    for(auto& p:surf.points)if(p.valid){assert(p.realInput.size()==2&&p.realOutput.size()==1);
+        assert(std::abs(p.xyz[2]-(p.xyz[0]*p.xyz[0]+p.xyz[1]*p.xyz[1]))<1e-10);}
+    int curve=coord(r,r2,{"cos(x1)","sin(x1)"});
+    auto cp=MapPlot::build(w,curve,MapPlot::defaults(w,curve));
+    assert(cp.spatial&&cp.space.faces.empty()&&cp.space.edges.size()>120);
+    for(auto& p:cp.points)if(p.valid)assert(std::abs(p.xyz[1]*p.xyz[1]+p.xyz[2]*p.xyz[2]-1)<1e-12);
+    int pole=coord(r2,r,{"1/x1"});
+    auto pp=MapPlot::build(w,pole,MapPlot::defaults(w,pole));
+    for(auto tri:pp.space.faces){
+        bool positive=pp.points[tri[0]].xyz[0]>0;
+        for(auto j:tri)assert(pp.points[j].valid&&(pp.points[j].xyz[0]>0)==positive);
+    }
+    int z2=number("Z",2),discrete=coord(z2,r,{"x1*x2"});
+    auto dp=MapPlot::build(w,discrete,MapPlot::defaults(w,discrete));
+    assert(dp.spatial&&dp.space.faces.empty()&&dp.space.edges.empty()&&!dp.points.empty());
+    for(auto& p:dp.points)assert(p.valid&&std::floor(p.xyz[0])==p.xyz[0]&&std::floor(p.xyz[1])==p.xyz[1]&&p.xyz[2]==p.xyz[0]*p.xyz[1]);
+    int projection=coord(r3,r2,{"x1+x2+x3","x1-x2"});
+    auto projOpt=MapPlot::defaults(w,projection);projOpt.space.axes={0,2,3};projOpt.space.fixed[1]=7;
+    auto projected=MapPlot::build(w,projection,projOpt);
+    assert(projected.spatial&&projected.space.caption.find("5D")!=std::string::npos);
+    for(auto& p:projected.points)if(p.valid){assert(p.realInput[1]==7);assert(std::abs(p.xyz[2]-(p.xyz[0]+p.xyz[1]+7))<1e-10);}
+    MapPlot::Box chart{0,0,500,500};const auto& testPoint=projected.points[200];auto screen=MapPlot::screenPoint(projected,chart,testPoint);
+    assert(MapPlot::nearest(projected,chart,screen.x,screen.y));
+    auto rotated=projOpt;rotated.space.yaw+=1;auto rotatedData=MapPlot::build(w,projection,rotated);
+    auto otherScreen=MapPlot::screenPoint(rotatedData,chart,rotatedData.points[200]);assert(std::hypot(otherScreen.x-screen.x,otherScreen.y-screen.y)>10);
+    auto sliceOpt=surfaceOpt;sliceOpt.space.enabled=false;sliceOpt.slice=2;
+    auto flatSlice=MapPlot::build(w,surface,sliceOpt);
+    assert(!flatSlice.spatial&&flatSlice.points.size()>100);
+    for(auto& p:flatSlice.points)if(p.valid)assert(std::abs(p.y-(p.x*p.x+4))<1e-10);
     int unchecked=w.byRule(r,q,Morph::Function,{});
     assert(MapPlot::kind(w,unchecked)==MapPlot::Kind::None);
     int symbolic=w.byRule(r,q,Morph::Formal,{},{"f(x)"});

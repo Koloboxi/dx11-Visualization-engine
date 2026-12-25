@@ -19,11 +19,12 @@ namespace Algebra {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Group,kind,n,m,a,b,x,y,alias,structure,scalars,action,parent,
     embedding,products,generators,labels,tex,rank,freeWord,freeBasis,symbolicFree,integerStep,base,form,
     lo,hi,divisor,subgroup,ambient,unionSet,ringProducts,ringUnit,constructionKind,constructionCategory,
-    constructionFactors,constructionArrows,constructionExact,constructionEdges,emptySet,graphOf)
+    constructionFactors,constructionArrows,constructionExact,constructionEdges,emptySet,graphOf,detachedConstruction)
 inline void to_json(nlohmann::json& j,const Arrow& f){
+    std::vector<std::string> coordinates;for(auto& p:f.coordinateFormulas)coordinates.push_back(p.source);
     j={{"from",f.from},{"to",f.to},{"image",f.image},{"path",f.path},{"first",f.first},{"second",f.second},
        {"type",int(f.type)},{"columns",f.columns},{"rules",f.rules},{"polynomial",f.polynomial},
-       {"formula",f.formula.source},{"relation",int(f.relation)},{"regular",f.regular},
+       {"formula",f.formula.source},{"coordinateFormulas",coordinates},{"relation",int(f.relation)},{"regular",f.regular},
        {"representatives",f.representatives},{"projection",f.projection},{"generatorInclusion",f.generatorInclusion},
        {"emptyMap",f.emptyMap},{"universalKind",f.universalKind},{"universalObject",f.universalObject},{"universalLegs",f.universalLegs}};
 }
@@ -33,6 +34,11 @@ inline void from_json(const nlohmann::json& j,Arrow& f){
     j.at("columns").get_to(f.columns);j.at("rules").get_to(f.rules);j.at("polynomial").get_to(f.polynomial);
     auto formula=j.at("formula").get<std::string>();if(!formula.empty()){
         f.formula=RealMath::Formula(formula);if(!f.formula.valid())throw std::runtime_error("Invalid real formula");
+    }
+    if(j.contains("coordinateFormulas"))for(auto& item:j.at("coordinateFormulas")){
+        auto p=RealMath::Formula(item.get<std::string>(),26);
+        if(!p.valid())throw std::runtime_error("Invalid coordinate formula");
+        f.coordinateFormulas.push_back(std::move(p));
     }
     j.at("relation").get_to(f.relation);j.at("regular").get_to(f.regular);
     j.at("representatives").get_to(f.representatives);j.at("projection").get_to(f.projection);
@@ -80,6 +86,8 @@ inline void validateGroup(const Json& j,Group& g){
     if(j.contains("ringUnit"))integer(j.at("ringUnit"),-1,n-1);
     if(j.contains("ringProducts"))integers(j.at("ringProducts"),128*128,0,n-1);
     if(j.contains("constructionKind"))integer(j.at("constructionKind"),0,5);
+    if(j.contains("detachedConstruction"))integer(j.at("detachedConstruction"),0,5);
+    require(!g.detachedConstruction||!g.constructionKind,"A detached snapshot cannot retain current construction metadata");
     if(j.contains("constructionCategory"))integer(j.at("constructionCategory"),0,int(Morph::Formal));
     if(j.contains("constructionFactors"))integers(j.at("constructionFactors"),32,1,100000000);
     if(j.contains("constructionArrows"))integers(j.at("constructionArrows"),32,1,100000000);
@@ -155,6 +163,10 @@ inline Workspace graph(const Json& j){
         require(j.at("polynomial").is_array()&&j.at("polynomial").size()<=64,"Invalid polynomial");
         for(auto& term:j.at("polynomial"))number(term,-1e9f,1e9f);
         text(j.at("formula"),8192);
+        if(j.contains("coordinateFormulas")){
+            auto& arr=j.at("coordinateFormulas");require(arr.is_array()&&arr.size()<=26,"Invalid coordinate formulas");
+            for(auto& p:arr)text(p,2048);
+        }
         require(j.at("rules").is_array()&&j.at("rules").size()<=4096,"Invalid symbolic rules");
         for(auto& v:j.at("rules"))text(v,8192);
         require(j.at("representatives").is_array()&&j.at("representatives").size()<=4096,"Invalid representative pairs");
@@ -165,6 +177,12 @@ inline Workspace graph(const Json& j){
         Arrow f=j.get<Arrow>();
         require(w.objects.contains(f.from)&&w.objects.contains(f.to),"Missing arrow endpoint");
         auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
+        if(!f.coordinateFormulas.empty()){
+            require(coordinateFormulaEndpoints(a,b)&&f.type==Morph::Function&&!f.first&&!f.second&&!f.path.empty()&&
+                f.image.empty()&&f.columns.empty()&&f.polynomial.empty()&&!f.formula.valid()&&int(f.coordinateFormulas.size())==b.rank&&
+                std::all_of(f.coordinateFormulas.begin(),f.coordinateFormulas.end(),[&](auto& p){return p.valid()&&p.variablesUsed()<=a.rank;}),
+                "Invalid coordinate-function endpoints or dimension");
+        }
         require(!f.emptyMap||(a.emptySet&&!b.abstract()&&f.type==Morph::Function&&f.image.empty()),"Invalid empty function");
         if(!f.image.empty()||f.emptyMap){
             validationWork+=f.type==Morph::Function?a.size():uint64_t(a.size())*a.size();

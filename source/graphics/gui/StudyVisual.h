@@ -14,6 +14,32 @@ constexpr C white=IM_COL32(232,239,250,255),blue=IM_COL32(93,187,255,255),
     mint=IM_COL32(101,225,172,255),gold=IM_COL32(255,195,103,255),muted=IM_COL32(133,151,186,255);
 constexpr C colors[]={blue,mint,gold};
 inline C fade(C c,int a){return (c&0xffffff)|IM_COL32(0,0,0,a);}
+// The unbounded carrier R is a narrow filled ribbon, not a directional
+// arrow or a bounded interval. There is no outline/end cap: both ends
+// become transparent in the viewport. Keep physical width independent of
+// the numeric window and use a smoothstep ramp sampled by adjacent quads.
+inline float realRibbonFadeWidth(float width){return std::min(72.f,width*.23f);}
+inline float realRibbonOpacity(float x,float l,float r){
+    if(!(r>l))return 0;
+    float t=std::clamp(std::min(x-l,r-x)/realRibbonFadeWidth(r-l),0.f,1.f);
+    return t*t*(3-2*t);
+}
+inline C realRibbonColor(C col,float opacity){
+    return fade(col,int(std::round(((col>>IM_COL32_A_SHIFT)&255)*std::clamp(opacity,0.f,1.f))));
+}
+inline void drawRealRibbon(ImDrawList* dl,P l,P r,C color,float thickness=6.f){
+    if(!(r.x>l.x)||!(thickness>0))return;
+    float h=thickness*.5f,w=realRibbonFadeWidth(r.x-l.x);
+    auto quad=[&](float x,float z){
+        C a=realRibbonColor(color,realRibbonOpacity(x,l.x,r.x));
+        C b=realRibbonColor(color,realRibbonOpacity(z,l.x,r.x));
+        dl->AddRectFilledMultiColor({x,l.y-h},{z,l.y+h},a,b,b,a);
+    };
+    constexpr int n=12;
+    for(int i=0;i<n;++i)quad(l.x+w*i/n,l.x+w*(i+1)/n);
+    quad(l.x+w,r.x-w);
+    for(int i=0;i<n;++i)quad(r.x-w+w*i/n,r.x-w+w*(i+1)/n);
+}
 struct Paint {
     ImDrawList* dl=ImGui::GetWindowDrawList();
     P origin=ImGui::GetCursorScreenPos();
@@ -27,6 +53,12 @@ struct Paint {
     P pt(float x,float y)const{return {origin.x+x*width,origin.y+y*height};}
     void line(float x,float y,float a,float b,C c,float w=1.6f){
         dl->AddLine(pt(x,y),pt(a,b),c,w);
+    }
+    void realRibbon(float l,float r,float y,C c){drawRealRibbon(dl,pt(l,y),pt(r,y),c);}
+    float realOpacity(float x,float l,float r)const{return realRibbonOpacity(x*width,l*width,r*width);}
+    bool overRibbon(float l,float r,float y,float pixels=20)const{
+        auto mouse=ImGui::GetIO().MousePos;
+        return ImGui::IsWindowHovered()&&mouse.x>=pt(l,y).x&&mouse.x<=pt(r,y).x&&std::abs(mouse.y-pt(l,y).y)<=pixels;
     }
     void dot(float x,float y,C c,float r=4){dl->AddCircleFilled(pt(x,y),r,c);}
     void box(float x,float y,float w,float h,C c,int alpha=32,float rounding=6){
@@ -51,9 +83,20 @@ struct Probe {
     double x=0,y=0;
     std::vector<RealMath::Span> roots;
 };
-inline Probe realBands(auto f,const S& source,const S& target,const S& label,
-                       float height,double center,double radius,double outRadius=0,double outCenter=0){
+inline double realPanCenter(double center,double radius,float wheel){
+    return std::clamp(center-double(wheel)*radius*.25,-1e9,1e9);
+}
+struct NoProbeOverlay {template<class... Ts> void operator()(Ts&&...)const{}};
+template<class F,class Overlay=NoProbeOverlay>
+inline Probe realBands(F f,const S& source,const S& target,const S& label,
+                       float height,double center,double radius,double outRadius=0,double outCenter=0,Overlay overlay={},
+                       float* sourcePan=nullptr,float* targetPan=nullptr,float* targetRadius=nullptr){
     Paint p(height);
+    const float top=.18f,bottom=.71f,l=.13f,r=.95f,m=(l+r)*.5f,h=(r-l)*.5f;
+    float wheel=ImGui::GetIO().MouseWheel;
+    if(sourcePan&&wheel&&p.overRibbon(l,r,top)){
+        center=realPanCenter(center,radius,wheel);*sourcePan=float(center);
+    }
     RealMath::Samples samples(f,center-radius,center+radius);
     double bound=outRadius;
     if(!bound){
@@ -67,7 +110,11 @@ inline Probe realBands(auto f,const S& source,const S& target,const S& label,
         }
         if(!bound)bound=1;
     }
-    const float top=.18f,bottom=.71f,l=.13f,r=.95f,m=(l+r)*.5f,h=(r-l)*.5f;
+    if(targetPan&&wheel&&p.overRibbon(l,r,bottom)){
+        // Freeze an automatically chosen radius when the user pans it.
+        outCenter=realPanCenter(outCenter,bound,wheel);*targetPan=float(outCenter);
+        if(targetRadius)*targetRadius=float(bound);
+    }
     auto X=[&](double x){return m+float((x-center)/radius)*h;};
     auto Y=[&](double y){return m+float(std::clamp((y-outCenter)/bound,-1.,1.))*h;};
     auto inside=[&](double y){return std::isfinite(y)&&std::abs(y-outCenter)<=bound*(1+1e-10);};
@@ -91,13 +138,15 @@ inline Probe realBands(auto f,const S& source,const S& target,const S& label,
     };
     for(int i=0;i<2;++i){
         float v=i?bottom:top;C color=i?mint:blue;
-        p.line(l,v,r,v,color,2);
+        p.realRibbon(l,r,v,color);
         for(int j=-12;j<=12;j++){
             float x=m+h*j/12.f,d=(j%3?3.f:6.f)/height;
-            p.line(x,v-d,x,v+d,color,1);
+            float alpha=p.realOpacity(x,l,r);
+            if(alpha<.03f)continue;
+            p.line(x,v-d,x,v+d,realRibbonColor(color,alpha),1);
             if(j%3==0&&(p.width>=580||j%6==0)){
                 double value=(i?outCenter:center)+(i?bound:radius)*j/12.;
-                p.tex(x,v+(i?18:-18)/height,decimal(value),white,p.width>=580?.083f:.15f,15);
+                p.tex(x,v+(i?18:-18)/height,decimal(value),realRibbonColor(white,alpha),p.width>=580?.083f:.15f,15);
             }
         }
         if(ImGui::IsWindowHovered()&&mx>=l-.006f&&mx<=r+.006f&&std::abs(mouse.y-p.pt(m,v).y)<std::min(23.f,height*.135f)){
@@ -157,42 +206,55 @@ inline Probe realBands(auto f,const S& source,const S& target,const S& label,
     p.tex(.061f,top+24/height,"I",muted,.085f,15);
     if(!status.empty())p.tex(.52f,.923f,status,gold,.91f,19);
     else p.tex(.52f,.923f,"I=["+decimal(center-radius)+","+decimal(center+radius)+"]",muted,.91f,17);
+    overlay(p,X,Y,top,bottom,center-radius,center+radius,outCenter-bound,outCenter+bound,q);
     return q;
 }
 inline void axis(const S& name,double center,double radius,float height){
     Paint p(height);
     p.tex(.07f,.5f,name,blue,.12f,20);
-    p.line(.15f,.5f,.95f,.5f,blue,2);
+    p.realRibbon(.15f,.95f,.5f,blue);
     for(int j=-12;j<=12;j++){
         float x=.55f+.4f*j/12.f;
         float d=(j%3?4.f:8.f)/height;
-        p.line(x,.5f-d,x,.5f+d,blue);
-        if(j%(p.width>=600?3:6)==0)p.tex(x,.5f+25/height,decimal(center+radius*j/12),white,.09f,16);
+        float alpha=p.realOpacity(x,.15f,.95f);
+        if(alpha<.03f)continue;
+        p.line(x,.5f-d,x,.5f+d,realRibbonColor(blue,alpha));
+        if(j%(p.width>=600?3:6)==0)p.tex(x,.5f+25/height,decimal(center+radius*j/12),realRibbonColor(white,alpha),.09f,16);
     }
     float t=(ImGui::GetIO().MousePos.x-p.origin.x)/p.width;
     if(ImGui::IsWindowHovered()&&t>=.15f&&t<=.95f){
         p.dot(t,.5f,gold,5);p.tex(t,.5f-25/height,decimal(center+(t-.55f)*radius/.4),gold,.15f,17);
     }
 }
-inline void sequence(auto f,const S& source,const S& target,float eps,double center=0,bool showLimit=true,bool realTarget=false){
+template<class F,class Overlay=NoProbeOverlay>
+inline void sequence(F f,const S& source,const S& target,float eps,double center=0,bool showLimit=true,bool realTarget=false,
+                     Overlay overlay={},float* realPan=nullptr){
     Paint p(std::clamp(ImGui::GetContentRegionAvail().y-40.f,185.f,360.f));
     double bound=1;
     for(int i=0;i<36;i++)if(std::isfinite(f(i)))bound=std::max(bound,std::abs(f(i)-center));
     if(realTarget){
         const float left=.12f,right=.96f,top=.18f,bottom=.69f;
+        double viewCenter=center+(realPan?*realPan:0.f);
+        if(realPan&&ImGui::GetIO().MouseWheel&&p.overRibbon(left,right,bottom)){
+            viewCenter=realPanCenter(viewCenter,bound,ImGui::GetIO().MouseWheel);
+            *realPan=float(viewCenter-center);
+        }
         auto X=[&](int n){return left+(right-left)*n/35;};
-        auto Y=[&](double y){return (left+right)*.5f+float((y-center)/bound)*(right-left)*.5f;};
-        p.line(left,top,right,top,blue);p.line(left,bottom,right,bottom,mint,2);
+        auto Y=[&](double y){return (left+right)*.5f+float((y-viewCenter)/bound)*(right-left)*.5f;};
+        auto visible=[&](double y){return std::isfinite(y)&&std::abs(y-viewCenter)<=bound*(1+1e-10);};
+        p.line(left,top,right,top,blue);p.realRibbon(left,right,bottom,mint);
         p.tex(.06f,top,source,blue,.11f);p.tex(.06f,bottom,target,mint,.11f);
         if(showLimit){
             float a=Y(center-eps),b=Y(center+eps);
-            p.line(std::max(left,a),bottom,std::min(right,b),bottom,fade(gold,160),5);
-            p.tex(Y(center),bottom+30/p.height,decimal(center),gold,.12f,15);
+            if(a<=right&&b>=left)p.line(std::max(left,a),bottom,std::min(right,b),bottom,fade(gold,160),5);
+            if(visible(center))p.tex(Y(center),bottom+30/p.height,decimal(center),gold,.12f,15);
         }
         for(int j=-4;j<=4;j++){
-            float x=Y(center+bound*j/4.);
-            p.line(x,bottom-4/p.height,x,bottom+4/p.height,mint);
-            if(j%2==0)p.tex(x,bottom+18/p.height,decimal(center+bound*j/4.),white,.14f,13);
+            double value=viewCenter+bound*j/4.;
+            float x=Y(value),alpha=p.realOpacity(x,left,right);
+            if(alpha<.03f)continue;
+            p.line(x,bottom-4/p.height,x,bottom+4/p.height,realRibbonColor(mint,alpha));
+            if(j%2==0)p.tex(x,bottom+18/p.height,decimal(value),realRibbonColor(white,alpha),.14f,13);
         }
         auto mouse=ImGui::GetIO().MousePos;int selected=-1;double selectedY=NAN;
         if(ImGui::IsWindowHovered()){
@@ -200,7 +262,7 @@ inline void sequence(auto f,const S& source,const S& target,float eps,double cen
             if(std::abs(my-top)*p.height<=16&&mx>=left&&mx<=right)selected=int(std::round((mx-left)/(right-left)*35));
             if(std::abs(my-bottom)*p.height<=18&&mx>=left&&mx<=right){
                 float best=6/p.width;
-                for(int n=0;n<36;n++)if(std::isfinite(f(n))){
+                for(int n=0;n<36;n++)if(visible(f(n))){
                     float distance=std::abs(Y(f(n))-mx);
                     if(distance<best){best=distance;selectedY=f(n);}
                 }
@@ -210,10 +272,14 @@ inline void sequence(auto f,const S& source,const S& target,float eps,double cen
             double y=f(n);if(!std::isfinite(y))continue;
             bool hot=n==selected||std::isfinite(selectedY)&&y==selectedY;
             C col=hot?gold:showLimit&&std::abs(y-center)<eps?mint:blue;
-            p.line(X(n),top,Y(y),bottom,fade(col,hot?230:55),hot?2.2f:1.f);
-            p.dot(X(n),top,col,hot?4:2);p.dot(Y(y),bottom,col,hot?4:2);
+            if(visible(y)){
+                p.line(X(n),top,Y(y),bottom,fade(col,hot?230:55),hot?2.2f:1.f);
+                p.dot(Y(y),bottom,col,hot?4:2);
+            }
+            p.dot(X(n),top,col,hot?4:2);
             if(n%5==0)p.tex(X(n),top-18/p.height,std::to_string(n),white,.065f,13);
             if(n==selected)p.tex(.54f,.90f,std::to_string(n)+"\\mapsto "+decimal(y),gold,.75f,16);
+            overlay(p,double(n),y,p.pt(X(n),top),p.pt(Y(y),bottom),n==selected,std::isfinite(selectedY)&&y==selectedY,visible(y));
         }
         if(std::isfinite(selectedY))p.tex(.54f,.90f,"y="+decimal(selectedY),gold,.75f,16);
         return;
@@ -236,6 +302,9 @@ inline void sequence(auto f,const S& source,const S& target,float eps,double cen
         p.dot(x,.18f,color,hot?4.f:2.f);p.dot(x,z,color,hot?5.f:3.f);
         if(i%5==0)p.tex(x,.095f,std::to_string(i),white,.065f,15);
         if(hot)p.tex(.54f,.30f,std::to_string(i)+"\\mapsto "+decimal(y),gold,.6f);
+        auto mouse=ImGui::GetIO().MousePos;bool sourceHit=hot&&std::abs(mouse.y-p.pt(x,.18f).y)<14;
+        bool targetHit=hot&&std::abs(mouse.y-p.pt(x,z).y)<14&&!sourceHit;
+        overlay(p,double(i),y,p.pt(x,.18f),p.pt(x,z),sourceHit,targetHit,true);
     }
 }
 }

@@ -144,7 +144,7 @@ struct SandboxTest {
             assert(loaded.claim==s.statement&&loaded.lean==s.leanDraft&&loaded.proof.size()==s.draft.size());
             return data;
         };
-        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases"}){
+        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases","Spatial graphs and projections"}){
             s.installScene(s.demoScene(title));frame(s);auto data=roundtrip();
             assert(s.w.objects.size()>=2&&s.w.arrows.size()>=1);
             s.names[s.object]=R"(Проверка \alpha)";s.statement="Утверждение";s.leanDraft="-- пользовательская заметка";
@@ -167,7 +167,7 @@ struct SandboxTest {
             std::filesystem::remove(path);std::filesystem::remove(path.parent_path());
         }
         s.helpOpen=true;frame(s);s.helpOpen=false;frame(s);
-        std::puts("Scene documents: 5 demos, JSON round-trips, exact UTF-8 notes, malformed graph/proof rejection, atomic overwrite OK");
+        std::puts("Scene documents: 6 demos, JSON round-trips, exact UTF-8 notes, malformed graph/proof rejection, atomic overwrite OK");
     }
     static void freeGraphOverview(MathSandbox& s,auto& frame){
         using namespace Algebra;using namespace RibbonVisual;
@@ -186,6 +186,24 @@ struct SandboxTest {
         Strip source;source.x=-180;source.y=-50;
         freeRow(c,s.views[0],source,s.w,a,a,600,280);
         assert(source.freeGraph&&!source.symbolicGraph&&source.freePreview.charts.size()==2);
+        auto checkAxisSides=[](const FreeCayley::Chart& chart){
+            // Unit vertices of both tilted axes appear on the lower branches;
+            // the positive vertical unit remains above the group identity.
+            const auto& p=chart.points;
+            assert(chart.dim==3&&p.size()>=7);
+            assert(p[1].x<p[0].x&&p[1].y>p[0].y&&p[2].x>p[0].x&&p[2].y<p[0].y);
+            assert(p[3].x==p[0].x&&p[3].y<p[0].y&&p[4].x==p[0].x&&p[4].y>p[0].y);
+            assert(p[5].x>p[0].x&&p[5].y>p[0].y&&p[6].x<p[0].x&&p[6].y<p[0].y);
+        };
+        for(const auto& chart:source.freePreview.charts)checkAxisSides(chart);
+        FreeCayley::Preview standalone;
+        auto small=g;small.rank=3;
+        FreeCayley::draw(c,s.views[0],small,-777,-150,150,{},0,nullptr,&standalone);
+        assert(standalone.charts.size()==1);checkAxisSides(standalone.charts.front());
+        small.rank=2;
+        FreeCayley::draw(c,s.views[0],small,-777,-150,150,{},0,nullptr,&standalone);
+        const auto& planar=standalone.charts.front().points;
+        assert(planar[1].x>planar[0].x&&planar[1].y==planar[0].y&&planar[3].x==planar[0].x&&planar[3].y<planar[0].y);
         assert(source.freePreview.locate({1,2})&&source.freePreview.locate({4,5}));
         assert(!source.freePreview.locate({1,4})&&!source.freePreview.locate({7}));
         assert(addVisibleWord(source,s.w,a,{2,-1})>=0);
@@ -256,6 +274,36 @@ struct SandboxTest {
         s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows==1);
         std::puts("Free overview: actual reduced-word chart anchors and images; shared continuous N basis, finite clamp, moving fade/silhouette; Whole and isolated rendering OK");
     }
+    static void mathToolsTogether(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        using namespace ElementProbes;
+        s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
+        s.atlas.open=false;s.analysisLab.mode=AnalysisLab::EpsilonDelta;s.addAnalysisExample();
+        const int f=s.analysisLab.arrow;const auto initial=s.w.arrows.at(f);const int src=initial.from,dst=initial.to;
+        s.layout=0;s.views[0]={MathDocument::Ribbons};s.views[0].plotMode=MapPlot::Plot;
+        s.toggleProbe(src,*scalar(s.w,src,-1));s.toggleProbe(src,*scalar(s.w,src,1));
+        s.propertiesPanel.open=true;s.probesOpen=true;s.analysisOpen=true;
+        frame(s);frame(s);
+        assert(s.views[0].plotRects.contains(f)&&s.elementTraces.size()==2);
+        for(auto& trace:s.elementTraces)assert(trace.find(dst,*scalar(s.w,dst,1)));
+        assert(AnalysisLab::derive(s.w,s.analysisLab).evidence==AnalysisLab::Numerical);
+        auto sampledStatus=[&](){
+            auto& rows=s.propertiesPanel.rows;
+            auto found=std::find_if(rows.begin(),rows.end(),[](auto& row){return row.property=="Distinct sampled outputs";});
+            assert(found!=rows.end());return found->status;
+        };
+        assert(sampledStatus()==MathProperties::Status::NumericalViolation);
+        auto loaded=s.decodeScene(s.sceneJson());
+        assert(loaded.doc.elementPins==s.elementPins&&loaded.doc.analysisLab==s.analysisLab);
+        auto replacement=initial;replacement.formula=RealMath::Formula("x+1");
+        s.updateMap(f,replacement);frame(s);frame(s);
+        assert(s.elementTraces[0].find(dst,*scalar(s.w,dst,0))&&s.elementTraces[1].find(dst,*scalar(s.w,dst,2)));
+        assert(AnalysisLab::derive(s.w,s.analysisLab).evidence==AnalysisLab::Counterexample);
+        assert(sampledStatus()==MathProperties::Status::Numerical);
+        s.analysisOpen=s.probesOpen=s.propertiesPanel.open=false;
+        s.views[0].whole=true;s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows);
+        std::puts("Combined mathematical tools: shared live map edits refresh probes, dynamic analysis and property evidence; joint document roundtrip OK");
+    }
     static void plotNavigation(MathSandbox& s,auto& frame){
         using namespace Algebra;
         s.w=Workspace{};s.atlas.open=false;s.layout=0;s.views[0]={MathDocument::Ribbons};
@@ -297,6 +345,49 @@ struct SandboxTest {
         auto saved=s.loadView(s.saveView(v));
         assert(saved.plotMode==MapPlot::Hybrid&&std::abs(saved.plotOptions.at(f).center-v.plotOptions.at(f).center)<1e-5);
         std::puts("Plot navigation: independent standalone, Whole and Hybrid wheel/drag, sample rebuild and scene persistence OK");
+    }
+    static void spatialNavigation(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        s.w={};s.atlas.open=false;s.layout=0;s.views[0]={MathDocument::Ribbons};
+        Group r{Kind::Abstract,1,1};r.base="R";r.rank=1;r.structure=Structure::Set;r.form=Form::Set;
+        int a=s.w.add(r),b=s.w.add(r);r.rank=2;int c=s.w.add(r);
+        s.w.objects.at(a).x=.13f;s.w.objects.at(a).y=.24f;
+        s.w.objects.at(b).x=.5f;s.w.objects.at(b).y=.24f;
+        s.w.objects.at(c).x=.86f;s.w.objects.at(c).y=.24f;
+        int f=s.w.byRule(c,a,Morph::Function,{}),g=s.w.byRule(b,c,Morph::Function,{});
+        s.w.arrows.at(f).coordinateFormulas={RealMath::Formula("sin(x1)*cos(x2)",2)};
+        s.w.arrows.at(g).coordinateFormulas={RealMath::Formula("cos(x1)"),RealMath::Formula("sin(x1)")};
+        s.selectArrow(f);s.nodes.clear();s.edges={f};
+        auto& v=s.views[0];v.plotMode=MapPlot::Plot;auto& io=ImGui::GetIO();
+        auto previousSize=io.DisplaySize;io.DisplaySize={1920,1080};
+        frame(s);frame(s);assert(v.plotRects.contains(f)&&v.plottedPoints>500);
+        auto interact=[&](int id){
+            assert(v.plotOptions.at(id).space.enabled);
+            auto box=v.plotRects.at(id);float x=(box[0]+box[2])*.5f,y=(box[1]+box[3])*.5f;
+            float zoom=v.zoom;auto pan=v.pan;auto old=v.plotOptions.at(id);
+            io.AddMousePosEvent(x,y);frame(s);io.AddMouseWheelEvent(0,1);frame(s);
+            assert(v.plotOptions.at(id).radius<old.radius);
+            io.AddMouseButtonEvent(1,true);frame(s);io.AddMousePosEvent(x+28,y+12);frame(s);
+            io.AddMouseButtonEvent(1,false);frame(s);
+            assert(v.plotOptions.at(id).space.yaw!=old.space.yaw&&v.plotOptions.at(id).space.pitch!=old.space.pitch);
+            io.AddMouseButtonEvent(2,true);frame(s);io.AddMousePosEvent(x+13,y+29);frame(s);
+            io.AddMouseButtonEvent(2,false);frame(s);
+            assert(v.plotOptions.at(id).space.panX!=old.space.panX&&v.plotOptions.at(id).space.panY!=old.space.panY);
+            assert(v.zoom==zoom&&v.pan.x==pan.x&&v.pan.y==pan.y);
+            io.AddMousePosEvent(-FLT_MAX,-FLT_MAX);frame(s);
+        };
+        interact(f);
+        v.whole=true;frame(s);frame(s);assert(v.plotRects.contains(f)&&v.plotRects.contains(g));
+        auto other=v.plotOptions.at(g);interact(f);assert(v.plotOptions.at(g).space.yaw==other.space.yaw&&v.plotOptions.at(g).radius==other.radius);
+        v.plotMode=MapPlot::Hybrid;frame(s);frame(s);interact(f);
+        auto saved=s.decodeScene(s.sceneJson());assert(saved.doc.w.sameState(s.w));
+        auto loaded=s.loadView(s.saveView(v));
+        auto& p=loaded.plotOptions.at(f);auto& current=v.plotOptions.at(f);
+        assert(p.space.enabled&&p.space.axes==current.space.axes&&std::abs(p.space.yaw-current.space.yaw)<1e-6&&std::abs(p.space.panX-current.space.panX)<1e-6);
+        auto legacy=s.saveView(v);for(auto& row:legacy["plotOptions"])while(row.size()>10)row.erase(row.end()-1);
+        assert(!s.loadView(legacy).plotOptions.at(f).space.enabled);
+        io.DisplaySize=previousSize;
+        std::puts("3D plotting: independent wheel, right-drag rotation and middle-drag pan in isolated/Whole/Hybrid; formula scene roundtrip and legacy view OK");
     }
     static void ribbonEditor(MathSandbox& s,auto& frame){
         using namespace Algebra;
@@ -866,11 +957,13 @@ int main() {
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
     MathSandbox plots;SandboxTest::plotNavigation(plots,frame);
+    MathSandbox spatial;SandboxTest::spatialNavigation(spatial,frame);
     MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);
     MathSandbox categorical;SandboxTest::categoricalUI(categorical,frame);
     MathSandbox categoryDiagram;SandboxTest::categoryDiagramUI(categoryDiagram,frame);
     MathSandbox finiteDiagrams;SandboxTest::finiteDiagramUI(finiteDiagrams,frame);
     MathSandbox seventh;SandboxTest::freeGraphOverview(seventh,frame);
+    MathSandbox integrated;SandboxTest::mathToolsTogether(integrated,frame);
     io.DisplaySize={800,500};
     frame(first);
     ImGui::DestroyContext();

@@ -252,6 +252,32 @@ middle button and reset with **Fit**.
   does not add full-document disk persistence or clipboard paste.
 - The top toolbar **Help** opens a separate controls window. Rename
   nodes and arrows from their right-click menus; labels are editable LaTeX.
+- **Probes** keeps up to six independently colored semantic elements in a
+  document. Alt+click an element in a ribbon, plot, finite table or Cayley
+  view, or enter its value in the Probes panel. Pinned images and preimages
+  follow their maps and compositions through the Diagram and other views;
+  changing a map recomputes the traces. Forward and inverse searches remain
+  separate, so unrelated siblings of a forward image are not selected.
+  Infinite numerical and reduced-word inverse searches are explicitly
+  bounded samples, not exhaustive proofs. Pins are included in scene JSON.
+- **Analysis** binds a dynamic investigation to a supported computable map:
+  epsilon–delta, a sequence tail, secant/tangent candidates, signed Riemann
+  sums or finite open covers. Choose the actual map or **Add example map**,
+  then **Show linked plot**. Changing parameters immediately updates the
+  shared plot annotations, bands and diagram map summary. Function checks
+  are numerical; finite interval coverage uses exact strict endpoint tests.
+  Investigation parameters are part of the editable document and history.
+- **Properties** inspects the selected object or map, with exact finite
+  checks, properties derived by construction, numerical checks, assumptions,
+  counterexamples, and unchecked rows distinguished explicitly. Changed
+  defining arrows invalidate old universal-construction certificates; prior
+  objects and links remain as visibly marked detached snapshots. Rebuild the
+  construction to obtain current canonical data.
+- Unbounded real line ribbons have soft fading ends with no fake endpoint
+  or directional arrow. Scroll an actual real ribbon to pan its visible
+  window; the isolated source and target can be panned independently.
+  Three-dimensional free-group charts place the two positive tilted-axis
+  generators on their lower branches, retaining the positive vertical unit.
 - **Scenes** saves/loads named, editable mathematical scenes as versioned
   JSON files under the user's local application data
   `DX11VisualizationEngine/Scenes`. Saving includes object/arrow IDs,
@@ -265,10 +291,20 @@ middle button and reset with **Fit**.
   workspace can also be restored from Scenes after a successful load.
   The scene format is bounded and rejects unknown versions, malformed data,
   missing references, invalid finite operations, and inconsistent composites.
-- Five ready-made Scenes cover a finite quotient and representative
+- Six ready-made Scenes cover a finite quotient and representative
   independence, polynomial evaluation through a ring map, a split exact
-  module sequence, infinite sequences and real functions, and finite and
-  symbolic free groups with a free module/basis.
+  module sequence, infinite sequences and real functions, finite and
+  symbolic free groups with a free module/basis, and spatial graphs and projections.
+- Numeric sets can have one to 26 coordinates. Choose a Function between
+  numeric products and enter one computable expression per real output in
+  `x1`, `x2`, and so on. In Plot or Hybrid, use the **3D** toggle for eligible
+  graphs. **Plot range** selects three distinct coordinates of `(x,f(x))`
+  and fixes other input coordinates. Right drag rotates the 3D chart,
+  middle drag pans independently, and wheel rebuilds the sampled window.
+  Discrete or explicitly discontinuous maps display points; real sampled
+  curves and surfaces skip detected undefined samples or jumps. A projection
+  of a higher-dimensional graph is not an embedding of the whole graph;
+  its sampling and inspector checks do not prove global continuity.
 - **Table edits** undoes/redoes up to 32 finite map-table edits per document;
   unrelated objects are not rolled back. For migrated finite atlas examples,
   **Save changed tables** writes a versioned per-card overlay under

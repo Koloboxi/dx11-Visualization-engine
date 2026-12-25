@@ -5,10 +5,18 @@ cd "$(dirname "$0")/.."
 build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
 compiler=${CXX:-c++}
-for t in algebra atlas_semantics analysis_atlas map_plot categorical finite_diagram category_diagram; do
+for t in algebra atlas_semantics analysis_atlas map_plot categorical finite_diagram category_diagram math_properties analysis_lab; do
     "$compiler" -std=c++20 -O1 "tests/$t.cpp" -o "$build/$t"
     "$build/$t"
 done
-"$compiler" -std=c++20 -O1 tests/math_ui.cpp \
-    source/graphics/imgui/{imgui,imgui_draw,imgui_tables,imgui_widgets,imgui_stdlib}.cpp -o "$build/math_ui"
-"$build/math_ui"
+# Compile the unchanged ImGui runtime once; each GUI regression owns its
+# context/main and links the same production rendering implementation.
+imgui=()
+for t in imgui imgui_draw imgui_tables imgui_widgets imgui_stdlib; do
+    "$compiler" -std=c++20 -O1 -c "source/graphics/imgui/$t.cpp" -o "$build/$t.o"
+    imgui+=("$build/$t.o")
+done
+for t in math_ui element_probes analysis_lab_ui property_ui real_ribbon; do
+    "$compiler" -std=c++20 -O0 "tests/$t.cpp" "${imgui[@]}" -o "$build/$t"
+    "$build/$t"
+done

@@ -189,7 +189,11 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         view.yaw+=delta.x*.009f;
         view.tilt=std::clamp(view.tilt+delta.y*.009f,-1.45f,1.45f);
     }
-    const float sn=sinf(view.yaw),cs=cosf(view.yaw),st=sinf(view.tilt),ct=cosf(view.tilt);
+    // Face the positive horizontal/depth generators toward the lower pair
+    // of branches at the default camera angle. This is a half-turn about the
+    // vertical axis, not a relabeling of words: the vertical generator stays
+    // at the same endpoint and the positive basis ports follow their vertices.
+    const float sn=-sinf(view.yaw),cs=-cosf(view.yaw),st=sinf(view.tilt),ct=cosf(view.tilt);
     Word prefix;
     P anchor{};
     auto& chosen=view.prefixes[id];

@@ -266,6 +266,8 @@
     <ClInclude Include="source\graphics\Categorical.h" />
     <ClInclude Include="source\graphics\CategoryDiagram.h" />
     <ClInclude Include="source\graphics\gui\CategoryPanel.h" />
+    <ClInclude Include="source\graphics\MathProperties.h" />
+    <ClInclude Include="source\graphics\gui\PropertiesPanel.h" />
     <ClInclude Include="source\graphics\FiniteDiagram.h" />
     <ClInclude Include="source\graphics\AtlasSemantics.h" />
     <ClInclude Include="source\graphics\AnalysisAtlas.h" />
@@ -275,6 +277,10 @@
     <ClInclude Include="source\graphics\gui\MathSandbox.h" />
     <ClInclude Include="source\graphics\gui\RibbonDiagram.h" />
     <ClInclude Include="source\graphics\gui\MapPlot.h" />
+    <ClInclude Include="source\graphics\gui\ElementProbes.h" />
+    <ClInclude Include="source\graphics\gui\AnalysisLab.h" />
+    <ClInclude Include="source\graphics\gui\AnalysisLabVisual.h" />
+    <ClInclude Include="source\graphics\gui\SpatialPlot.h" />
     <ClInclude Include="source\graphics\RealFormula.h" />
     <ClInclude Include="source\graphics\gui\FreeCayley.h" />
     <ClInclude Include="source\graphics\gui\MathNotation.h" />

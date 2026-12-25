@@ -3,6 +3,8 @@
 #include "StudyVisual.h"
 #include "FreeCayley.h"
 #include "MapPlot.h"
+#include "ElementProbes.h"
+#include "AnalysisLabVisual.h"
 #include <set>
 
 namespace RibbonVisual {
@@ -107,7 +109,7 @@ inline std::vector<Map> layers(const Workspace& w,const Slice& s){
     return result;
 }
 
-inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto edge){
+inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto edge,const std::vector<ElementProbes::Trace>& probes,auto pin){
     double lo=INFINITY,hi=-INFINITY;
     Map order;
     for(int id:s.objects){
@@ -134,6 +136,9 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
         if(openL)c.dl->AddCircle(c.at(a,y),4*c.z,col);else c.dl->AddCircleFilled(c.at(a,y),4*c.z,col);
         if(openR)c.dl->AddCircle(c.at(b,y),4*c.z,col);else c.dl->AddCircleFilled(c.at(b,y),4*c.z,col);
         c.formula((a+b)*.5f,y-15,S(openL?"(":"[")+decimal(g.lo)+","+decimal(g.hi)+(openR?")":"]"),col,15);
+        if(hot&&c.hit(c.mouse.x,y,width*.5f,11)&&ElementProbes::pinGesture())if(auto value=ElementProbes::scalar(w,id,probe))pin(id,*value);
+        for(auto& trace:probes)if(auto it=trace.nodes.find(id);it!=trace.nodes.end())for(auto& h:it->second)if(auto x=ElementProbes::asScalar(h.value))
+            if(*x>=g.lo&&*x<=g.hi)ElementProbes::marker(c,at(*x),y,6+trace.pin.slot*.8f,trace.pin.slot,h.numerical);
         for(int k:s.arrows){
             auto& f=w.arrows.at(k);
             if(f.from!=id)continue;
@@ -163,6 +168,7 @@ struct Strip {
     float axisLeft=0,axisRight=1;
     std::vector<std::pair<double,double>> axisHighlights;
     bool functionGraph=false; int graphSource=0; std::vector<double> graphY;
+    std::vector<std::vector<double>> graphInputs,graphOutputs;
     bool realCoordinates=false; // R-valued module coordinate rows, evaluator may only support integer probes
     std::vector<std::pair<float,float>> axisRows; // row y, opacity
     float coordinateWidth=0;
@@ -218,7 +224,16 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
     }else if(a.functionGraph&&w.objects.at(f.from).constructionArrows.size()==3&&
              (i==w.objects.at(f.from).constructionArrows[0]||i==w.objects.at(f.from).constructionArrows[1])&&w.objects.at(f.from).abstract()){
         auto& p=w.objects.at(f.from).constructionArrows;auto& probes=i==p[0]?a.samples:a.graphY;
-        for(int k=0;k<int(probes.size());k++)for(int j=0;j<int(b.samples.size());j++)
+        auto& vectors=i==p[0]?a.graphInputs:a.graphOutputs;
+        auto& target=w.objects.at(f.to);
+        if(Algebra::coordinateDimension(target)>1){
+            for(int k=0;k<int(vectors.size());k++)for(int j=0;j<int(b.values.size());j++){
+                auto& v=vectors[k];auto& u=b.values[j];if(v.size()!=u.size()||v.empty())continue;
+                if(std::equal(v.begin(),v.end(),u.begin()))link(k,j,mint);
+                else if(j<int(b.coordinates.size())&&b.coordinates[j]>=0&&b.coordinates[j]<int(v.size())&&
+                    v[b.coordinates[j]]==u[b.coordinates[j]])flow.paths.push_back({k,j,mint,true});
+            }
+        }else for(int k=0;k<int(probes.size());k++)for(int j=0;j<int(b.samples.size());j++)
             if(std::abs(probes[k]-b.samples[j])<1e-10*(1+std::abs(probes[k])))link(k,j,mint);
     }else if((a.realAxis||b.realAxis)&&(MapPlot::scalarMap(w,i)||MapPlot::indexedMap(w,i))){
         bool scalarMap=MapPlot::scalarMap(w,i);
@@ -471,7 +486,7 @@ inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float widt
         if(a.realCoordinates)a.axisRows.emplace_back(y,alpha);
         auto& offset=v.scroll[{id,row}];
         bool here=over&&std::abs(c.mouse.y-y)<dy*.5f;
-        scroll(offset,here,here&&!vertical);
+        scroll(offset,a.realCoordinates||here,here&&!vertical);
         for(int k=int(offset.offset)-4;k<=int(offset.offset)+4;k++){
             if((!g.integerStep&&k)||(g.base=="N"&&k<0))continue;
             float dx=k-offset.offset;
@@ -577,12 +592,13 @@ inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int ke
     if(a.freePreview.hover)wordAnchor(a,*a.freePreview.hover);
 }
 inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int selectedMap,
-                    auto name,auto edge,auto tint,auto choose,auto& view,auto interact,auto pickMap){
+                    auto name,auto edge,auto tint,auto choose,auto& view,auto interact,auto pickMap,
+                    const std::vector<ElementProbes::Trace>& probes,auto pin,const AnalysisLab::State* dynamics=nullptr){
     bool whole=view.whole;
     if(s.objects.empty())return;
     if(!whole&&std::all_of(s.objects.begin(),s.objects.end(),[&](int i){return w.objects.at(i).form==Form::Interval;})&&
        std::all_of(s.arrows.begin(),s.arrows.end(),[&](int i){return w.arrows.at(i).relation==Relation::Inclusion;})){
-        view.realAxesDrawn=int(s.objects.size());intervals(c,w,s,name,edge);return;
+        view.realAxesDrawn=int(s.objects.size());intervals(c,w,s,name,edge,probes,pin);return;
     }
     auto levels=layers(w,s);
     std::map<int,FreeCayley::RailSpec> railBases;
@@ -764,18 +780,28 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     auto data=MapPlot::build(w,g.graphOf,opt);
                     if(MapPlot::navigate(c,w,data,box,opt,view))data=MapPlot::build(w,g.graphOf,opt);
                     MapPlot::draw(c,w,data,box,name(f.from),name(f.to),name(key(id)),key(id)==selected,true);
-                    auto r=MapPlot::axes(box);a.cells.clear();a.samples.clear();a.values.clear();a.positions.clear();
+                    if(!data.spatial)AnalysisLab::drawOverlay(c,w,data,box,dynamics);
+                    ElementProbes::plot(c,w,data,box,probes,pin,key(id));
+                    a.cells.clear();a.samples.clear();a.values.clear();a.positions.clear();
                     a.basisIndexed=!g.abstract();
                     for(auto& point:data.points)if(MapPlot::visible(point,data)){
                         a.cells.push_back(!g.abstract()&&!point.input.empty()?g.label(point.input[0]):"("+decimal(point.x)+","+decimal(point.y)+")");
-                        a.samples.push_back(point.x);a.graphY.push_back(point.y);a.values.push_back(point.input);
-                        a.positions.push_back({r.X(point.x,data),r.Y(point.y,data),1});
+                        a.samples.push_back(point.x);a.graphY.push_back(point.y);
+                        a.graphInputs.push_back(point.realInput.empty()?std::vector<double>(point.input.begin(),point.input.end()):point.realInput);
+                        a.graphOutputs.push_back(point.realOutput.empty()?std::vector<double>(point.output.begin(),point.output.end()):point.realOutput);
+                        Map tuple=point.input;
+                        if(g.abstract()&&(data.xdim>1||data.ydim>1)){
+                            if(int(point.input.size())==data.xdim&&int(point.output.size())==data.ydim)tuple.insert(tuple.end(),point.output.begin(),point.output.end());
+                            else tuple.clear();
+                        }
+                        a.values.push_back(std::move(tuple));
+                        auto q=MapPlot::screenPoint(data,box,point);a.positions.push_back({q.x,q.y,1});
                     }
                     if(c.hit(a.x,a.y,wid/2,h/2)){
                         auto nearest=MapPlot::nearest(data,box,c.mouse.x,c.mouse.y,10/std::max(.3f,c.z));
                         if(nearest){auto& point=data.points[*nearest];for(int j=0;j<int(a.positions.size());j++)
-                            if(a.samples[j]==point.x&&a.graphY[j]==point.y){hover=id;index=j;break;}}
-                        if(ImGui::IsMouseClicked(0))choose(key(id));
+                            if(data.spatial?std::hypot(a.positions[j].x-MapPlot::screenPoint(data,box,point).x,a.positions[j].y-MapPlot::screenPoint(data,box,point).y)<1e-4f:a.samples[j]==point.x&&a.graphY[j]==point.y){hover=id;index=j;break;}}
+                        if(ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
                     }
                     ++view.plottedArrows;view.plottedPoints+=int(data.points.size());continue;
                 }
@@ -793,12 +819,12 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     auto& hit=*a.freePreview.hover;
                     hover=id;index=wordAnchor(a,hit);
                     bool taken=!a.symbolicGraph&&interact(key(id),hit.word,hit.position.x,hit.position.y,loop?(id?1:2):0,-1);
-                    if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
+                    if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
                 }
                 for(int k=0;k<int(a.positions.size());k++)if(a.generatorPorts[k]&&c.hit(a.positions[k].x,a.positions[k].y,a.pitch*.4f,11)){
                     hover=id;index=k;
                     bool taken=!a.symbolicGraph&&interact(key(id),a.values[k],a.positions[k].x,a.positions[k].y,loop?(id?1:2):0,-1);
-                    if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
+                    if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
                 }
                 continue;
             }
@@ -811,7 +837,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     // Exact probe of the coordinate at the pointer, not a grid index.
                     if(a.containsReal(value)){
                         hover=id;index=a.realAnchor(value,true);
-                        if(ImGui::IsMouseClicked(0))choose(key(id));
+                        if(ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
                     }
                 }
                 continue;
@@ -830,7 +856,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 bool taken=false;
                 if(!g.abstract()||!a.values.empty())
                     taken=interact(key(id),a.values.empty()?Map{i}:a.values.at(i),p.x,p.y,loop?(id?1:2):0,a.coordinates.empty()?-1:a.coordinates[i]);
-                if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
+                if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
             }
         }
     }
@@ -872,6 +898,37 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             b.cells.push_back("\\cdots");
             b.pitch=std::min(b.pitch,48.f);
         }
+    }
+    auto cellValue=[&](int id,int n)->std::optional<ElementProbes::Value>{
+        auto& a=strips.at(id);auto& g=w.objects.at(key(id));
+        if(n<0||n>=int(a.cells.size())||a.cells[n]=="\\cdots"||a.symbolicGraph)return {};
+        if(a.functionGraph){ // plot hook pins graph object (not its local sample index)
+            auto& f=w.arrows.at(g.graphOf);std::optional<ElementProbes::Value> param;
+            if(n<int(a.graphInputs.size())&&!a.graphInputs[n].empty())param=ElementProbes::realTuple(w,f.from,a.graphInputs[n]);
+            else if(Algebra::coordinateDimension(w.objects.at(f.from))==1&&n<int(a.samples.size()))param=ElementProbes::scalar(w,f.from,a.samples[n]);
+            return param?ElementProbes::graphPoint(w,key(id),*param):std::nullopt;
+        }
+        if(n<int(a.samples.size())&&(a.realAxis||a.numeric!=NumberDomain::None))return ElementProbes::scalar(w,key(id),a.samples[n]);
+        if(n<int(a.values.size()))return ElementProbes::discrete(w,key(id),a.values[n]);
+        if(!g.abstract())return ElementProbes::discrete(w,key(id),{n});
+        return {};
+    };
+    if(hover>=0&&index>=0&&strips.contains(hover)&&!strips.at(hover).functionGraph&&ElementProbes::pinGesture()){
+        auto& a=strips.at(hover);int best=index;
+        if(a.realAxis){float distance=3/std::max(.3f,c.z);for(int j:a.sampleWitnesses)if(j!=index){float dist=std::abs(a.pos(j).x-c.mouse.x);if(dist<distance){distance=dist;best=j;}}}
+        if(a.realCoordinates&&best<int(a.coordinates.size())&&best<int(a.values.size())){
+            const auto& g=w.objects.at(key(hover));int k=a.coordinates[best];
+            if(g.rank>0&&k>=0&&k<g.rank&&g.integerStep&&a.pitch>0){
+                std::vector<double> tuple(g.rank,0.);tuple[k]=a.values[best][k]+double(c.mouse.x-a.pos(best).x)/a.pitch*g.integerStep;
+                if(auto v=ElementProbes::realTuple(w,key(hover),std::move(tuple)))pin(key(hover),*v);
+            }
+        }else if(auto v=cellValue(hover,best))pin(key(hover),*v);
+    }
+    // Real axis points follow exact positions rather than cell indices. Free
+    // word witnesses are located in the currently visible Cayley charts.
+    for(auto& [id,a]:strips)for(auto& t:probes)if(auto hits=t.nodes.find(key(id));hits!=t.nodes.end())for(auto& h:hits->second){
+        if(a.realAxis){if(auto x=ElementProbes::asScalar(h.value))a.realAnchor(*x,true);}
+        else if(a.freeGraph&&!a.symbolicGraph&&!h.value.scalar)addVisibleWord(a,w,key(id),h.value.coordinates);
     }
     std::map<int,std::vector<Pair>> inverseWitnesses;
     if(hover>=0&&index>=0&&strips.contains(hover)&&strips.at(hover).realAxis){
@@ -1044,7 +1101,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     auto& f=w.arrows.at(pos.id);auto& a=strips.at(f.from);auto& q=data.points[*hit];
                     for(int j=0;j<int(a.cells.size());j++){
                         bool match=!q.input.empty()&&j<int(a.values.size())&&a.values[j]==q.input;
-                        if(q.input.empty()&&j<int(a.samples.size()))match=std::abs(a.samples[j]-q.x)<=1e-10*(1+std::abs(q.x));
+                        if(q.input.empty()&&data.xdim==1&&j<int(a.samples.size()))match=std::abs(a.samples[j]-q.x)<=1e-10*(1+std::abs(q.x));
                         if(!a.values.size()&&!q.input.empty()&&!w.objects.at(f.from).abstract())match=q.input==Map{j};
                         if(match){hover=f.from;index=j;break;}
                     }
@@ -1106,8 +1163,12 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             int strength=lit.beams[{i,j}];
             if(projection||path.color==gold)colors[u]=path.color;
             colors[v]=projection?path.color:mint;
-            if(cardOnly&&!strength)continue; // keep exact hover traversal, omit the unselected beam bundle
-            if((a.functionGraph||b.functionGraph)&&!strength&&j%std::max(1,int((flow.paths.size()+9)/10)))continue;
+            auto av=cellValue(src,path.from),bv=cellValue(dst,path.to);
+            std::vector<std::pair<int,bool>> pinned;
+            if(av&&bv)for(auto& t:probes)if(auto it=t.arrows.find(i);it!=t.arrows.end())for(auto& l:it->second)
+                if(ElementProbes::match(*av,l.from)&&ElementProbes::match(*bv,l.to)){pinned.push_back({t.pin.slot,l.numerical});break;}
+            if(cardOnly&&!strength&&pinned.empty())continue; // keep exact hover/probe traversal, omit the unselected beam bundle
+            if((a.functionGraph||b.functionGraph)&&!strength&&pinned.empty()&&j%std::max(1,int((flow.paths.size()+9)/10)))continue;
             float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
             if((a.freeGraph&&!a.generatorPorts[path.from])||(b.freeGraph&&!b.generatorPorts[path.to]))width=std::min(2.5f,width);
             auto p=a.pos(path.from),q=b.pos(path.to);
@@ -1125,6 +1186,12 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     color,std::max(1.f,std::min(10.f,width)*c.z));
             }else c.beam(p.x,p.y,q.x,q.y,width,1,color);
             if(whole&&(strength||flow.paths.size()<12))c.tip(q.x,q.y,arch&&src==dst?-32.f:0.f,arch?-lift:dir*32,color);
+            for(int z=0;z<int(pinned.size());z++){
+                auto [slot,numerical]=pinned[z];C col=ElementProbes::faded(ElementProbes::color(slot),numerical);
+                float offset=(z-(int(pinned.size())-1)*.5f)*3.f,dx=arch&&src==dst?32.f:0.f;
+                if(arch)c.dl->AddBezierCubic(c.at(p.x+offset,p.y),c.at(p.x-dx+offset,p.y+lift),c.at(q.x+dx+offset,q.y+lift),c.at(q.x+offset,q.y),col,2.1f*c.z);
+                else c.beam(p.x+offset,p.y,q.x+offset,q.y,1.1f,1,col);
+            }
         }
         if(single&&!hom&&bundle.size()==1){
             x=52-c.width*.5f;
@@ -1206,8 +1273,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     else c.dl->AddCircleFilled(c.at(x,a.y),3.7f*c.z,axisColor);
                 }
             }else{
-                c.dl->AddLine(c.at(a.axisLeft,a.y),c.at(a.axisRight,a.y),axisColor,2*c.z);
-                c.tip(a.axisLeft,a.y,-1,0,axisColor);c.tip(a.axisRight,a.y,1,0,axisColor);
+                drawRealRibbon(c.dl,c.at(a.axisLeft,a.y),c.at(a.axisRight,a.y),axisColor,6*c.z);
             }
             // Tick labels are graduated positions, not carrier elements.
             double step=(a.axisHi-a.axisLo)/4.;
@@ -1221,8 +1287,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     double u=start+j*step;if(u>a.axisHi+step*1e-8)break;float x=a.xAt(u);
                     if(a.boundedAxis&&(std::abs(x-a.axisLeft)<24||std::abs(x-a.axisRight)<24))continue;
                     if(!a.boundedAxis&&(std::abs(x-a.axisLeft)<12||std::abs(x-a.axisRight)<12))continue;
-                    c.dl->AddLine(c.at(x,a.y-4),c.at(x,a.y+4),axisColor,1*c.z);
-                    if(x-previous>35){text(x,a.y+15,decimal(u),55,head,13);previous=x;}
+                    float alpha=a.boundedAxis?1.f:realRibbonOpacity(c.at(x,a.y).x,c.at(a.axisLeft,a.y).x,c.at(a.axisRight,a.y).x);
+                    if(alpha<.03f)continue;
+                    c.dl->AddLine(c.at(x,a.y-4),c.at(x,a.y+4),realRibbonColor(axisColor,alpha),1*c.z);
+                    if(x-previous>35){text(x,a.y+15,decimal(u),55,realRibbonColor(head,alpha),13);previous=x;}
                 }
             }
             if(a.boundedAxis){
@@ -1263,8 +1331,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         if(a.realCoordinates)for(auto [y,alpha]:a.axisRows){
             ++view.realAxesDrawn;
             float l=a.x-a.coordinateWidth*.5f+8,r=a.x+a.coordinateWidth*.5f-8;
-            C col=fade(tint(real),int(220*alpha));c.dl->AddLine(c.at(l,y),c.at(r,y),col,1.8f*c.z);
-            c.tip(l,y,-1,0,col);c.tip(r,y,1,0,col);
+            C col=fade(tint(real),int(220*alpha));
+            drawRealRibbon(c.dl,c.at(l,y),c.at(r,y),col,6*c.z);
         }
         bool witnessLabel=false;
         for(int i=0;i<int(a.cells.size());++i){
@@ -1285,14 +1353,49 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 continue;
             }
             if(a.realCoordinates){
-                c.dl->AddLine(c.at(p.x,p.y-4),c.at(p.x,p.y+4),fade(col,int(210*p.alpha)));
-                text(p.x,p.y+14,a.cells[i],a.pitch*.9f,white,12);
+                float l=c.at(a.x-a.coordinateWidth*.5f+8,p.y).x,r=c.at(a.x+a.coordinateWidth*.5f-8,p.y).x;
+                float alpha=p.alpha*realRibbonOpacity(c.at(p.x,p.y).x,l,r);
+                if(alpha>.03f){
+                    c.dl->AddLine(c.at(p.x,p.y-4),c.at(p.x,p.y+4),realRibbonColor(col,alpha));
+                    text(p.x,p.y+14,a.cells[i],a.pitch*.9f,realRibbonColor(white,alpha),12);
+                }
                 if(strength)c.dl->AddCircleFilled(c.at(p.x,p.y),4*c.z,gold,12);
                 continue;
             }
             c.box(p.x,p.y,a.pitch*.47f,hh,fade(col,int((strength?80*strength:42)*p.alpha)),
                 fade(col,int((strength?127*strength:190)*p.alpha)));
             text(p.x,p.y,a.cells[i],a.pitch*.87f,fade(white,int(p.alpha*255)),single?18.f:15.f);
+        }
+    }
+    if(dynamics&&s.arrows.contains(dynamics->arrow)&&AnalysisLab::supports(w,dynamics->arrow,dynamics->mode)){
+        const auto& f=w.arrows.at(dynamics->arrow);
+        for(auto& [id,row]:strips)AnalysisLab::drawAxis(c,*dynamics,row,key(id)==f.from&&(!loop||id!=0),key(id)==f.to&&(!loop||id==0));
+    }
+    for(auto& [id,a]:strips)if(!a.functionGraph){
+        for(int i=0;i<int(a.cells.size())&&!a.realCoordinates;i++)if(auto v=cellValue(id,i)){
+            auto pos=a.pos(i);if(pos.alpha<.12f)continue;
+            ElementProbes::highlight(c,probes,key(id),*v,pos.x,pos.y,a.freeGraph&&!a.generatorPorts[i]?5.f:a.realAxis?6.f:std::min(hh,a.pitch*.45f)+2);
+        }
+        // Module ribbons show coordinates of a tuple; keep each coordinate
+        // lit even if other coordinates differ from the displayed unit slice.
+        if(a.realCoordinates){
+            std::set<int> rowsDone;const auto& g=w.objects.at(key(id));
+            for(int i=0;i<int(a.coordinates.size())&&i<int(a.values.size());i++){
+                int k=a.coordinates[i];if(k<0||k>=int(a.values[i].size())||!rowsDone.insert(k).second)continue;
+                auto origin=a.pos(i);double value=a.values[i][k];float left=a.x-a.coordinateWidth*.5f+8,right=a.x+a.coordinateWidth*.5f-8;
+                for(auto& t:probes)if(auto it=t.nodes.find(key(id));it!=t.nodes.end())for(auto& h:it->second){
+                    auto values=ElementProbes::components(h.value);if(k>=int(values.size())||!g.integerStep)continue;
+                    float x=origin.x+float((values[k]-value)/g.integerStep)*a.pitch;
+                    if(x>=left&&x<=right&&realRibbonOpacity(c.at(x,origin.y).x,c.at(left,origin.y).x,c.at(right,origin.y).x)>.12f){
+                        ElementProbes::marker(c,x,origin.y,6+t.pin.slot*.8f,t.pin.slot,h.numerical);
+                        text(x,origin.y-12,decimal(values[k]),70,ElementProbes::color(t.pin.slot),12);
+                    }
+                }
+            }
+        }else if(!a.coordinates.empty())for(int i=0;i<int(a.coordinates.size());i++)if(i<int(a.values.size())){
+            int k=a.coordinates[i];if(k<0||k>=int(a.values[i].size()))continue;int layer=0;
+            for(auto& t:probes)if(auto it=t.nodes.find(key(id));it!=t.nodes.end())for(auto& h:it->second)
+                if(k<int(h.value.coordinates.size())&&h.value.coordinates[k]==a.values[i][k]){auto pos=a.pos(i);ElementProbes::marker(c,pos.x,pos.y,std::min(hh,a.pitch*.45f)+2,t.pin.slot,h.numerical,layer++);break;}
         }
     }
     for(auto& item:graphCards){
@@ -1308,7 +1411,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         c.dl->AddLine(c.at(from.x,from.y),anchor(from.x,from.y),fade(blue,95),1.2f*c.z);
         c.dl->AddLine(c.at(to.x,to.y),anchor(to.x,to.y),fade(mint,95),1.2f*c.z);
         MapPlot::draw(c,w,item.data,b,name(f.from),name(f.to),edge(id),id==selectedMap);
-        if(c.hit(b.x,b.y,b.w*.5f,b.h*.5f)&&ImGui::IsMouseClicked(0))pickMap(id);
+        if(!item.data.spatial)AnalysisLab::drawOverlay(c,w,item.data,b,dynamics);
+        ElementProbes::plot(c,w,item.data,b,probes,pin);
+        if(c.hit(b.x,b.y,b.w*.5f,b.h*.5f)&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())pickMap(id);
     }
 }
 }
