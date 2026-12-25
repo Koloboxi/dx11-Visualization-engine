@@ -1,5 +1,6 @@
 #pragma once
 #include "GuiIcons.h"
+#include "UiTheme.h"
 #include "../scene/scene.h"
 
 namespace TopStripWindow {
@@ -93,8 +94,7 @@ inline void DrawMenuBarContents(Scene& scene, bool& blockMousePick, const char* 
     ImGui::SetItemTooltip("Two-sided faces (disable back-face culling).");
     ImGui::SameLine();
     if (GuiIcons::ToggleIconButton("##theme", &scene.lightTheme, btnSz, GuiIcons::ThemeIcon)) {
-        if (scene.lightTheme) ImGui::StyleColorsLight();
-        else                  ImGui::StyleColorsDark();
+        UiTheme::apply(scene.lightTheme);
     }
     ImGui::SetItemTooltip("Toggle light / dark UI theme.");
 

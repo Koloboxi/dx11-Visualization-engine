@@ -1,4 +1,5 @@
 #pragma once
+#include "UiTheme.h"
 #include "../imgui/imgui.h"
 #include "../scene/scene.h"
 #include "../scene/scene_service.h"
@@ -138,7 +139,7 @@ inline void Draw(Scene& scene, bool& blockMousePick) {
             if (sel->lineStyle < 0 || sel->lineStyle >= (int)scene.lineStyles.size())
                 sel->lineStyle = 0;
             ImGui::SetNextItemWidth(200);
-            if (ImGui::BeginCombo("line style", scene.lineStyles[sel->lineStyle].name.c_str())) {
+            if (UiTheme::beginCombo("line style", scene.lineStyles[sel->lineStyle].name.c_str())) {
                 for (int i = 0; i < (int)scene.lineStyles.size(); ++i) {
                     bool s = (sel->lineStyle == i);
                     char lbl[64];

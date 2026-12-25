@@ -77,7 +77,15 @@ inline void fonts() {
     italic=load(data()/"KaTeX_Math-Italic.ttf",36,math);
     roman=load(data()/"KaTeX_Main-Regular.ttf",36,math);
     blackboard=load(data()/"KaTeX_AMS-Regular.ttf",36,math);
+    // Use the system UI font for the editor; keep the larger, separate reader
+    // and mathematical fonts for proof text and typeset notation.
+    auto ui=load("C:/Windows/Fonts/segoeui.ttf",15.5f,letters);
     reader=load("C:/Windows/Fonts/segoeui.ttf",18,letters);
+#ifndef _WIN32
+    if(!ui)ui=load("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",15.5f,letters);
+    if(!reader)reader=load("/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",18,letters);
+#endif
+    if(ui)ImGui::GetIO().FontDefault=ui;
     if(reader) {
         ImFontConfig cfg;cfg.MergeMode=true;
         load("C:/Windows/Fonts/seguisym.ttf",18,letters,&cfg);

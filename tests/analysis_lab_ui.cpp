@@ -52,7 +52,7 @@ struct SandboxTest {
     }
 };
 int main(){
-    ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};
+    ImGui::CreateContext();UiTheme::apply(false);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};
     unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);
     MathSandbox s;SandboxTest::run(s);ImGui::DestroyContext();
     std::cout<<"Analysis UI: top button, real map creation, linked plot, live drag, history, Whole/Bands/plots, roundtrip OK\n";

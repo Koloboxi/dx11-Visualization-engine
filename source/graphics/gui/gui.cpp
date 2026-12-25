@@ -1,6 +1,7 @@
 #include "../graphics.h"
 
 #include "DockHost.h"
+#include "UiTheme.h"
 #include "TabStripWindow.h"
 #include "SceneWindow.h"
 #include "MainMenuWindow.h"
@@ -65,8 +66,7 @@ void Graphics::Gui()
         bool previous=light;
         launch=MainMenuWindow::Draw(catalog,light,h);
         if(previous!=light){
-            if(light)ImGui::StyleColorsLight();
-            else ImGui::StyleColorsDark();
+            UiTheme::apply(light);
         }
     }
     else if (active->panel) active->panel->Draw(h);

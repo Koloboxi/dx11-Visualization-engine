@@ -66,7 +66,7 @@ struct SandboxTest {
 int main(){
     ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};
     io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;
-    ImGui::StyleColorsDark();MathNotation::fonts();
+    UiTheme::apply(false);MathNotation::fonts();
     assert(MathNotation::formulae.size()>=600);
     MathSandbox s;SandboxTest::run(s);ImGui::DestroyContext();
 }

@@ -1,6 +1,7 @@
 #pragma once
 #include "../MathProperties.h"
 #include "MathNotation.h"
+#include "UiTheme.h"
 #include "../imgui/imgui.h"
 
 namespace PropertiesPanel {
@@ -14,6 +15,16 @@ struct State {
     ImVec2 buttonMin{},buttonMax{}; // actual input target for headless UI tests
 };
 inline ImVec4 tint(Status status){
+    if(UiTheme::light())switch(status){
+    case Status::Exact:return UiTheme::rgb(21,113,80);
+    case Status::Derived:return UiTheme::rgb(26,104,144);
+    case Status::Numerical:return UiTheme::rgb(43,88,157);
+    case Status::Assumed:return UiTheme::rgb(140,90,12);
+    case Status::Refuted:return UiTheme::rgb(164,46,43);
+    case Status::NumericalViolation:return UiTheme::rgb(158,71,22);
+    case Status::Detached:return UiTheme::rgb(151,90,20);
+    default:return UiTheme::rgb(87,100,105);
+    }
     switch(status){
     case Status::Exact:return {.37f,.87f,.70f,1};
     case Status::Derived:return {.47f,.80f,.94f,1};

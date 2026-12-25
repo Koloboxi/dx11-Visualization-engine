@@ -136,4 +136,4 @@ struct SandboxTest {
         std::puts("Probe UI: Alt-click on actual plotted points, two simultaneous colors, cross-view highlights, roundtrip and old-scene compatibility");
     }
 };
-int main(){traces();ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;MathNotation::fonts();unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);SandboxTest::run();ImGui::DestroyContext();}
+int main(){traces();ImGui::CreateContext();UiTheme::apply(false);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;MathNotation::fonts();unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);SandboxTest::run();ImGui::DestroyContext();}

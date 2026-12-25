@@ -1,11 +1,12 @@
 #pragma once
 #include "../imgui/imgui.h"
+#include "UiTheme.h"
 #include <memory>
 #include <vector>
 #include <string>
 
 namespace TabStripWindow {
-inline float Height() { return ImGui::GetFrameHeight() + 8; }
+inline float Height() { return ImGui::GetFrameHeight() + 12; }
 
 template<class Document>
 struct Action {
@@ -33,7 +34,7 @@ inline Action<Document> Draw(const std::vector<std::unique_ptr<Document>>& tabs,
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,   0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
     // Avoid ImGui clamping the strip into the toolbar below it.
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.f, 3.f));
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(10.f, 5.f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.f, 0.f));
     ImGui::Begin("##tabstrip", nullptr, flags);
     ImGui::PopStyleVar(4);
@@ -53,9 +54,12 @@ inline Action<Document> Draw(const std::vector<std::unique_ptr<Document>>& tabs,
             }
             if (!open) action.close = doc;
         };
-        item(nullptr, "Main menu");
-        for (auto& t : tabs)
-            item(t.get(), t->title + (t->Busy() ? "  [...] " : "  ") + std::to_string(t->id) + "###doc" + std::to_string(t->id));
+        item(nullptr, "Workspaces");
+        for (auto& t : tabs) {
+            int same=0;for(auto& u:tabs)if(u->title==t->title)++same;
+            item(t.get(),t->title+(same>1?"  "+std::to_string(t->id):std::string{})+
+                (t->Busy()?"  [...]":"")+"###doc"+std::to_string(t->id));
+        }
         if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) action.select = nullptr;
         ImGui::EndTabBar();
     }
@@ -73,12 +77,12 @@ inline Action<Document> Draw(const std::vector<std::unique_ptr<Document>>& tabs,
     }
     if (ImGui::BeginPopupModal("Close tab?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         ImGui::Text("Close %s %d? Unsaved edits will be lost.", pending->title.c_str(), pending->id);
-        if (ImGui::Button("Close", {110,0})) {
+        if (UiTheme::primaryButton("Close", {110,0})) {
             action.close = pending;
             ImGui::CloseCurrentPopup();
         }
         ImGui::SameLine();
-        if (ImGui::Button("Cancel", {110,0})) ImGui::CloseCurrentPopup();
+        if (UiTheme::toolButton("Cancel",false,{110,0})) ImGui::CloseCurrentPopup();
         ImGui::EndPopup();
     }
     ImGui::End();

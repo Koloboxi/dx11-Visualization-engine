@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "StudyVisual.h"
+#include "UiTheme.h"
 #include "../imgui/imgui_stdlib.h"
 #include <array>
 #include <numeric>
@@ -33,7 +34,7 @@ class StudyAtlas {
     std::vector<Card> cards;
     int chapter=0,kind=0,current=0;
     static ImColor accent(){
-        return ImGui::GetStyleColorVec4(ImGuiCol_Text).x<.5f ? ImColor(18,85,154) : ImColor(blue);
+        return ImColor(UiTheme::current().accent);
     }
     bool showIndex=true;
     static constexpr auto blue=IM_COL32(92,184,255,255),green=IM_COL32(103,230,182,255),
@@ -236,7 +237,7 @@ class StudyAtlas {
     void index(){
         auto combo=[](const char* id,int& v,const char*const* list,int count){
             ImGui::SetNextItemWidth(-1);
-            return ImGui::Combo(id,&v,list,count);
+            return UiTheme::combo(id,&v,list,count);
         };
         combo("##chapter",chapter,chapters,int(std::size(chapters)));
         combo("##type",kind,types,int(std::size(types)));
@@ -258,10 +259,10 @@ class StudyAtlas {
             ImGui::PushID(i);
             float row=ImGui::GetFontSize()*1.55f;
             float lines=ceilf(ImGui::CalcTextSize(plain(c.title).c_str(),nullptr,false,ImGui::GetContentRegionAvail().x-6).y/ImGui::GetFontSize());
-            if(ImGui::Selectable("##scene",current==i,0,{0,row*lines})){
+            if(UiTheme::navRow("##scene",current==i,{0,row*lines})){
                 current=i;
             }
-            ImGui::SameLine(4);
+            ImGui::SameLine(10);
             MathNotation::paragraph(c.title);
             if(ImGui::IsItemHovered()){ImGui::BeginTooltip();ImGui::Text("%s",c.id.c_str());ImGui::TextUnformatted(plain(c.title).c_str());ImGui::EndTooltip();}
             ImGui::PopID();
@@ -290,7 +291,13 @@ public:
     const Card& card()const{return cards.at(current);}
     int frame()const{return card().step;}
     void sidebar(){
-        if(ImGui::Button(showIndex?"Construction":"Scene list",{-1,0}))showIndex=!showIndex;
+        // Two tabs, rather than a single rectangular toggle with ambiguous text.
+        float width=ImGui::GetContentRegionAvail().x;
+        float half=std::max(40.f,(width-ImGui::GetStyle().ItemSpacing.x)*.5f);
+        if(UiTheme::toolButton("Scene list",showIndex,{half,0}))showIndex=true;
+        ImGui::SameLine();
+        if(UiTheme::toolButton("Construction",!showIndex,{half,0}))showIndex=false;
+        ImGui::Separator();
         if(showIndex){
             ImGui::PushFont(MathNotation::reader);
             index();
@@ -317,15 +324,15 @@ public:
         auto& c=cards[current];
         auto& step=c.step;
         ImGui::BeginDisabled(step==0);
-        if(ImGui::Button("<##prev"))--step;
+        if(UiTheme::toolButton("<##prev"))--step;
         ImGui::EndDisabled();
         ImGui::SameLine();ImGui::Text("%s   %d/%d",card().id.c_str(),step+1,int(card().steps.size()));
         ImGui::SameLine();ImGui::BeginDisabled(step+1>=int(card().steps.size()));
-        if(ImGui::Button(">##next"))++step;
+        if(UiTheme::toolButton(">##next"))++step;
         ImGui::EndDisabled();
         if(hasExample(c)){
             if(ImGui::GetContentRegionAvail().x>110)ImGui::SameLine();
-            if(ImGui::Button(c.example?"General case":"Try example"))c.example=!c.example;
+            if(UiTheme::primaryButton(c.example?"General case":"Try example"))c.example=!c.example;
         }
     }
     enum Reading {Proof,Lean,Formulae};
@@ -358,7 +365,7 @@ public:
             prerequisites(c);
             for(int i=0;i<int(c.steps.size());++i){
                 ImGui::PushID(i);
-                if(ImGui::Selectable(("Шаг "+std::to_string(i+1)).c_str(),i==step))step=i;
+                if(UiTheme::textRow("##step",("Шаг "+std::to_string(i+1)).c_str(),i==step))step=i;
                 focusStep(i);
                 MathNotation::paragraph(c.steps[i]);
                 if(full){
@@ -375,7 +382,7 @@ public:
             ImGui::SameLine();
             if(ImGui::Button("Весь Atlas.lean"))ImGui::SetClipboardText(source.c_str());
             ImGui::TextWrapped("Формализация определения, результата или ключевого шага.");
-            ImGui::PushStyleColor(ImGuiCol_ChildBg,IM_COL32(14,22,36,255));
+            ImGui::PushStyleColor(ImGuiCol_ChildBg,UiTheme::current().base);
             ImGui::BeginChild("code",{},true,ImGuiWindowFlags_HorizontalScrollbar);
             std::istringstream lines(c.code);
             for(S l;getline(lines,l);)ImGui::TextColored(ImColor(l.starts_with("theorem")?green:l.starts_with("def")||l.starts_with("structure")?blue:white),"%s",l.c_str());
@@ -389,7 +396,7 @@ public:
                 auto formula=[&](const S& line){
                     ImGui::PushID(row++);
                     auto p=ImGui::GetCursorScreenPos();
-                    if(ImGui::Selectable("##formula",step==i,0,{0,40}))step=i;
+                    if(UiTheme::navRow("##formula",step==i,{0,40}))step=i;
                     if(row==1)focusStep(i);
                     ImGui::SetCursorScreenPos(p);
                     MathNotation::expression(line,23);

@@ -1,5 +1,6 @@
 #include "graphics.h"
 #include "gui/MathNotation.h"
+#include "gui/UiTheme.h"
 
 bool Graphics::Initialize(HWND hwnd, int width, int height) {
 	this->hwnd = hwnd;
@@ -20,8 +21,7 @@ bool Graphics::Initialize(HWND hwnd, int width, int height) {
 	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplDX11_Init(this->device.Get(), this->deviceContext.Get());
-	if (light) ImGui::StyleColorsLight();
-	else                        ImGui::StyleColorsDark();
+	UiTheme::apply(light);
 
 	return true;
 }

@@ -1,5 +1,6 @@
 #pragma once
 #include "../imgui/imgui.h"
+#include "UiTheme.h"
 #include <cmath>
 
 namespace GuiIcons {
@@ -23,7 +24,7 @@ inline void WireframeCube(ImDrawList* dl, ImVec2 c, float r) {
     float rx = r * 0.87f, ry = r * 0.5f;
     ImVec2 T={c.x,c.y-r}, TR={c.x+rx,c.y-ry}, BR={c.x+rx,c.y+ry};
     ImVec2 B={c.x,c.y+r}, BL={c.x-rx,c.y+ry}, TL={c.x-rx,c.y-ry}, M=c;
-    ImU32 v=IM_COL32(235,242,255,235), h=IM_COL32(185,195,225,90);
+    ImU32 v=UiTheme::u32(UiTheme::current().text), h=UiTheme::u32(UiTheme::current().border);
     dl->AddLine(T,TR,v); dl->AddLine(T,TL,v);
     dl->AddLine(TR,BR,v); dl->AddLine(TL,BL,v);
     dl->AddLine(BR,B,v); dl->AddLine(BL,B,v);
@@ -33,7 +34,7 @@ inline void WireframeCube(ImDrawList* dl, ImVec2 c, float r) {
 }
 
 inline void GridIcon(ImDrawList* dl, ImVec2 c, float r) {
-    ImU32 g = IM_COL32(185,198,228,205);
+    ImU32 g = UiTheme::u32(UiTheme::current().muted);
     float s = r * .67f;
     for (int i = -1; i <= 1; ++i) {
         dl->AddLine({c.x+i*s,c.y-r},{c.x+i*s,c.y+r},g,.8f);
@@ -138,7 +139,7 @@ inline void NoCullIcon(ImDrawList* dl, ImVec2 c, float r) {
 
 // Three stacked horizontal bars of increasing weight — the line-thickness control.
 inline void LineWeightIcon(ImDrawList* dl, ImVec2 c, float r) {
-    ImU32 col = IM_COL32(205,218,248,230);
+    ImU32 col = UiTheme::u32(UiTheme::current().text);
     float w = r * .92f;
     dl->AddLine({c.x-w,c.y-r*.55f},{c.x+w,c.y-r*.55f}, col, 1.0f);
     dl->AddLine({c.x-w,c.y},       {c.x+w,c.y},        col, 2.2f);
@@ -162,7 +163,7 @@ inline void ProjectionIcon(ImDrawList* dl, ImVec2 c, float r) {
 
 // Sun glyph — the light / dark UI theme toggle.
 inline void ThemeIcon(ImDrawList* dl, ImVec2 c, float r) {
-    ImU32 col = IM_COL32(250,214,96,235);
+    ImU32 col = UiTheme::light()?IM_COL32(145,100,14,235):IM_COL32(250,214,96,235);
     dl->AddCircleFilled(c, r*.5f, col);
     for (int i = 0; i < 8; ++i) {
         float a = i * 3.14159265f / 4.f;
@@ -178,11 +179,10 @@ inline bool ToggleIconButton(const char* id, bool* toggled, float sz, DrawFn dra
     if (clicked) *toggled = !*toggled;
     bool hov = ImGui::IsItemHovered();
     ImDrawList* dl = ImGui::GetWindowDrawList();
-    ImU32 bg = *toggled
-        ? (hov ? IM_COL32(92,152,228,238) : IM_COL32(68,128,202,212))
-        : (hov ? IM_COL32(78,78,98,212)   : IM_COL32(52,52,68,172));
-    dl->AddRectFilled(p, {p.x+sz,p.y+sz}, bg, 3.f);
-    dl->AddRect(p, {p.x+sz,p.y+sz}, IM_COL32(112,122,152,165), 3.f, 0, .8f);
+    const auto theme=UiTheme::current();
+    ImU32 bg=UiTheme::u32(*toggled?(hov?theme.tintHover:theme.tint):(hov?theme.hover:ImVec4(0,0,0,0)));
+    dl->AddRectFilled(p,{p.x+sz,p.y+sz},bg,6.f);
+    if(*toggled)dl->AddRectFilled({p.x+sz*.32f,p.y+sz-3.f},{p.x+sz*.68f,p.y+sz-1.f},UiTheme::u32(theme.accent),1.f);
     float pad = sz * .18f;
     drawFn(dl, {p.x+sz*.5f, p.y+sz*.5f}, sz*.5f - pad);
     return clicked;

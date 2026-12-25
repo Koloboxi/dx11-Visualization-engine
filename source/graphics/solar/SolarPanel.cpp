@@ -1,3 +1,4 @@
+#include "../gui/UiTheme.h"
 #include "SolarPanel.h"
 #include "Renderer.h"
 #include <chrono>
@@ -498,7 +499,7 @@ class SolarPanel final : public Panel {
         ImGui::SameLine();
         if(ImGui::Button(speed==1?"LIVE":"Now")) {speed=1;ut=utcNow();}
         ImGui::SameLine(); ImGui::SetNextItemWidth(116);
-        ImGui::Combo("##rate",&speed,"Paused\0Real time\0+1 min / s\0+1 hour / s\0+1 day / s\0+30 days / s\0-1 day / s\0");
+        UiTheme::combo("##rate",&speed,"Paused\0Real time\0+1 min / s\0+1 hour / s\0+1 day / s\0+30 days / s\0-1 day / s\0");
         ImGui::SameLine();
         if(ImGui::Button("Set UTC")) ImGui::OpenPopup("Edit UTC");
         if(ImGui::BeginPopup("Edit UTC")) {
@@ -527,7 +528,7 @@ class SolarPanel final : public Panel {
         if(!compact) ImGui::SameLine();
         ImGui::BeginDisabled(progress>0);
         ImGui::SetNextItemWidth(165);
-        if(ImGui::BeginCombo("##focus",sys->bodies[focus].name.c_str())) {
+        if(UiTheme::beginCombo("##focus",sys->bodies[focus].name.c_str())) {
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##find","Find a body",search,sizeof(search));
             for(int i=0;i<int(sys->bodies.size());++i) {
@@ -560,7 +561,7 @@ class SolarPanel final : public Panel {
             ImGui::TextDisabled("Moon markers without a radius are symbolic.");
             ImGui::EndPopup();
         }
-        if(ImGui::GetContentRegionAvail().x>0 && ImGui::GetWindowWidth()> (compact?665:1050))ImGui::SameLine();
+        if(ImGui::GetContentRegionAvail().x>0 && ImGui::GetWindowWidth()> (compact?820:1350))ImGui::SameLine();
         if(ImGui::Checkbox("Enlarge",&enlarge)){
             if(!progress){
                 trackSite=false;focus=Sun;reset();
@@ -704,9 +705,12 @@ public:
             ImGui::End();
             return;
         }
-        compact=ImGui::GetIO().DisplaySize.x<805;
+        compact=ImGui::GetIO().DisplaySize.x<980;
         float width=ImGui::GetIO().DisplaySize.x;
-        top=inset+(compact?(width>665?65:88):width>1050?40:65);
+        const auto& style=ImGui::GetStyle();
+        const float row=ImGui::GetFrameHeight()+style.ItemSpacing.y;
+        int lines=compact?(width>820?2:3):width>1350?1:2;
+        top=inset+lines*row+2*style.WindowPadding.y;
         double now=ImGui::GetTime();
         constexpr double rates[]={0,1,60,3600,86400,2592000,-86400};
         if(speed==1) ut=utcNow();
@@ -715,19 +719,29 @@ public:
         static const double minimum=Astronomy_MakeTime(1800,1,1,0,0,0).ut;
         static const double maximum=Astronomy_MakeTime(2200,12,31,23,59,59).ut;
         if(ut>maximum || ut<minimum) {ut=std::clamp(ut,minimum,maximum);speed=0;}
-        ImGui::PushStyleColor(ImGuiCol_WindowBg,IM_COL32(15,24,40,255));
-        ImGui::PushStyleColor(ImGuiCol_Text,white);
-        ImGui::PushStyleColor(ImGuiCol_TextDisabled,IM_COL32(165,182,206,255));
-        ImGui::PushStyleColor(ImGuiCol_PopupBg,IM_COL32(18,30,49,255));
-        ImGui::PushStyleColor(ImGuiCol_FrameBg,IM_COL32(36,52,75,255));
-        ImGui::PushStyleColor(ImGuiCol_Button,IM_COL32(40,76,108,255));
-        ImGui::PushStyleColor(ImGuiCol_TitleBg,IM_COL32(21,46,71,255));
-        ImGui::PushStyleColor(ImGuiCol_TitleBgActive,IM_COL32(32,71,101,255));
-        ImGui::PushStyleColor(ImGuiCol_CheckMark,cyan);
+        // Keep the astronomy canvas dark, but use the shared graphite controls.
+        const auto theme=UiTheme::palette(false);
+        ImGui::PushStyleColor(ImGuiCol_WindowBg,theme.base);
+        ImGui::PushStyleColor(ImGuiCol_ChildBg,theme.surface);
+        ImGui::PushStyleColor(ImGuiCol_Text,theme.text);
+        ImGui::PushStyleColor(ImGuiCol_TextDisabled,theme.muted);
+        ImGui::PushStyleColor(ImGuiCol_PopupBg,theme.raised);
+        ImGui::PushStyleColor(ImGuiCol_FrameBg,theme.field);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgHovered,theme.hover);
+        ImGui::PushStyleColor(ImGuiCol_FrameBgActive,theme.pressed);
+        ImGui::PushStyleColor(ImGuiCol_Button,theme.field);
+        ImGui::PushStyleColor(ImGuiCol_ButtonHovered,theme.hover);
+        ImGui::PushStyleColor(ImGuiCol_ButtonActive,theme.pressed);
+        ImGui::PushStyleColor(ImGuiCol_TitleBg,theme.surface);
+        ImGui::PushStyleColor(ImGuiCol_TitleBgActive,theme.raised);
+        ImGui::PushStyleColor(ImGuiCol_CheckMark,theme.accent);
+        ImGui::PushStyleColor(ImGuiCol_Header,theme.field);
+        ImGui::PushStyleColor(ImGuiCol_HeaderHovered,theme.hover);
+        ImGui::PushStyleColor(ImGuiCol_HeaderActive,theme.tintHover);
         clockBar(inset);
         observer();
         frame();
-        ImGui::PopStyleColor(9);
+        ImGui::PopStyleColor(17);
     }
 };
 }

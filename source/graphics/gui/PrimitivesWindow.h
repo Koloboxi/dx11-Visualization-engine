@@ -1,4 +1,5 @@
 #pragma once
+#include "UiTheme.h"
 #include "GuiIcons.h"
 #include "../graphics.h"
 #include "../scene/scene.h"
@@ -112,7 +113,7 @@ inline void DrawSceneManagementBody(Scene& scene, LuaUpdaterEditor& lua) {
     if (ImGui::Button("Clear"))
         ClearAndLoad(scene, lua, [&]{ scene.ClearScene(); scene.workspaceLabel = "3D scene"; });
 
-    if (ImGui::BeginCombo("Demo scenes", scene.workspaceLabel.c_str())) {
+    if (UiTheme::beginCombo("Demo scenes", scene.workspaceLabel.c_str())) {
         for (auto& mode : Scenarios()) {
             if (!mode.load) continue;
             bool selected = scene.workspaceLabel == mode.title;
@@ -131,7 +132,7 @@ inline void DrawSceneManagementBody(Scene& scene, LuaUpdaterEditor& lua) {
     const auto& saved = scene.GetSavedScenes();
     if (!saved.empty()) {
         if (s_savedSelIdx >= (int)saved.size()) s_savedSelIdx = 0;
-        if (ImGui::BeginCombo("Saved scenes", saved[s_savedSelIdx].c_str())) {
+        if (UiTheme::beginCombo("Saved scenes", saved[s_savedSelIdx].c_str())) {
             for (int i = 0; i < (int)saved.size(); ++i) {
                 bool isSel = (s_savedSelIdx == i);
                 if (ImGui::Selectable(saved[i].c_str(), isSel)) {
@@ -197,7 +198,7 @@ inline void DrawTreeBody(Scene& scene, LuaUpdaterEditor& lua,
     ImGui::SetNextWindowSize({380, 0}, ImGuiCond_Always);
     if (ImGui::BeginPopupModal("AddPrimitive", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
         static const char* types[] = { "Point","Line","Polygon","Sphere","Line3d","Arc3d","STL","Arrow3d" };
-        ImGui::Combo("Type", &s_add.type, types, IM_ARRAYSIZE(types));
+        UiTheme::combo("Type", &s_add.type, types, IM_ARRAYSIZE(types));
         ImGui::Separator();
         switch (s_add.type) {
         case 0: ImGui::InputFloat3("Position", s_add.pts[0]); break;

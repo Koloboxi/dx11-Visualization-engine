@@ -1,5 +1,6 @@
 #pragma once
 #include "../imgui/imgui.h"
+#include "UiTheme.h"
 #include "../scene/scene.h"
 #include "../../scripting/LuaUpdaterEditor.h"
 #include "../../SEM/SemSession.h"
@@ -125,8 +126,7 @@ inline Launch Draw(const std::vector<Scenario>& catalog, bool& light, float topI
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
         ImGuiWindowFlags_NoSavedSettings   | ImGuiWindowFlags_NoDocking;
 
-    const ImU32 bg = light ? IM_COL32(232, 234, 238, 255)
-                                      : IM_COL32(28, 30, 34, 255);
+    const ImU32 bg = ImGui::GetColorU32(UiTheme::palette(light).base);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,   0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
@@ -150,10 +150,11 @@ inline Launch Draw(const std::vector<Scenario>& catalog, bool& light, float topI
                 if (groups[i].stem == keepStem) { selStem = i; break; }
     };
 
-    const float btnSz = 170.f;
-    const float listW = 260.f;
-    const float listH = 360.f;
-    const float gap   = 28.f;
+    const float available=ImGui::GetContentRegionAvail().x;
+    const float gap=14.f;
+    const float btnSz=std::clamp(available*.30f,124.f,224.f);
+    const float listW=std::clamp((available-btnSz-2*gap)*.5f,120.f,290.f);
+    const float listH=std::min(440.f,std::max(180.f,ImGui::GetContentRegionAvail().y-90.f));
 
     // Center a horizontal row of columns (given widths) in the window; returns
     // each column's top-left, all sharing the vertical band of height rowH.
@@ -168,37 +169,21 @@ inline Launch Draw(const std::vector<Scenario>& catalog, bool& light, float topI
         for (float w : widths) { pos.push_back({x, yTop}); x += w + gap; }
         return pos;
     };
-    auto squareBtn = [&](const char* id, ImVec2 topLeft, float rowH) {
-        ImGui::SetCursorPos({topLeft.x, topLeft.y + (rowH - btnSz) * 0.5f});
-        return ImGui::Button(id, {btnSz, btnSz});
+    auto importCard = [&](ImVec2 topLeft, float rowH) {
+        const float h=112.f;
+        ImGui::SetCursorPos({topLeft.x,topLeft.y+(rowH-h)*.5f});
+        return UiTheme::workspaceCard("##import-csv3d","Import CSV3D","Browse for a new data file","+",{btnSz,h});
     };
 
     if (!browser) {
-        float width = std::min(640.f, ImGui::GetContentRegionAvail().x);
-        float left = (ImGui::GetWindowWidth() - width) / 2;
-        ImGui::SetCursorPos({left, std::max(16.f, (ImGui::GetWindowHeight() - 440.f) * .4f)});
-        ImGui::AlignTextToFramePadding();
-        ImGui::TextUnformatted("VIZ    /    NEW WORKSPACE");
-        ImGui::SameLine(left+width-115);
-        bool dark=!light;
-        if(ImGui::Checkbox("Dark theme",&dark))light=!dark;
-        ImGui::Spacing();
-        for (const auto& mode : catalog) {
-            ImGui::SetCursorPosX(left);
-            auto pos = ImGui::GetCursorScreenPos();
-            if (ImGui::Button((std::string("##") + mode.title).c_str(), {width, 50})) {
-                if (mode.sem) { browser = &mode; refresh(""); }
-                else launch.mode = &mode;
-            }
-            auto dl = ImGui::GetWindowDrawList();
-            dl->AddRectFilled(pos, {pos.x+4,pos.y+50}, IM_COL32(48,142,220,255));
-            dl->AddText({pos.x+16,pos.y+8}, ImGui::GetColorU32(ImGuiCol_Text), mode.title);
-            dl->AddText({pos.x+16,pos.y+27}, ImGui::GetColorU32(ImGuiCol_Text), mode.description);
+        if(int picked=UiTheme::workspaceGallery(catalog,light);picked>=0){
+            const auto& mode=catalog[size_t(picked)];
+            if(mode.sem){browser=&mode;refresh("");}else launch.mode=&mode;
         }
     } else {
-        if (ImGui::Button("< All workspaces")) browser = nullptr;
+        if (UiTheme::toolButton("< All workspaces")) browser = nullptr;
         ImGui::SameLine();
-        if (ImGui::Button("Empty SEM workspace")) launch.mode = browser;
+        if (UiTheme::primaryButton("Empty SEM workspace")) launch.mode = browser;
         const bool showSessions = (selStem >= 0 && selStem < (int)groups.size());
         std::vector<float> widths = { btnSz, listW };
         if (showSessions) widths.push_back(listW);
@@ -207,7 +192,7 @@ inline Launch Draw(const std::vector<Scenario>& catalog, bool& light, float topI
         // "Import CSV3D..." — same behaviour as the SEM window button; the SEM
         // window (shown once the workspace tab opens) drives any existing-session
         // choice modal.
-        if (squareBtn("Import\nCSV3D...", pos[0], listH)) {
+        if (importCard(pos[0],listH)) {
             std::string p = SEMWindow::BrowseCsv3dFile();
             if (!p.empty()) {
                 launch = {browser, p};

@@ -62,6 +62,19 @@ void testTabs() {
 }
 
 struct SandboxTest {
+    static void initialChrome(MathSandbox& s,auto& frame){
+        auto& io=ImGui::GetIO();auto click=[&](ImVec2 a,ImVec2 b){
+            io.AddMousePosEvent((a.x+b.x)*.5f,(a.y+b.y)*.5f);frame(s);
+            io.AddMouseButtonEvent(0,true);frame(s);io.AddMouseButtonEvent(0,false);frame(s);frame(s);
+        };
+        frame(s);frame(s);click(s.layoutMin,s.layoutMax);
+        assert(GImGui->OpenPopupStack.Size==1);auto* popup=GImGui->OpenPopupStack[0].Window;
+        float y=popup->DC.CursorStartPos.y+ImGui::GetTextLineHeight()*.5f+3*ImGui::GetTextLineHeightWithSpacing();
+        click({popup->DC.CursorStartPos.x+8,y-2},{popup->DC.CursorStartPos.x+40,y+2});
+        assert(s.layout==3);auto before=s.windows.size();click(s.newViewMin,s.newViewMax);assert(s.windows.size()==before+1);
+        // Keep the new window alive: switching Atlas must retain floating views.
+        frame(s);bool was=s.atlas.open;click(s.atlasButtonMin,s.atlasButtonMax);assert(s.atlas.open!=was&&s.windows.size()==before+1);
+    }
     static void checkDraw(const MathSandbox& s){
         auto* draw=ImGui::GetDrawData();
         assert(draw->Valid&&draw->CmdListsCount>0&&draw->TotalVtxCount>0);
@@ -656,7 +669,8 @@ struct SandboxTest {
         for(auto& [key,ob]:s.w.objects)s.nodes.insert(key);
         s.eraseSelection();
         assert(s.w.objects.empty()&&!s.arrow);
-        frame(s);io.AddMousePosEvent(630,334);frame(s);
+        frame(s);const auto insertPoint=ImVec2(s.views[0].canvasMin.x+.33f*(s.views[0].canvasMax.x-s.views[0].canvasMin.x),
+            s.views[0].canvasMin.y+.33f*(s.views[0].canvasMax.y-s.views[0].canvasMin.y));io.AddMousePosEvent(insertPoint.x,insertPoint.y);frame(s);
         io.AddKeyEvent(ImGuiMod_Shift,true);io.AddKeyEvent(ImGuiKey_A,true);frame(s);
         io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Shift,false);frame(s);frame(s);
         assert(GImGui->OpenPopupStack.Size==1);
@@ -665,7 +679,9 @@ struct SandboxTest {
         frame(s);frame(s);
         assert(GImGui->OpenPopupStack.Size==2);
         popup=GImGui->OpenPopupStack[1].Window;
-        click(popup->Pos.x+28,popup->Pos.y+14+4*17);frame(s);frame(s);
+        // Position the pointer on the fifth real menu row (Free group), not
+        // on a pixel offset tied to the old default font/spacing.
+        click(popup->DC.CursorStartPos.x+20,popup->DC.CursorStartPos.y+ImGui::GetTextLineHeight()*.5f+4*ImGui::GetTextLineHeightWithSpacing());frame(s);frame(s);
         assert(GImGui->OpenPopupStack.Size==1&&s.family==12);
         popup=GImGui->OpenPopupStack[0].Window;
         click(popup->Pos.x+30,popup->Pos.y+popup->Size.y-17);frame(s);
@@ -694,9 +710,9 @@ struct SandboxTest {
         io.AddKeyEvent(ImGuiKey_LeftCtrl,true);io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(s);
         assert(std::abs(s.w.objects.at(2).x-.75f)<.001f);
         io.AddKeyEvent(ImGuiMod_Alt,true);io.AddKeyEvent(ImGuiKey_LeftAlt,true);frame(s);
-        assert(std::abs((s.w.objects.at(2).x-s.w.objects.at(1).x)*1068-160)<2);
+        assert(std::abs((s.w.objects.at(2).x-s.w.objects.at(1).x)*(s.views[0].canvasMax.x-s.views[0].canvasMin.x)-160)<2);
         io.AddMouseWheelEvent(0,1);frame(s);
-        assert(std::abs((s.w.objects.at(2).x-s.w.objects.at(1).x)*1068-180)<2);
+        assert(std::abs((s.w.objects.at(2).x-s.w.objects.at(1).x)*(s.views[0].canvasMax.x-s.views[0].canvasMin.x)-180)<2);
         io.AddMouseWheelEvent(0,-1);frame(s);
         io.AddKeyEvent(ImGuiKey_LeftCtrl,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
         s.w.objects.at(2).x=.75f;
@@ -711,7 +727,7 @@ struct SandboxTest {
         frame(s);
         io.AddKeyEvent(ImGuiMod_Alt,false);io.AddKeyEvent(ImGuiKey_LeftAlt,false);frame(s);
         auto& a=s.w.objects.at(1);auto& b=s.w.objects.at(2);
-        assert(std::abs(a.y-b.y)<.001f&&std::abs((b.x-a.x)*1068-160)<2);
+        assert(std::abs(a.y-b.y)<.001f&&std::abs((b.x-a.x)*(s.views[0].canvasMax.x-s.views[0].canvasMin.x)-160)<2);
         io.AddKeyEvent(ImGuiKey_Delete,true);frame(s);
         io.AddKeyEvent(ImGuiKey_Delete,false);frame(s);
         assert(s.w.objects.size()==1&&s.w.arrows.empty());
@@ -946,7 +962,7 @@ struct SandboxTest {
 };
 
 int main() {
-    ImGui::CreateContext();
+    ImGui::CreateContext();UiTheme::apply(false);
     auto& io=ImGui::GetIO();
     io.IniFilename=nullptr;
     io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;
@@ -974,27 +990,7 @@ int main() {
         SandboxTest::checkDraw(s);
         return ImGui::GetDrawData()->TotalVtxCount;
     };
-    frame(first);
-    int baseline=frame(first);
-    auto click=[&](float x,float y) {
-        io.AddMousePosEvent(x,y);
-        frame(first);
-        io.AddMouseButtonEvent(0,true);
-        frame(first);
-        io.AddMouseButtonEvent(0,false);
-        frame(first);
-    };
-    click(380,45); // layout menu
-    frame(first);
-    click(330,120); // Four views
-    int count=frame(first);
-    assert(count>baseline);
-    baseline=frame(first);
-    click(470,45);
-    count=frame(first);
-    assert(count>baseline);
-    click(550,45);
-    frame(first);
+    SandboxTest::initialChrome(first,frame);
     SandboxTest::run(first,frame);
     frame(second);SandboxTest::editing(second,frame);
     MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);

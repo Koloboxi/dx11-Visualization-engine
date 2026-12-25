@@ -445,3 +445,17 @@ projections follow the corresponding factor rows. The view option is
 independent per ribbon view, is saved in scene JSON, and the original flat
 mode remains the default. Abstract products with explicit factors show
 schematic factor rows, not invented finite witnesses.
+
+### Workspace interface
+
+The shared `UiTheme` design system now styles the document strip, launcher,
+menu/dropdown fields, buttons, popup/dialog surfaces, property tables and
+workspace panels in both graphite and light themes. The document strip uses
+an accent indicator rather than saturated tab backgrounds; duplicate document
+names keep their explicit IDs. Math sandbox has a quiet command bar with a
+separate Atlas step row, responsive catalogue/outline, rounded evidence rows,
+segmented proof reading and product/view toggles. All controls retain native
+ImGui input and keyboard behavior. Scientific scene and ribbon colors remain
+separate from the application chrome. The workspace gallery, chevron combos,
+light/dark contrast, theme switching and actual mouse clicks have portable
+regression coverage.

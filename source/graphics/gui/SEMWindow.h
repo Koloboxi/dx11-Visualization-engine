@@ -1,4 +1,5 @@
 #pragma once
+#include "UiTheme.h"
 #include "../imgui/imgui.h"
 #include "../scene/scene.h"
 #include "../../SEM/SemSession.h"
@@ -111,7 +112,7 @@ inline void DrawImportSessionModal(Scene& scene) {
     const int newIdx = (int)ic.sessions.size();
     std::string preview = (ic.sel >= 0 && ic.sel < newIdx)
                               ? base(ic.sessions[ic.sel]) : std::string("[New session]");
-    if (ImGui::BeginCombo("State", preview.c_str())) {
+    if (UiTheme::beginCombo("State", preview.c_str())) {
         for (int i = 0; i < newIdx; ++i)
             if (ImGui::Selectable(base(ic.sessions[i]).c_str(), ic.sel == i)) ic.sel = i;
         if (ImGui::Selectable("[New session]", ic.sel == newIdx)) ic.sel = newIdx;
@@ -677,7 +678,7 @@ inline void DrawPartingSketchControls(Scene& scene, SemSessionNS::SemSession& S)
     static const char* kPlanes[] = { "XZ - front (along X, up Z)", "YZ - side (along Y, up Z)",
                                      "XY - top (along X, up Y)" };
     int plane = S.sketchPlane;
-    if (ImGui::Combo("Sketch plane", &plane, kPlanes, 3)) S.SetSketchPlane(scene, plane);
+    if (UiTheme::combo("Sketch plane", &plane, kPlanes, 3)) S.SetSketchPlane(scene, plane);
     ImGui::SetItemTooltip("The view the parting line is drawn in. Up in it is the draw direction\n"
                           "of the + half; the line is swept straight across the view, along the\n"
                           "plane's normal, into the parting surface. Changing it clears the line.");
@@ -915,7 +916,7 @@ inline void DrawBodyTaperSection(Scene& scene, SemSessionNS::SemSession& S) {
                               "instead of rounding off at the cut. On by default: Split builds it\n"
                               "straight down, Apply taper rebuilds it at the draft angle.");
         ImGui::BeginDisabled(!S.skirtEnabled);
-        ImGui::Combo("Skirt method", &S.skirtMethod, "Columns\0Cone envelope\0");
+        UiTheme::combo("Skirt method", &S.skirtMethod, "Columns\0Cone envelope\0");
         if (S.skirtMethod == SEM_SKIRT_CONES) {
             ImGui::Checkbox("2D thermal contours", &S.skirtThermal);
             ImGui::SetItemTooltip("Sample interior vertices along contours of a 2D harmonic field.\n"
@@ -1095,7 +1096,7 @@ inline float DrawTopStripProgress(bool draw) {
 inline void DrawOffsetSpacing(SemSessionNS::SemSession& S, bool& changed, bool& released) {
     using namespace SemSessionNS;
     const char* modes = "Even spacing\0Custom gaps\0";
-    changed |= ImGui::Combo("Spacing", &S.offsetMode, modes);
+    changed |= UiTheme::combo("Spacing", &S.offsetMode, modes);
 
     if (S.offsetMode == OFFSET_EVEN) {
         ImGui::DragFloat("First gap", &S.firstGap, 0.05f, -1000.0f, 1000.0f, "%.3f");

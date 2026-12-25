@@ -21,4 +21,4 @@ struct SandboxTest {
         std::cout<<seen<<" tensor Atlas cards via actual UI, all examples, roundtrips and input rebuild undo/redo passed\n";
     }
 };
-int main(){ImGui::CreateContext();auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;MathNotation::fonts();unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);MathSandbox s;SandboxTest::run(s);ImGui::DestroyContext();}
+int main(){ImGui::CreateContext();UiTheme::apply(false);auto& io=ImGui::GetIO();io.IniFilename=nullptr;io.DisplaySize={1680,1000};io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;MathNotation::fonts();unsigned char* pixels;int width,height;io.Fonts->GetTexDataAsRGBA32(&pixels,&width,&height);MathSandbox s;SandboxTest::run(s);ImGui::DestroyContext();}

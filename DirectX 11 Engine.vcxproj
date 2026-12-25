@@ -260,6 +260,7 @@
     <ClInclude Include="source\graphics\gui\ConsoleWindow.h" />
     <ClInclude Include="source\graphics\gui\DockHost.h" />
     <ClInclude Include="source\graphics\gui\GuiIcons.h" />
+    <ClInclude Include="source\graphics\gui\UiTheme.h" />
     <ClInclude Include="source\graphics\gui\LuaGlobalsWindow.h" />
     <ClInclude Include="source\graphics\gui\MainMenuWindow.h" />
     <ClInclude Include="source\graphics\Algebra.h" />

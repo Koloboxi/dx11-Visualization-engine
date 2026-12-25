@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "../MathSceneIO.h"
+#include "UiTheme.h"
 #include "../AnalysisAtlas.h"
 #include "../FoundationAtlas.h"
 #include "../TensorAtlas.h"
@@ -69,6 +70,7 @@ struct MathDocument {
         int plotDrag=0,plotRotate=0;
         bool plotCaptured=false;
         std::map<int,std::array<float,4>> plotRects;
+        Point canvasMin{},canvasMax{}; // actual canvas geometry, not persisted
     };
     Algebra::Workspace w;
     CategoryDiagram::Records categories;
@@ -202,14 +204,14 @@ class MathSandbox final : public Panel, private MathDocument {
             if(!w.objects.contains(probeObject))probeObject=object;
             if(w.objects.contains(probeObject)){
                 auto display=[&](int i){return notation(i)+" ["+std::to_string(i)+"]";};
-                if(ImGui::BeginCombo("Carrier",display(probeObject).c_str())){
+                if(UiTheme::beginCombo("Carrier",display(probeObject).c_str())){
                     for(auto& [i,g]:w.objects)if(!hidden(i)&&ImGui::Selectable(display(i).c_str(),i==probeObject)){probeObject=i;probeIndex=0;probeWord.clear();}
                     ImGui::EndCombo();
                 }
                 const auto& g=w.objects.at(probeObject);std::optional<ElementProbes::Value> input;
                 if(!g.abstract()&&g.size()>0){
                     probeIndex=std::clamp(probeIndex,0,g.size()-1);
-                    if(ImGui::BeginCombo("Element",g.label(probeIndex).c_str())){
+                    if(UiTheme::beginCombo("Element",g.label(probeIndex).c_str())){
                         for(int i=0;i<g.size();i++)if(ImGui::Selectable(g.label(i).c_str(),i==probeIndex))probeIndex=i;
                         ImGui::EndCombo();
                     }input=ElementProbes::discrete(w,probeObject,{probeIndex});
@@ -333,6 +335,7 @@ class MathSandbox final : public Panel, private MathDocument {
     int pendingGroupChoice=0;
     Point groupChoiceMin{},groupChoiceMax{},groupOptionMin{},groupOptionMax{};
     Point tensorInputMin{},tensorInputMax{},tensorRebuildMin{},tensorRebuildMax{};
+    Point layoutMin{},layoutMax{},newViewMin{},newViewMax{},atlasButtonMin{},atlasButtonMax{};
     int pendingOrder=6,pendingDivisor=3;
     bool adjustableFiniteExample()const{
         if(!atlas.open||!atlas.card().example||!bindings.empty()||atlas.card().model=="action")return false;
@@ -378,7 +381,7 @@ class MathSandbox final : public Panel, private MathDocument {
     void exampleInputs(){
         if(!atlas.open||!atlas.card().example)return;
         toolbarSameLine(135);
-        bool showInputs=ImGui::Button("Example inputs");
+        bool showInputs=UiTheme::toolButton("Example inputs");
         tensorInputMin=ImGui::GetItemRectMin();tensorInputMax=ImGui::GetItemRectMax();
         if(showInputs){
             pendingAnalysis=analysisInputs;pendingTensor=tensorInputs;pendingGroupChoice=groupExampleChoice;
@@ -404,9 +407,9 @@ class MathSandbox final : public Panel, private MathDocument {
                 adjust("Second value / shift",p.other,-10,10);
                 const auto& id=atlas.card().id;
                 if(id.starts_with("A.3.")||id=="A.4.6")
-                    ImGui::Combo("Function family",&p.family,"Quadratic\0Sine\0Cubic\0");
+                    UiTheme::combo("Function family",&p.family,"Quadratic\0Sine\0Cubic\0");
                 else if(id.starts_with("A.2.")||id=="A.4.3")
-                    ImGui::Combo("Sequence family",&p.family,"1/(n+1)\01/(n+1)^2\0(1/2)^n\0");
+                    UiTheme::combo("Sequence family",&p.family,"1/(n+1)\01/(n+1)^2\0(1/2)^n\0");
                 if(id=="A.2.5"||id=="A.2.6"||id=="A.2.7"){
                     if(id!="A.2.7")ImGui::SliderInt("Index stride",&p.stride,1,8);
                     ImGui::SliderInt("Index offset",&p.offset,0,8);
@@ -428,7 +431,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 }else{
                     if(TensorAtlas::integerBasis(id))ImGui::Checkbox("Free integer modules (Z)",&p.integral);else p.integral=false;
                     ImGui::BeginDisabled(p.integral);int prime=p.prime==2?0:1;
-                    if(ImGui::Combo("Prime field",&prime,"F2\0F3\0"))p.prime=prime+2;
+                    if(UiTheme::combo("Prime field",&prime,"F2\0F3\0"))p.prime=prime+2;
                     ImGui::EndDisabled();
                     if(TensorAtlas::tensorInput(id))ImGui::SliderInt("First module rank",&p.rank,1,2);
                     if(TensorAtlas::secondRank(id))ImGui::SliderInt("Second module rank",&p.otherRank,1,2);
@@ -446,7 +449,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 if(!options.empty()){
                     pendingGroupChoice=std::clamp(pendingGroupChoice,0,int(options.size())-1);
                     ImGui::SetNextItemWidth(std::max(80.f,ImGui::GetContentRegionAvail().x-55.f));
-                    if(ImGui::BeginCombo("Case",options[pendingGroupChoice].c_str())){
+                    if(UiTheme::beginCombo("Case",options[pendingGroupChoice].c_str())){
                         for(int i=0;i<int(options.size());i++){
                             if(ImGui::Selectable(options[i].c_str(),i==pendingGroupChoice))pendingGroupChoice=i;
                             if(i==1){groupOptionMin=ImGui::GetItemRectMin();groupOptionMax=ImGui::GetItemRectMax();}
@@ -467,7 +470,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 if(needsDivisor){
                     auto allowed=[&](int m){return pendingOrder%m==0&&(preset!="split"||std::gcd(m,pendingOrder/m)==1);};
                     if(!allowed(pendingDivisor)||pendingDivisor>pendingOrder)pendingDivisor=1;
-                    if(ImGui::BeginCombo(preset=="subgroup"?"Subgroup order":"Target order",std::to_string(pendingDivisor).c_str())){
+                    if(UiTheme::beginCombo(preset=="subgroup"?"Subgroup order":"Target order",std::to_string(pendingDivisor).c_str())){
                         for(int m=1;m<=pendingOrder;m++)if(allowed(m)&&ImGui::Selectable(std::to_string(m).c_str(),m==pendingDivisor))pendingDivisor=m;
                         ImGui::EndCombo();
                     }
@@ -638,7 +641,7 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             ImGui::EndDisabled();ImGui::EndPopup();return;
         }
-        if(family==3)ImGui::Combo("Structure",&abstractForm,"Object\0Set\0Group\0Ring\0Module\0");
+        if(family==3)UiTheme::combo("Structure",&abstractForm,"Object\0Set\0Group\0Ring\0Module\0");
         if(family==13||family==14){
             int lo=family==13?2:3;
             degree=std::clamp(degree,lo,4);
@@ -649,7 +652,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(!countable)ImGui::SliderInt("Rank",&rank,1,12,"%d",ImGuiSliderFlags_AlwaysClamp);
         }
         static const int primes[]={2,3,5,7,11,13,17,19,23};
-        if(family==18)ImGui::Combo("p",&prime,"2\0""3\0""5\0""7\0""11\0""13\0""17\0""19\0""23\0");
+        if(family==18)UiTheme::combo("p",&prime,"2\0""3\0""5\0""7\0""11\0""13\0""17\0""19\0""23\0");
         if(family!=3&&family<7){
             int lo=family==1?3:family==2||family==5?2:1;
             int hi=family==1?12:family==2?6:24;
@@ -659,11 +662,11 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(family==2)ImGui::SliderInt("Rank / m",&m,2,6,"m = %d",ImGuiSliderFlags_AlwaysClamp);
         if(family==6){
-            ImGui::Combo("Action",&action,"Z/r: a x\0Z/r x Z/r: first\0Z/r x Z/r: second\0");
+            UiTheme::combo("Action",&action,"Z/r: a x\0Z/r x Z/r: first\0Z/r x Z/r: second\0");
             modulus=std::clamp(modulus,1,24/std::max(n,1));
             ImGui::SliderInt("Factor",&modulus,1,24/n);
             ImGui::Text("r = %d    (multiple of |M|)",n*modulus);
-            if(!action&&ImGui::BeginCombo("Ring",("Z/"+std::to_string(n*modulus)).c_str())){
+            if(!action&&UiTheme::beginCombo("Ring",("Z/"+std::to_string(n*modulus)).c_str())){
                 for(auto& [key,base]:w.objects)if(Categorical::residue(base)&&base.n%n==0)
                     if(ImGui::Selectable(name(key).c_str()))modulus=base.n/n;
                 ImGui::EndCombo();
@@ -672,7 +675,7 @@ class MathSandbox final : public Panel, private MathDocument {
         static const char* bases[]={"Z","Q","R","C","N"};
         if(family>=7&&family<=11){
             if(family!=7&&baseKind==4)baseKind=0;
-            ImGui::Combo("Base",&baseKind,bases,family==7?5:4);
+            UiTheme::combo("Base",&baseKind,bases,family==7?5:4);
             if(family==7&&baseKind!=3)ImGui::SliderInt("Coordinates",&numericalRank,1,26);
         }
         if(ImGui::Button("+ Add object",{-1,0})){
@@ -798,7 +801,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::SeparatorText("Polynomial calculator");
             ImGui::TextDisabled("Integer coefficients, low first");
             ImGui::SetNextItemWidth(-1);
-            ImGui::Combo("##operation",&p.op,"P + Q\0P * Q\0P(x)\0");
+            UiTheme::combo("##operation",&p.op,"P + Q\0P * Q\0P(x)\0");
             ImGui::SliderInt4("P",p.a,-9,9,"%d",ImGuiSliderFlags_AlwaysClamp);
             if(p.op==2)ImGui::SliderInt("x",&p.x,-10,10,"%d",ImGuiSliderFlags_AlwaysClamp);
             else ImGui::SliderInt4("Q",p.b,-9,9,"%d",ImGuiSliderFlags_AlwaysClamp);
@@ -868,7 +871,7 @@ class MathSandbox final : public Panel, private MathDocument {
             for(int x:options[i])text+=(text.size()>1?", ":"")+g.label(x);
             return text+"}";
         };
-        if(ImGui::BeginCombo("##sub",label(subIndex).c_str())){
+        if(UiTheme::beginCombo("##sub",label(subIndex).c_str())){
             for(int j=0;j<int(options.size());++j)
                 if(ImGui::Selectable(label(j).c_str(),subIndex==j))subIndex=j;
             ImGui::EndCombo();
@@ -887,7 +890,7 @@ class MathSandbox final : public Panel, private MathDocument {
     void objectMenu(const char* label,int& value) {
         ImGui::TextUnformatted("Target");
         ImGui::SetNextItemWidth(-1);
-        if(ImGui::BeginCombo(label,name(value).c_str())) {
+        if(UiTheme::beginCombo(label,name(value).c_str())) {
             for(auto& [i,h]:w.objects) if(!hidden(i)&&ImGui::Selectable((name(i)+"##"+id(i)).c_str(),i==value)) value=i;
             ImGui::EndCombo();
         }
@@ -980,7 +983,7 @@ class MathSandbox final : public Panel, private MathDocument {
         source.pop_back();(forward?undoTables:redoTables).push_back(std::move(batch));return true;
     }
     void tableTools(){
-        if(ImGui::Button("Table edits"))ImGui::OpenPopup("table-history");
+        if(UiTheme::toolButton("Table edits"))ImGui::OpenPopup("table-history");
         if(!ImGui::BeginPopup("table-history"))return;
         ImGui::TextDisabled("Finite map tables only (not the whole document).");
         for(bool redo:{false,true}){
@@ -1044,7 +1047,7 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         ImGui::BeginDisabled(editing!=0);
         ImGui::SetNextItemWidth(-1);
-        ImGui::Combo("##mapKind",&mapKind,"Group homomorphism\0Function\0Ring homomorphism (1)\0Module homomorphism\0Formal arrow\0");
+        UiTheme::combo("##mapKind",&mapKind,"Group homomorphism\0Function\0Ring homomorphism (1)\0Module homomorphism\0Formal arrow\0");
         ImGui::EndDisabled();
         Morph type=Morph(mapKind);
         bool fn=type==Morph::Function,formal=type==Morph::Formal;
@@ -1185,7 +1188,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
             }else if(!dst.abstract()){
                 auto& value=columns[i][0];
-                if(ImGui::BeginCombo("##value",dst.label(value).c_str())){
+                if(UiTheme::beginCombo("##value",dst.label(value).c_str())){
                     for(int j=0;j<dst.size();++j)
                         if(ImGui::Selectable(dst.label(j).c_str(),value==j))value=j;
                     ImGui::EndCombo();
@@ -1213,7 +1216,7 @@ class MathSandbox final : public Panel, private MathDocument {
             valid=Algebra::validMap(g,dst,values,type);
             if(!fn){
                 ImGui::SetNextItemWidth(-1);
-                if(ImGui::BeginCombo("##solutions",("Valid choices ("+std::to_string(maps.size())+")").c_str())){
+                if(UiTheme::beginCombo("##solutions",("Valid choices ("+std::to_string(maps.size())+")").c_str())){
                     for(auto& f:maps){
                         Str label;
                         for(int j:gen)label+=g.label(j)+" -> "+dst.label(f[j])+"   ";
@@ -1451,14 +1454,14 @@ class MathSandbox final : public Panel, private MathDocument {
         float width=ImGui::GetContentRegionAvail().x;
         auto dl=ImGui::GetWindowDrawList();
         float a=MathNotation::label(nullptr,{},18,ink,left),b=MathNotation::label(nullptr,{},15,muted,right);
-        bool wrap=a+b+14>width;
-        bool pressed=ImGui::Selectable(key.c_str(),selected,0,{0,wrap?43.f:24.f});
+        bool wrap=a+b+22>width;
+        bool pressed=UiTheme::navRow(key.c_str(),selected,{0,wrap?43.f:26.f});
         auto write=[&](float x,float y,float max,float nominal,float w,Color color,const Str& tex){
             float scale=std::clamp(max/std::max(w,1.f),.1f,1.f);
             MathNotation::label(dl,{x+w*scale/2,y},nominal*scale,color,tex);
         };
-        write(p.x+3,p.y+12,width-6,18,a,ImGui::GetColorU32(ImGuiCol_Text),left);
-        write(p.x+(wrap?7:a+10),p.y+(wrap?33:12),width-(wrap?10:a+12),15,b,
+        write(p.x+9,p.y+13,width-12,18,a,ImGui::GetColorU32(ImGuiCol_Text),left);
+        write(p.x+(wrap?10:a+15),p.y+(wrap?34:13),width-(wrap?14:a+17),15,b,
             ImGui::GetStyleColorVec4(ImGuiCol_Text).x>.5f?IM_COL32(165,177,194,255):IM_COL32(87,96,109,255),right);
         return pressed;
     }
@@ -1474,7 +1477,7 @@ class MathSandbox final : public Panel, private MathDocument {
         select(w.objects.contains(object)?object:w.objects.begin()->first);
     }
     void tree() {
-        ImGui::SeparatorText("Construction");
+        UiTheme::section("CONSTRUCTION");
 
         int removeObject=0, removeArrow=0;
         auto branch=[&](auto&& self,int parent)->void{
@@ -1529,7 +1532,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::SeparatorText("Operation");
             auto operand = [&](const char* label,int& x) {
                 ImGui::SetNextItemWidth(82);
-                if (ImGui::BeginCombo(label,g.label(x).c_str())) {
+                if (UiTheme::beginCombo(label,g.label(x).c_str())) {
                     for (int i=0;i<g.size();++i)
                         if (ImGui::Selectable(g.label(i).c_str(),i==x)) { x=i; start=ImGui::GetTime(); }
                     ImGui::EndCombo();
@@ -1541,7 +1544,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if (ImGui::Button("Swap")) { std::swap(g.a,g.b); start=ImGui::GetTime(); }
             ImGui::TreePop();
         }
-        ImGui::SeparatorText("Maps");
+        UiTheme::section("MAPS");
         links(g);
         inspect();
         rulePreview();
@@ -2269,7 +2272,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::BeginDisabled(f.path.empty()||latticeEnds(edgeMenu).has_value());
                 ImGui::SetNextItemWidth(155);
                 int type=flags==Iso?4:flags;
-                if(ImGui::Combo("Property",&type,"Unspecified\0Mono\0Epi\0Mono + epi\0Iso\0")){
+                if(UiTheme::combo("Property",&type,"Unspecified\0Mono\0Epi\0Mono + epi\0Iso\0")){
                     properties[edgeMenu]=type==4?Iso:type;
                     for(auto& [key,e]:ends)if(w.arrows.contains(key))nameEnds(key);
                 }
@@ -2323,7 +2326,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::Button("Undo last") && !chain.empty()) chain.pop_back();
         ImGui::SameLine();
         ImGui::SetNextItemWidth(145);
-        if(ImGui::BeginCombo("##extend","Append map")) {
+        if(UiTheme::beginCombo("##extend","Append map")) {
             bool any=false;
             for(auto& [j,f]:w.arrows) if(f.type!=Morph::Function&&!f.image.empty() && (chain.empty() || w.arrows.at(chain.back()).to==f.from)) {
                 if(ImGui::Selectable(title(j).c_str())) {chain.push_back(j);arrangeChain();}
@@ -3361,13 +3364,13 @@ class MathSandbox final : public Panel, private MathDocument {
         return RibbonVisual::scope(w,object,arrow,nodes,edges,v.whole,v.expandInclusions,[&](int i){return hidden(i);});
     }
     bool ribbonTools(View& v,RibbonVisual::Slice& scope){
-        ImGui::Checkbox("Whole diagram",&v.whole);
+        UiTheme::toggleButton("Whole diagram",&v.whole);
         scope=ribbonSlice(v);
         if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
         ImGui::SetNextItemWidth(116);
-        ImGui::Combo("##ribbonProjection",&v.plotMode,"Bands\0Plot\0Hybrid\0");
+        UiTheme::combo("##ribbonProjection",&v.plotMode,"Bands\0Plot\0Hybrid\0");
         if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
-        ImGui::Checkbox("Stack products",&v.stackedProducts);
+        UiTheme::toggleButton("Stack products",&v.stackedProducts);
         if(ImGui::IsItemHovered())ImGui::SetTooltip("Product factor strips (Bands / Hybrid). A column is one actual tuple.");
         if(v.plotMode!=MapPlot::Bands){
             int id=arrow&&scope.arrows.contains(arrow)&&MapPlot::kind(w,arrow)!=MapPlot::Kind::None?arrow:0;
@@ -3380,7 +3383,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 auto& opt=v.plotOptions.try_emplace(id,MapPlot::defaults(w,id)).first->second;
                 if(ImGui::GetContentRegionAvail().x>85)ImGui::SameLine();
                 if(SpatialPlot::eligible(w,id)){
-                    ImGui::Checkbox("3D",&opt.space.enabled);
+                    UiTheme::toggleButton("3D",&opt.space.enabled);
                     if(ImGui::GetContentRegionAvail().x>85)ImGui::SameLine();
                 }
                 if(ImGui::Button("Plot range"))ImGui::OpenPopup("plot-range");
@@ -3403,7 +3406,7 @@ class MathSandbox final : public Panel, private MathDocument {
                         if(n+m>3)ImGui::TextDisabled("Three-coordinate projection; other inputs held fixed");
                         for(int j=0;j<3;j++){
                             ImGui::PushID(j);ImGui::SetNextItemWidth(150);
-                            if(ImGui::BeginCombo("Axis",SpatialPlot::axisName(opt.space.axes[j],n).c_str())){
+                            if(UiTheme::beginCombo("Axis",SpatialPlot::axisName(opt.space.axes[j],n).c_str())){
                                 for(int k=0;k<n+m;k++)if(ImGui::Selectable(SpatialPlot::axisName(k,n).c_str(),opt.space.axes[j]==k)){
                                     for(int u=0;u<3;u++)if(u!=j&&opt.space.axes[u]==k)opt.space.axes[u]=opt.space.axes[j];
                                     opt.space.axes[j]=k;
@@ -3444,7 +3447,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(!arrow&&f.relation==Relation::Inclusion&&(f.from==object||f.to==object))hasChain=true;
         if(!v.whole&&hasChain){
             if(ImGui::GetContentRegionAvail().x>110)ImGui::SameLine();
-            if(ImGui::Checkbox("Chain",&v.expandInclusions))scope=ribbonSlice(v);
+            if(UiTheme::toggleButton("Chain",&v.expandInclusions))scope=ribbonSlice(v);
         }
         if(!(analysisLab.arrow&&scope.arrows.contains(analysisLab.arrow)&&AnalysisLab::supports(w,analysisLab.arrow,analysisLab.mode))&&
            !v.whole&&scope.arrows.size()==1&&arrow&&scope.arrows.contains(arrow)&&
@@ -3801,7 +3804,7 @@ class MathSandbox final : public Panel, private MathDocument {
         return out;
     }
     void sceneTools(){
-        if(ImGui::Button("Scenes"))ImGui::OpenPopup("scene-documents");
+        if(UiTheme::toolButton("Scenes"))ImGui::OpenPopup("scene-documents");
         if(!ImGui::BeginPopup("scene-documents"))return;
         if(ImGui::InputTextWithHint("##sceneName","Scene name",&sceneName))overwriteScene=false;
         try{
@@ -3865,14 +3868,15 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     void pane(View& v) {
         v.plottedArrows=v.plottedPoints=v.realAxesDrawn=0;
+        v.canvasMin=v.canvasMax={};
         v.plotCaptured=false;v.plotRects.clear();if(!ImGui::IsMouseDown(2))v.plotDrag=0;if(!ImGui::IsMouseDown(1))v.plotRotate=0;
         ImGui::SetNextItemWidth(125);
-        ImGui::Combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
+        UiTheme::combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
         ImGui::SameLine();
         if(v.mode==Proof){
             for(auto mode:{StudyAtlas::Proof,StudyAtlas::Formulae,StudyAtlas::Lean}){
                 const char* text=mode==StudyAtlas::Proof?"Text":mode==StudyAtlas::Lean?"Lean 4":"Formula steps";
-                if(ImGui::RadioButton(text,v.reading==mode))v.reading=mode;
+                if(UiTheme::toolButton(text,v.reading==mode))v.reading=mode;
                 if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();
             }
             if(!atlas.open){
@@ -3902,7 +3906,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(v.mode!=Ribbons||v.binding!=arrow)v.binding=0;
         if(v.mode==Ribbons&&ribbonTools(v,scope))return;
         if(w.objects.empty()&&v.mode!=Diagram){ImGui::NewLine();return;}
-        if (ImGui::Button("Fit")) {
+        if (UiTheme::toolButton("Fit")) {
             int id=v.mode==Ribbons&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1?*scope.arrows.begin():0;
             if(id&&MapPlot::kind(w,id)!=MapPlot::Kind::None){
                 bool spatial=v.plotOptions.contains(id)?v.plotOptions.at(id).space.enabled:SpatialPlot::eligible(w,id);
@@ -3919,16 +3923,17 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(v.mode==Diagram&&w.objects.empty())ImGui::Dummy({1,20});
         if(v.mode==Diagram&&!w.objects.empty()) {
-            ImGui::Checkbox("Decorated",&v.decorated);
+            UiTheme::toggleButton("Decorated",&v.decorated);
 
             ImGui::SameLine();
-            if(ImGui::SmallButton("Chains"))ImGui::OpenPopup("Chain tools");
+            if(UiTheme::toolButton("Chains"))ImGui::OpenPopup("Chain tools");
             ImGui::SetNextWindowSize({410,370},ImGuiCond_Appearing);
             if(ImGui::BeginPopup("Chain tools")){chainInspector();ImGui::EndPopup();}
         }
-        if(v.mode==Table&&w.objects.at(object).ring()){ImGui::SameLine();ImGui::Checkbox("Multiply",&v.product);}
+        if(v.mode==Table&&w.objects.at(object).ring()){ImGui::SameLine();UiTheme::toggleButton("Multiply",&v.product);}
         Point size=ImGui::GetContentRegionAvail(), p=ImGui::GetCursorScreenPos();
         if (size.x<5 || size.y<5) return;
+        v.canvasMin=p;v.canvasMax={p.x+size.x,p.y+size.y};
         ImGui::InvisibleButton("canvas",size,ImGuiButtonFlags_MouseButtonLeft |
             ImGuiButtonFlags_MouseButtonRight | ImGuiButtonFlags_MouseButtonMiddle);
         auto& io=ImGui::GetIO();
@@ -4151,12 +4156,12 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::Begin(title.c_str(),&analysisOpen,ImGuiWindowFlags_NoSavedSettings|ImGuiWindowFlags_NoDocking)){
             auto& p=analysisLab;
             int mode=p.mode;
-            if(ImGui::Combo("Investigation",&mode,"Epsilon-delta\0Sequence tail\0Secant / tangent\0Riemann sums\0Open covers\0")){
+            if(UiTheme::combo("Investigation",&mode,"Epsilon-delta\0Sequence tail\0Secant / tangent\0Riemann sums\0Open covers\0")){
                 int k=AnalysisLab::supports(w,p.arrow,mode)?p.arrow:AnalysisLab::supports(w,arrow,mode)?arrow:0;
                 p=AnalysisLab::bind(w,k,mode);
             }
             Str selected=p.arrow&&w.arrows.contains(p.arrow)?edgeName(p.arrow)+" ["+std::to_string(p.arrow)+"]":"Choose a map";
-            if(ImGui::BeginCombo("Actual map",selected.c_str())){
+            if(UiTheme::beginCombo("Actual map",selected.c_str())){
                 for(auto& [k,f]:w.arrows)if(!hidden(f.from)&&!hidden(f.to)&&AnalysisLab::supports(w,k,p.mode)){
                     ImGui::PushID(k);
                     Str label=edgeName(k)+" : "+notation(f.from)+" -> "+notation(f.to)+" ["+std::to_string(k)+"]";
@@ -4199,7 +4204,7 @@ class MathSandbox final : public Panel, private MathDocument {
                     field("Closed interval right",p.right,-10000,10000);
                     if(p.mode==AnalysisLab::Riemann){
                         ImGui::SliderInt("Partition size",&p.count,1,128);
-                        ImGui::Combo("Sample rule",&p.rule,"Left\0Midpoint\0Right\0");
+                        UiTheme::combo("Sample rule",&p.rule,"Left\0Midpoint\0Right\0");
                     }else{
                         ImGui::SliderInt("Open intervals",&p.coverCount,1,24);
                         field("Open radius",p.coverRadius,.000001f,10000,.01f);
@@ -4292,7 +4297,10 @@ public:
         ImGui::Begin(suffix.c_str(),nullptr,ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoDocking |
             ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
         captureHistory();
-        ImGui::BeginChild("tree",{std::min(258.f, vp->WorkSize.x*.42f),0},true);
+        // Keep the navigation surface distinct and responsive. It is not a custom
+        // overlay: its entire content still scrolls and receives native input.
+        float sidebar=std::min(std::clamp(vp->WorkSize.x*.185f,242.f,318.f),vp->WorkSize.x*.42f);
+        ImGui::BeginChild("tree",{sidebar,0},true);
         if(atlas.open){
             synchronize();
             if(bindings.empty()&&atlas.editParameter())applyParameter();
@@ -4303,33 +4311,31 @@ public:
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginGroup();
-        ImGui::SetNextItemWidth(140);
-        ImGui::Combo("##split",&layout,"Single\0Side by side\0Stacked\0Four views\0");
-        ImGui::SameLine();
-        if (ImGui::Button("+ View window")) windows.emplace(++serial,View{Proof});
-        ImGui::SameLine();
+        // A quiet command bar with a separate atlas navigation row when needed.
+        // Wrapping uses measured available space rather than assuming a desktop width.
+        ImGui::SetNextItemWidth(134);
+        UiTheme::combo("##split",&layout,"Single\0Side by side\0Stacked\0Four views\0");
+        layoutMin=ImGui::GetItemRectMin();layoutMax=ImGui::GetItemRectMax();
+        toolbarSameLine(124);
+        if(UiTheme::toolButton("+ View window"))windows.emplace(++serial,View{Proof});
+        newViewMin=ImGui::GetItemRectMin();newViewMax=ImGui::GetItemRectMax();
+        toolbarSameLine(132);
         if(!atlas.available())ImGui::TextDisabled("Atlas data missing");
-        if(atlas.available()&&ImGui::Button(atlas.open?"My workspace":"Study Atlas")){
-            atlas.open=!atlas.open;
-            synchronize();
+        if(atlas.available()&&UiTheme::primaryButton(atlas.open?"My workspace":"Study Atlas")){
+            atlas.open=!atlas.open;synchronize();
         }
-        ImGui::SameLine();tableTools();
-        if(atlas.open){
-            toolbarSameLine(300);
-            atlas.navigate();
-            synchronize();
-            exampleInputs();
-        }
-        toolbarSameLine(135);sceneTools();
-        toolbarSameLine(105);
-        if(ImGui::Button("Categories"))categoryPanel.open=!categoryPanel.open;
-        toolbarSameLine(88);
-        if(ImGui::Button("Properties"))propertiesPanel.open=!propertiesPanel.open;
+        atlasButtonMin=ImGui::GetItemRectMin();atlasButtonMax=ImGui::GetItemRectMax();
+        toolbarSameLine(100);tableTools();
+        toolbarSameLine(70);sceneTools();
+        toolbarSameLine(100);
+        if(UiTheme::toolButton("Categories",categoryPanel.open))categoryPanel.open=!categoryPanel.open;
+        toolbarSameLine(100);
+        if(UiTheme::toolButton("Properties",propertiesPanel.open))propertiesPanel.open=!propertiesPanel.open;
         propertiesPanel.buttonMin=ImGui::GetItemRectMin();propertiesPanel.buttonMax=ImGui::GetItemRectMax();
-        toolbarSameLine(95);
-        if(ImGui::Button(("Probes ("+std::to_string(elementPins.size())+")").c_str()))probesOpen=!probesOpen;
-        toolbarSameLine(80);
-        if(ImGui::Button("Analysis")){
+        toolbarSameLine(100);
+        if(UiTheme::toolButton(("Probes ("+std::to_string(elementPins.size())+")").c_str(),probesOpen))probesOpen=!probesOpen;
+        toolbarSameLine(85);
+        if(UiTheme::toolButton("Analysis",analysisOpen)){
             analysisOpen=!analysisOpen;
             if(analysisOpen&&!analysisLab.arrow){
                 initializeAnalysisAtlas();
@@ -4338,7 +4344,13 @@ public:
             }
         }
         analysisButtonMin=ImGui::GetItemRectMin();analysisButtonMax=ImGui::GetItemRectMax();
-        toolbarSameLine(55);if(ImGui::Button("Help"))helpOpen=!helpOpen;
+        toolbarSameLine(55);if(UiTheme::toolButton("Help",helpOpen))helpOpen=!helpOpen;
+        if(atlas.open){
+            // A second row is deliberate: chapter/step controls should not
+            // compete visually with window and tool actions.
+            atlas.navigate();synchronize();exampleInputs();
+        }
+        ImGui::Separator();
         ElementProbes::prune(elementPins,w);refreshProbes();
         Point p=ImGui::GetCursorScreenPos(), size=ImGui::GetContentRegionAvail();
         bool cols=layout==1 || layout==3, rows=layout>=2;
@@ -4358,7 +4370,7 @@ public:
             ImGui::SetCursorScreenPos({p.x+(right?x+4:0),p.y+(bottom?y+4:0)});
             Point area{std::max(1.f,(right?size.x-x:x)-(cols?4:0)),
                        std::max(1.f,(bottom?size.y-y:y)-(rows?4:0))};
-            if (ImGui::BeginChild(i+1,area,false,ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
+            if (ImGui::BeginChild(i+1,area,true,ImGuiWindowFlags_NoScrollbar | ImGuiWindowFlags_NoScrollWithMouse))
                 pane(views[i]);
             ImGui::EndChild();
         }

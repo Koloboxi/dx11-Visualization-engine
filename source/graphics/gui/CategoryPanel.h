@@ -1,4 +1,5 @@
 #pragma once
+#include "UiTheme.h"
 #include "../CategoryDiagram.h"
 #include "../imgui/imgui.h"
 #include "../imgui/imgui_stdlib.h"
@@ -13,7 +14,7 @@ inline void setText(S& s){if(s.size()>256){size_t n=256;while(n&&(static_cast<un
 inline bool choose(const char* label,int& k,int count,auto name,bool unset=false,float width=-1){
     S current=k>=0&&k<count?name(k):"—";
     bool changed=false;ImGui::SetNextItemWidth(width);
-    if(ImGui::BeginCombo(label,current.c_str())){
+    if(UiTheme::beginCombo(label,current.c_str())){
         if(unset&&ImGui::Selectable("—",k<0)){k=-1;changed=true;}
         for(int i=0;i<count;i++){ImGui::PushID(i);auto title=name(i);if(ImGui::Selectable(title.c_str(),k==i)){changed=k!=i;k=i;}ImGui::PopID();}
         ImGui::EndCombo();
@@ -83,7 +84,7 @@ inline void draw(State& state,Records& records,Workspace& w,auto nodeName,auto a
     records.prune(w);
     auto resetMessage=[&](){state.message.clear();};
     ImGui::SeparatorText("Finite index categories");
-    ImGui::SetNextItemWidth(210);ImGui::Combo("Shape",&state.shape,shapes,IM_ARRAYSIZE(shapes));ImGui::SameLine();
+    ImGui::SetNextItemWidth(210);UiTheme::combo("Shape",&state.shape,shapes,IM_ARRAYSIZE(shapes));ImGui::SameLine();
     ImGui::BeginDisabled(records.categories.size()>=maxRecords);
     if(ImGui::Button("+ Category")){
         auto c=preset(state.shape);c.name="J_"+std::to_string(records.categories.size()+1);

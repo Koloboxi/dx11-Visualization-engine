@@ -16,7 +16,7 @@ for t in imgui imgui_draw imgui_tables imgui_widgets imgui_stdlib; do
     "$compiler" -std=c++20 -O1 -c "source/graphics/imgui/$t.cpp" -o "$build/$t.o"
     imgui+=("$build/$t.o")
 done
-for t in math_ui element_probes analysis_lab_ui property_ui real_ribbon foundation_atlas_ui tensor_atlas_ui chapter_iv_ui stacked_products; do
+for t in math_ui element_probes analysis_lab_ui property_ui real_ribbon foundation_atlas_ui tensor_atlas_ui chapter_iv_ui stacked_products ui_theme; do
     "$compiler" -std=c++20 -O0 "tests/$t.cpp" "${imgui[@]}" -o "$build/$t"
     "$build/$t"
 done
