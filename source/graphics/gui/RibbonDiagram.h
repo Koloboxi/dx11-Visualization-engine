@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include "../Algebra.h"
 #include "StudyVisual.h"
+#include "FreeCayley.h"
 #include <set>
 
 namespace RibbonVisual {
@@ -153,6 +154,10 @@ struct Strip {
     std::vector<Map> values;
     Map coordinates;
     std::vector<std::pair<float,int>> rows;
+    bool freeGraph=false,symbolicGraph=false,schematicGraph=false;
+    float graphWidth=0;
+    FreeCayley::Preview freePreview;
+    std::vector<bool> generatorPorts;
     float x=0,y=0,pitch=0,half=0;
     Position pos(int i)const{return positions.empty()?Position{at(i),y,1}:positions.at(i);}
     float at(int i)const{return x+pitch*(i-(int(cells.size())-1)*.5f);}
@@ -365,6 +370,55 @@ inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float widt
         }
     }
 }
+inline int wordAnchor(Strip& a,const FreeCayley::Anchor& anchor){
+    for(int k=0;k<int(a.values.size());k++)if(a.values[k]==anchor.word)return k;
+    a.values.push_back(anchor.word);a.cells.push_back(anchor.label);
+    a.positions.push_back({anchor.position.x,anchor.position.y,1});a.generatorPorts.push_back(anchor.generator);
+    return int(a.cells.size())-1;
+}
+inline int addVisibleWord(Strip& a,const Workspace& w,int id,const Map& word){
+    if(!a.freeGraph||a.symbolicGraph)return -1;
+    auto p=a.freePreview.locate(word);if(!p)return -1;
+    return wordAnchor(a,{word,*p,Algebra::element(w.objects.at(id),word),false});
+}
+inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int key,
+                    float width,float height,int selectedMap=0){
+    const auto& g=w.objects.at(key);auto opt=FreeCayley::overviewOptions(w,key);
+    opt.compact=true;
+    int rank=opt.names.empty()?g.rank:int(opt.names.size());
+    if(rank<1)return;
+    const int slots=(rank+2)/3+int(opt.continuation);
+    float chartWidth=width/slots;
+    opt.depth=std::min(chartWidth*c.z,height*c.z)<110?3:std::min(chartWidth*c.z,height*c.z)<250?4:5;
+    a.freeGraph=true;a.symbolicGraph=opt.symbolic;a.schematicGraph=opt.schematic;a.graphWidth=width;
+    a.half=height/2;a.pitch=std::clamp(chartWidth/3,10.f,54.f);
+    a.cells.clear();a.values.clear();a.positions.clear();a.samples.clear();a.generatorPorts.clear();
+    FreeCayley::Region region(c,a.x,a.y,width,height);
+    std::vector<ImVec2> ports;
+    float plotWidth=(width-10)/slots;
+    for(int k=0;k<rank;k++){
+        int block=k/3,dim=std::min(3,rank-block*3),j=k%3;
+        float center=(block-(slots-1)*.5f)*plotWidth;
+        float pitch=std::min(40.f,plotWidth/(dim+1));
+        ports.push_back({center+(j-(dim-1)*.5f)*pitch,height/2-10});
+    }
+    auto lo=region.at(-width/2,-height/2),hi=region.at(width/2,height/2);
+    c.dl->PushClipRect(lo,hi,true);
+    std::vector<std::optional<Map>> images;
+    if(g.freeWord&&w.arrows.contains(selectedMap)){
+        const auto& f=w.arrows.at(selectedMap);const auto& source=w.objects.at(f.from);
+        if(f.to==key&&source.freeWord&&f.type==Morph::Group){
+            for(int j=1;j<=source.rank;j++)images.push_back(w.evaluate(selectedMap,{j}));
+            if(std::any_of(images.begin(),images.end(),[](auto& x){return !x;}))images.clear();
+        }
+    }
+    FreeCayley::draw(region,view,g,id,-height/2+10,height/2-25,ports,
+                    std::min(8.f,a.pitch*.28f),images.empty()?nullptr:&images,&a.freePreview,opt);
+    c.dl->PopClipRect();
+    a.freePreview.translate(a.x,a.y);
+    for(auto& anchor:a.freePreview.anchors)wordAnchor(a,anchor);
+    if(a.freePreview.hover)wordAnchor(a,*a.freePreview.hover);
+}
 inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int selectedMap,
                     auto name,auto edge,auto tint,auto choose,auto& view,auto interact,auto pickMap){
     bool whole=view.whole;
@@ -508,7 +562,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     }
     auto key=[&](int i){return i?i:*s.objects.begin();};
     bool single=!whole&&levels.size()<=2&&s.objects.size()<=2;
-    float dy=std::min(single?215.f:148.f,(c.height-20)/levels.size());
+    bool hasFreeGraph=std::any_of(s.objects.begin(),s.objects.end(),[&](int i){auto& g=w.objects.at(i);return g.freeWord||g.symbolicFree;});
+    float dy=std::min(hasFreeGraph?320.f:single?215.f:148.f,(c.height-20)/levels.size());
     const float hh=single?18.f:whole?12.f:14.f;
     float left=single?54.f:0.f;
     int hover=-1,index=-1;
@@ -535,6 +590,28 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float width=std::max(48.f,space-(whole?14:24));
             a.pitch=std::min(single?72.f:48.f,width/std::max<size_t>(1,a.cells.size()));
             if(g.form==Form::Category){a.cells.clear();a.half=17;continue;}
+            if(g.freeWord||g.symbolicFree){
+                float height=whole?std::min(380.f,std::max(80.f,2*(c.height*.5f-std::abs(a.y))-28)):std::min(290.f,std::max(90.f,dy*.83f));
+                if(!whole&&s.objects.size()==1)height=std::min(440.f,c.height-42);
+                if(whole)for(int other:s.objects)if(other!=key(id)){
+                    const auto& neighbor=w.objects.at(other);
+                    float dx=std::abs(g.x-neighbor.x)*c.width,dy=std::abs(g.y-neighbor.y)*c.height;
+                    if(dx<width*.48f&&dy>8)height=std::min(height,std::max(78.f,dy*.9f-20));
+                }
+                freeRow(c,view,a,w,id,key(id),width,height,selectedMap);
+                if(a.freePreview.hover){
+                    auto& hit=*a.freePreview.hover;
+                    hover=id;index=wordAnchor(a,hit);
+                    bool taken=!a.symbolicGraph&&interact(key(id),hit.word,hit.position.x,hit.position.y,loop?(id?1:2):0,-1);
+                    if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
+                }
+                for(int k=0;k<int(a.positions.size());k++)if(a.generatorPorts[k]&&c.hit(a.positions[k].x,a.positions[k].y,a.pitch*.4f,11)){
+                    hover=id;index=k;
+                    bool taken=!a.symbolicGraph&&interact(key(id),a.values[k],a.positions[k].x,a.positions[k].y,loop?(id?1:2):0,-1);
+                    if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
+                }
+                continue;
+            }
             if(g.form==Form::Interval){
                 a.cells.clear();a.samples.clear();a.positions.clear();a.values.clear();
                 bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
@@ -549,10 +626,6 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 numericalRow(c,view,a,id,width,hh);
             }else if((whole||!single)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
                 moduleRows(c,view,a,id,g,width,hh);
-            }else if(g.freeWord){
-                a.values.push_back({});
-                for(int i=1;i<=g.rank;i++)a.values.push_back({i});
-                a.cells.resize(a.values.size());
             }
             for(int i=0;i<int(a.cells.size());i++){
                 auto p=a.pos(i);
@@ -591,12 +664,43 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 if(c.hit(px,b.y-10,b.pitch*.25f,8)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
             }
         }
-        if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree){
+        if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree&&!b.freeGraph){
             b.cells.clear();b.values.clear();b.positions.clear();b.samples.clear();
             b.cells.push_back("1");
             for(auto& label:a.cells)if(label!="\\cdots")b.cells.push_back("["+label+"]");
             b.cells.push_back("\\cdots");
             b.pitch=std::min(b.pitch,48.f);
+        }
+    }
+    for(int k:s.arrows){
+        auto& f=w.arrows.at(k);auto& a=strips.at(f.from);auto& b=strips.at(loop?0:f.to);
+        // Add only mathematically evaluated images that lie on visible charts.
+        if(b.freeGraph&&!b.symbolicGraph&&!a.symbolicGraph){
+            int count=std::min(96,int(a.cells.size()));
+            auto inputs=a.values; // also safe for an endomorphism
+            for(int j=0;j<count;j++){
+                if(w.objects.at(f.from).abstract()&&inputs.empty())break;
+                auto y=w.evaluate(k,inputs.empty()?Map{j}:inputs[j]);
+                if(y)addVisibleWord(b,w,f.to,*y);
+            }
+            if(hover==f.from&&index>=count&&index<int(inputs.size())){
+                auto y=w.evaluate(k,inputs[index]);if(y)addVisibleWord(b,w,f.to,*y);
+            }
+        }
+        // Inverse lookup is a finite window on the displayed reduced words,
+        // never an assertion that the whole infinite preimage is enumerated.
+        if(a.freeGraph&&!a.symbolicGraph&&!b.symbolicGraph&&hover==(loop?0:f.to)&&index>=0&&index<int(b.cells.size())){
+            if(w.objects.at(f.to).abstract()&&b.values.empty())continue;
+            Map target=b.values.empty()?Map{index}:b.values[index];
+            int added=0;
+            for(auto& chart:a.freePreview.charts){
+                for(int j=0;j<int(chart.tree->size())&&added<24;j++){
+                    Map word=chart.prefix,part=FreeCayley::wordAt(*chart.tree,j,chart.base);
+                    word.insert(word.end(),part.begin(),part.end());
+                    auto y=w.evaluate(k,word);
+                    if(y&&*y==target){size_t n=a.values.size();addVisibleWord(a,w,f.from,word);added+=a.values.size()>n;}
+                }
+            }
         }
     }
     auto text=[&](float x,float y,const S& value,float width,C color,float px){
@@ -673,9 +777,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             if(projection||path.color==gold)colors[u]=path.color;
             colors[v]=projection?path.color:mint;
             float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
+            if((a.freeGraph&&!a.generatorPorts[path.from])||(b.freeGraph&&!b.generatorPorts[path.to]))width=std::min(2.5f,width);
             auto p=a.pos(path.from),q=b.pos(path.to);
-            p.x+=lane*width*2;q.x+=lane*width*2;
-            p.y+=dir*hh;q.y+=(arch?dir:-dir)*hh;
+            if(!a.freeGraph){p.x+=lane*width*2;p.y+=dir*hh;}
+            if(!b.freeGraph){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
             auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
             if(arch){
                 float dx=src==dst?32.f:0;
@@ -722,6 +827,25 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(auto& [id,a]:strips){
         int real=key(id);
         C head=real==selected?blue:white;
+        if(a.freeGraph){
+            float labelWidth=std::min(a.graphWidth,std::max(65.f,MathNotation::label(nullptr,{},18,head,name(real))+14));
+            c.box(a.x,a.y-a.half-8,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
+            text(a.x,a.y-a.half-8,name(real),labelWidth,head,18);
+            if(a.symbolicGraph)c.text(a.x,a.y+a.half+10,a.schematicGraph?"schematic basis charts":"sampled basis charts",muted,10);
+            for(int i=0;i<int(a.cells.size());i++){
+                auto p=a.pos(i);int strength=lit.intensity[{id,i}];
+                C col=strength?gold:colors.contains({id,i})?colors.at({id,i}):tint(real);
+                if(a.generatorPorts[i]){
+                    float hw=std::min(18.f,a.pitch*.43f);
+                    c.box(p.x,p.y,hw,9,fade(col,strength?125:45),fade(col,185));
+                    text(p.x,p.y,a.cells[i],hw*1.8f,white,13);
+                }else if(strength||colors.contains({id,i})){
+                    c.dl->AddCircle(c.at(p.x,p.y),std::max(3.f,4*c.z),fade(col,strength?255:170),12,1.6f);
+                }
+            }
+            if(c.hit(a.x,a.y-a.half-8,labelWidth/2,10)&&ImGui::IsMouseClicked(0))choose(real);
+            continue;
+        }
         if(a.cells.empty()){
             float width=std::max(48.f,MathNotation::label(nullptr,{},22,head,name(real))+18);
             c.box(a.x,a.y,width/2,17,IM_COL32(22,33,49,255),fade(head,128));

@@ -18,11 +18,11 @@ struct Vertex {
     float xyz[3]{};
 };
 using Tree=std::vector<Vertex>;
-inline Tree build(int dim){
+inline Tree build(int dim,int maxDepth=5){
     Tree out(1);
     float step=1;
     size_t start=0;
-    for(int depth=1;depth<=5;depth++,step/=2.4f){
+    for(int depth=1;depth<=maxDepth;depth++,step/=2.4f){
         size_t end=out.size();
         for(size_t i=start;i<end;i++)for(int j=0;j<dim;j++)for(int sign:{1,-1}){
             int letter=sign*(j+1);
@@ -45,6 +45,116 @@ inline Word wordAt(const Tree& tree,int i,int base){
     std::reverse(word.begin(),word.end());
     return word;
 }
+// A chart is a view onto genuine reduced words; it is not a finite group.
+// For an infinite basis names identify the displayed generators only.
+struct Options {
+    std::vector<std::string> names;
+    bool continuation=false, compact=false, symbolic=false, schematic=false;
+    int depth=5;
+};
+struct Anchor {
+    Word word;P position;std::string label;bool generator=false;
+};
+struct Chart {
+    int base,dim;Word prefix;const Tree* tree=nullptr;
+    std::vector<P> points;
+};
+struct Preview {
+    std::vector<Anchor> anchors;
+    std::vector<Chart> charts;
+    std::optional<Anchor> hover;
+    std::optional<P> locate(const Word& word)const{
+        for(auto& c:charts){
+            if(word.size()<c.prefix.size()||!std::equal(c.prefix.begin(),c.prefix.end(),word.begin()))continue;
+            int k=0;
+            for(size_t j=c.prefix.size();j<word.size();j++){
+                int next=-1,letter=word[j]>0?word[j]-c.base:word[j]+c.base;
+                if(std::abs(word[j])<=c.base||std::abs(word[j])>c.base+c.dim||!letter||std::abs(letter)>c.dim){k=-1;break;}
+                for(int x=k+1;x<int(c.tree->size());x++)if((*c.tree)[x].parent==k&&(*c.tree)[x].letter==letter){next=x;break;}
+                k=next;if(k<0)break;
+            }
+            if(k>=0)return c.points[k];
+        }
+        return {};
+    }
+    void translate(float x,float y){
+        for(auto& a:anchors){a.position.x+=x;a.position.y+=y;}
+        if(hover){hover->position.x+=x;hover->position.y+=y;}
+        for(auto& c:charts)for(auto& p:c.points){p.x+=x;p.y+=y;}
+    }
+};
+inline std::string generatorName(const Options& o,int index){
+    return index<int(o.names.size())?o.names[index]:std::string(1,char('a'+index));
+}
+inline std::string displayWord(const Word& word,const Options& options){
+    std::string result;
+    for(int k:word){result+=generatorName(options,std::abs(k)-1);if(k<0)result+="^{-1}";}
+    return result.empty()?"1":result;
+}
+inline Options overviewOptions(const Algebra::Workspace& w,int id,int first=0){
+    const auto& g=w.objects.at(id);Options o;
+    if(g.freeWord)return o;
+    o.symbolic=true;o.continuation=true;
+    const auto* basis=g.freeBasis&&w.objects.contains(g.freeBasis)?&w.objects.at(g.freeBasis):nullptr;
+    o.schematic=!basis||(basis->abstract()&&basis->numbers()==Algebra::NumberDomain::None);
+    int count=basis&&!basis->abstract()?std::min(6,basis->size()):6;
+    if(basis&&!basis->abstract())o.continuation=basis->size()>count;
+    for(int i=0;i<count;i++){
+        std::string label="s_{"+std::to_string(first+i+1)+"}";
+        if(basis){
+            if(!basis->abstract())label=basis->label(i);
+            else switch(basis->numbers()){
+                case Algebra::NumberDomain::Natural:label=std::to_string(first+i);break;
+                case Algebra::NumberDomain::Integer:label=std::to_string(first+i==0?0:(first+i)%2?(first+i+1)/2:-(first+i)/2);break;
+                case Algebra::NumberDomain::Rational:label=i==0?"0":std::to_string(i)+"/7";break;
+                case Algebra::NumberDomain::Real:label=std::to_string(i);break;
+                case Algebra::NumberDomain::Complex:label=i%2?std::to_string(i/2)+"+i":std::to_string(i/2);break;
+                default:break;
+            }
+        }
+        o.names.push_back("["+label+"]");
+    }
+    return o;
+}
+inline std::vector<P> silhouette(std::vector<P> points){
+    // Convex outline of the projected 3D reduced-word tree itself.
+    std::sort(points.begin(),points.end(),[](P a,P b){return a.x==b.x?a.y<b.y:a.x<b.x;});
+    auto cross=[](P a,P b,P c){return (b.x-a.x)*(c.y-a.y)-(b.y-a.y)*(c.x-a.x);};
+    std::vector<P> hull;
+    for(auto p:points){while(hull.size()>=2&&cross(hull[hull.size()-2],hull.back(),p)<=0)hull.pop_back();hull.push_back(p);}
+    auto lower=hull.size();
+    for(auto it=points.rbegin();it!=points.rend();++it){while(hull.size()>lower&&cross(hull[hull.size()-2],hull.back(),*it)<=0)hull.pop_back();hull.push_back(*it);}
+    if(hull.size()>1)hull.pop_back();return hull;
+}
+inline std::vector<P> treeSilhouette(const std::vector<P>& points,P center){
+    // Trace an angular envelope rather than a convex box: the valleys between
+    // the projected generator branches are part of the 3D tree's silhouette.
+    constexpr int bins=48;
+    std::array<float,bins> radius{};
+    for(auto p:points){
+        float x=p.x-center.x,y=p.y-center.y,r=std::hypot(x,y);
+        int bin=std::clamp(int((std::atan2(y,x)+3.14159265f)*bins/6.2831853f),0,bins-1);
+        radius[bin]=std::max(radius[bin],r);
+    }
+    auto original=radius;
+    for(int i=0;i<bins;i++)radius[i]=std::max({original[i],original[(i+bins-1)%bins]*.82f,original[(i+1)%bins]*.82f});
+    std::vector<P> outline;
+    const float minimum=*std::max_element(radius.begin(),radius.end())*.22f;
+    for(int i=0;i<bins;i++){
+        float theta=(i+.5f)*6.2831853f/bins-3.14159265f,r=std::max(minimum,radius[i]);
+        outline.push_back({center.x+r*std::cos(theta),center.y+r*std::sin(theta)});
+    }
+    return outline;
+}
+// Both the original single-object pane and an embedded Whole chart use the
+// identical renderer. Region translates node-local coordinates into its canvas.
+template<class Canvas> struct Region {
+    Canvas& parent;float x,y,width,height,z;P mouse;bool hover;ImDrawList* dl;
+    Region(Canvas& c,float x,float y,float width,float height):parent(c),x(x),y(y),width(width),height(height),z(c.z),
+        mouse{c.mouse.x-x,c.mouse.y-y},hover(c.hit(x,y,width/2,height/2)),dl(c.dl){}
+    P at(float a,float b)const{return parent.at(x+a,y+b);}
+    void formula(float a,float b,const std::string& s,C col,float size){parent.formula(x+a,y+b,s,col,size);}
+};
 inline void ribbon(auto& c,P a,P b,float half,C col){
     auto old=c.dl->Flags;
     c.dl->Flags&=~ImDrawListFlags_AntiAliasedFill;
@@ -60,13 +170,19 @@ inline void ribbon(auto& c,P a,P b,float half,C col){
 }
 inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
                  float top,float bottom,const std::vector<P>& strip={},float half=0,
-                 const std::vector<std::optional<Word>>* images=nullptr){
+                 const std::vector<std::optional<Word>>* images=nullptr,
+                 Preview* preview=nullptr,const Options& options={}){
+    if(preview)*preview=Preview{};
     Algebra::WordSubgroup subgroup;
     if(images)for(auto& x:*images)if(x)subgroup.add(*x);
     static const std::array<Tree,3> trees={build(1),build(2),build(3)};
-    int count=(g.rank+2)/3;
-    float w=(c.width-32)/count,mid=(top+bottom)*.5f;
-    if(g.rank>=3&&c.hover&&c.mouse.y>=top&&c.mouse.y<=bottom&&ImGui::IsMouseDragging(1)){
+    static const std::array<Tree,3> shortTrees={build(1,3),build(2,3),build(3,3)};
+    static const std::array<Tree,3> mediumTrees={build(1,4),build(2,4),build(3,4)};
+    int rank=options.names.empty()?g.rank:int(options.names.size());
+    if(rank<=0)return;
+    int count=(rank+2)/3, slots=count+int(options.continuation);
+    float w=(c.width-(options.compact?10.f:32.f))/slots,mid=(top+bottom)*.5f;
+    if(rank>=3&&c.hover&&c.mouse.y>=top&&c.mouse.y<=bottom&&ImGui::IsMouseDragging(1)){
         auto delta=ImGui::GetIO().MouseDelta;
         view.yaw+=delta.x*.009f;
         view.tilt=std::clamp(view.tilt+delta.y*.009f,-1.45f,1.45f);
@@ -76,11 +192,12 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
     P anchor{};
     auto& chosen=view.prefixes[id];
     for(int block=0;block<count;block++){
-        int base=block*3,dim=std::min(3,g.rank-base);
-        const auto& tree=trees[dim-1];
-        float center=(block-(count-1)*.5f)*w;
-        float scale=std::min((w-26)/3.48f,(bottom-top-50)/(dim==1?1.65f:3.48f));
-        scale=std::max(12.f,scale);
+        int base=block*3,dim=std::min(3,rank-base);
+        const auto& tree=(options.depth<=3?shortTrees:options.depth==4?mediumTrees:trees)[dim-1];
+        float center=(block-(slots-1)*.5f)*w;
+        float pad=options.compact?8.f:26.f;
+        float scale=std::min((w-pad)/3.48f,(bottom-top-(options.compact?30.f:50.f))/(dim==1?1.65f:3.48f));
+        scale=std::max(options.compact?2.f:12.f,scale);
         auto project=[&](const Vertex& v){
             auto& d=v.xyz;
             if(dim<3)return P{center+scale*d[0],mid-scale*d[1]};
@@ -96,6 +213,16 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
                 float dist=std::hypot(c.mouse.x-p.x,c.mouse.y-p.y);
                 if(dist<best){best=dist;hover=i;}
             }
+        }
+        if(preview){
+            preview->charts.push_back({base,dim,prefix,&tree,points});
+            if(block==0)preview->anchors.push_back({{},points[0],"1",false});
+            for(int k=0;k<dim;k++){
+                Word gen=prefix;gen.push_back(base+k+1);
+                P port=base+k<int(strip.size())?strip[base+k]:points[2*k+1];
+                preview->anchors.push_back({gen,port,displayWord(gen,options),true});
+            }
+            if(hover>=0){Word word=prefix;auto local=wordAt(tree,hover,base);word.insert(word.end(),local.begin(),local.end());preview->hover=Anchor{word,points[hover],displayWord(word,options),false};}
         }
         if(hover>=0){
             ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
@@ -116,10 +243,11 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         }
         for(int k=0;k<dim;k++){
             P source=points[2*k+1];
-            if(!strip.empty())ribbon(c,source,strip[base+k],half,alpha(colors[k],64));
-            float x=center+(k-(dim-1)*.5f)*38;
-            c.dl->AddLine(c.at(x-12,top+10),c.at(x-2,top+10),colors[k],1.7f);
-            c.formula(x+7,top+10,std::string(1,char('a'+base+k)),colors[k],18);
+            if(base+k<int(strip.size()))ribbon(c,source,strip[base+k],half,alpha(colors[k],64));
+            float labelStep=std::min(38.f,w/std::max(1,dim));
+            float x=center+(k-(dim-1)*.5f)*labelStep;
+            c.dl->AddLine(c.at(x-9,top+8),c.at(x-2,top+8),colors[k],1.7f);
+            c.formula(x+5,top+8,generatorName(options,base+k),colors[k],options.compact?std::clamp(labelStep*.66f,7.f,15.f):18);
         }
         // Tiny outer vertices use a small filled mark until magnification
         // makes individual circles resolvable.
@@ -166,7 +294,8 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         for(int i=int(tree.size())-1;i>=0;i--){
             auto& v=tree[i];auto p=points[i];
             P q=c.at(p.x,p.y);
-            float r=std::clamp(c.z*(v.depth<2?3.5f:v.depth==2?2.15f:v.depth==3?1.43f:v.depth==4?.94f:.68f),.5f,6.f);
+            float factor=options.compact?std::clamp(scale/26.f,.45f,1.f):1.f;
+            float r=std::clamp(c.z*factor*(v.depth<2?3.5f:v.depth==2?2.15f:v.depth==3?1.43f:v.depth==4?.94f:.68f),.4f,6.f);
             C color=ink;
             if(images&&states[i]==0){
                 color=direct[i]?IM_COL32(95,222,178,255):IM_COL32(165,231,214,255);
@@ -181,9 +310,25 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         Word display=prefix;
         auto local=wordAt(tree,path,base);
         display.insert(display.end(),local.begin(),local.end());
-        auto label=Algebra::element(g,display);
-        c.formula(center,bottom-10,label,ink,std::clamp((w-20)/std::max(1.f,float(display.size())),10.f,18.f));
-        prefix.insert(prefix.end(),chosen[block].begin(),chosen[block].end());
+        auto label=displayWord(display,options);
+        c.formula(center,bottom-(options.compact?7.f:10.f),label,ink,std::clamp((w-10)/std::max(1.f,float(label.size())*.55f),options.compact?7.f:10.f,options.compact?14.f:18.f));
+        auto selectedWord=wordAt(tree,focus,base);prefix.insert(prefix.end(),selectedWord.begin(),selectedWord.end());
+    }
+    if(options.continuation){
+        float center=(count-(slots-1)*.5f)*w;
+        float scale=std::max(2.f,std::min((w-(options.compact?8.f:26.f))/3.48f,(bottom-top-(options.compact?30.f:50.f))/3.48f));
+        std::vector<P> points;for(auto& vertex:shortTrees[2]){
+            auto& d=vertex.xyz;
+            points.push_back({center+scale*(cs*d[0]-sn*d[2]),mid-scale*(ct*d[1]+st*(sn*d[0]+cs*d[2]))});
+        }
+        auto hull=treeSilhouette(points,{center,mid});std::vector<P> canvas;
+        for(auto p:hull)canvas.push_back(c.at(p.x,p.y));
+        if(canvas.size()>=3){
+            auto centerPoint=c.at(center,mid);
+            for(size_t k=0;k<canvas.size();k++)c.dl->AddTriangleFilled(centerPoint,canvas[k],canvas[(k+1)%canvas.size()],IM_COL32(71,100,152,42));
+            c.dl->AddPolyline(canvas.data(),int(canvas.size()),IM_COL32(153,177,214,220),ImDrawFlags_Closed,std::max(1.f,c.z));
+        }
+        c.formula(center,mid,"\\cdots",ink,std::clamp(w*.3f,12.f,32.f));
     }
 }
 }

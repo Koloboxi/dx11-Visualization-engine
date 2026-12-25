@@ -364,11 +364,11 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     void addBasis(int k){
         auto& g=w.objects.at(k);
-        if(g.freeBasis||(!g.freeWord&&!g.module()&&!g.symbolicFree)||!g.abstract()||!g.rank)return;
+        if(g.freeBasis||(!g.freeWord&&!g.module()&&!g.symbolicFree)||!g.abstract()||(!g.rank&&!g.symbolicFree))return;
         Group b{Kind::Cyclic,std::max(1,g.rank),1};b.structure=Structure::Set;b.form=Form::Set;
-        if(g.rank<0){b={Kind::Abstract,1,1};b.structure=Structure::Set;b.form=Form::Set;b.base="N";b.rank=1;}
+        if(g.rank<0||g.symbolicFree){b={Kind::Abstract,1,1};b.structure=Structure::Set;b.form=Form::Set;b.base="N";b.rank=1;b.tex="\\mathbb{N}";}
         else for(int i=1;i<=g.rank;i++)b.labels.push_back(g.freeWord&&i<=26?Str(1,char('a'+i-1)):"e_{"+std::to_string(i)+"}");
-        int basis=w.add(b);nodeTex[basis]="S_{"+std::to_string(k)+"}";
+        int basis=w.add(b);nodeTex[basis]=g.symbolicFree?"\\mathbb{N}":"S_{"+std::to_string(k)+"}";
         auto& base=w.objects.at(basis);base.x=g.x;base.y=g.y+(g.y>.5f?-.32f:.32f);
         g.freeBasis=basis;ownedBasis[basis]=k;
         std::vector<Map> columns;
@@ -376,7 +376,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(g.freeWord)columns.push_back({j+1});
             else {Map v(g.rank);v[j]=1;columns.push_back(std::move(v));}
         }
-        int f=w.byRule(basis,k,Morph::Function,std::move(columns),{"s\\mapsto e_s"});
+        int f=w.byRule(basis,k,Morph::Function,std::move(columns),{g.symbolicFree?"s\\mapsto [s]":"s\\mapsto e_s"});
         auto& inc=w.arrows.at(f);inc.generatorInclusion=true;inc.relation=Relation::Inclusion;
 
         edgeTex[f]="\\iota";properties[f]=Mono;
@@ -475,8 +475,8 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::SliderInt("Degree",&degree,lo,4,"%d",ImGuiSliderFlags_AlwaysClamp);
         }
         if(family==11||family==12||family==17){
-            if(family!=12)ImGui::Checkbox("Countable basis",&countable);
-            if(family==12||!countable)ImGui::SliderInt("Rank",&rank,1,12,"%d",ImGuiSliderFlags_AlwaysClamp);
+            ImGui::Checkbox("Countable basis",&countable);
+            if(!countable)ImGui::SliderInt("Rank",&rank,1,12,"%d",ImGuiSliderFlags_AlwaysClamp);
         }
         static const int primes[]={2,3,5,7,11,13,17,19,23};
         if(family==18)ImGui::Combo("p",&prime,"2\0""3\0""5\0""7\0""11\0""13\0""17\0""19\0""23\0");
@@ -541,8 +541,10 @@ class MathSandbox final : public Panel, private MathDocument {
                 sample=countable?"a_1e_1+a_2e_2+\\ldots":"a_1e_1+\\ldots+a_{"+std::to_string(rank)+"}e_{"+std::to_string(rank)+"}";
             }
             if(family==12){
-                g.freeWord=true;g.rank=rank;g.alias="Free group F"+std::to_string(rank);
-                tex="F_{"+std::to_string(rank)+"}";sample=rank==1?"a, a^{-1}":"a,b,ab^{-1},ba";
+                g.freeWord=!countable;g.symbolicFree=countable;g.rank=countable?0:rank;
+                g.alias=countable?"Free group F(N)":"Free group F"+std::to_string(rank);
+                tex=countable?"F(\\mathbb{N})":"F_{"+std::to_string(rank)+"}";
+                sample=countable?"[0],[1],[2],\\ldots":rank==1?"a, a^{-1}":"a,b,ab^{-1},ba";
             }
             if(family==13||family==14)g=Algebra::permutations(degree,family==14);
             if(family==15)g=Algebra::quaternion();
@@ -558,7 +560,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(family==10)polys[k]={};
 
             if(!sample.empty())samples[k]=sample;
-            if(g.freeWord||family==11||family==17)addBasis(k);
+            if(g.freeWord||g.symbolicFree||family==11||family==17)addBasis(k);
             selectNode(k);target=k;nodes={k};edges.clear();
             ImGui::CloseCurrentPopup();
         }
@@ -3288,7 +3290,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Click: select a node or arrow. Ctrl/Shift+click: extend selection. Drag nodes or drag empty space to box-select. Double-click a node and click a target to make a map. Shift+A: insert object. Right-click a node or arrow: rename, inspect, generate free group, show basis or edit map.");
             ImGui::TextWrapped("Ctrl+A selects visible items; Delete removes selection; Escape cancels. Ctrl+Z undo; Ctrl+Y or Ctrl+Shift+Z redo. Alt snaps alignment; Alt+Shift/Ctrl snaps paths; Alt+Ctrl+wheel adjusts link length.");
             ImGui::SeparatorText("Ribbons and views");
-            ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates a free-group Cayley view.");
+            ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. The final closed silhouette with an ellipsis denotes the remaining generators, not a finite group.");
             ImGui::SeparatorText("Documents and proof");
             ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
         }ImGui::End();
@@ -3379,7 +3381,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if (v.mode==Table) minSize=(g.size()+1)*24.f+24;
         if (v.mode==Cayley) minSize=std::max(340.f,g.size()*14.f);
         float minWidth=v.mode==Diagram?(snakeLink?820.f:480.f):minSize;
-        if(v.mode==Cayley)minWidth=g.freeWord?std::max(380.f,220.f*((g.rank+2)/3)):minSize+165;
+        if(v.mode==Cayley)minWidth=g.symbolicFree?690.f:g.freeWord?std::max(380.f,220.f*((g.rank+2)/3)):minSize+165;
         if(v.mode==Diagram&&snakeLink)minSize=405;
         bool complexStrip=g.freeWord||(g.strips()&&g.form!=Form::Interval)||samples.contains(object);
         if(arrow){
@@ -3397,7 +3399,8 @@ class MathSandbox final : public Panel, private MathDocument {
         bool moduleWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
             auto& g=w.objects.at(i);return g.module()&&g.strips();
         });
-        bool infinite=v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
+        bool symbolicWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return w.objects.at(i).symbolicFree;});
+        bool infinite=v.mode==Ribbons&&!symbolicWindow&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
             scope.objects.size()<=(arrow?2:1)&&complexStrip;
         if (v.mode==Ribbons) {
             if(infinite){
@@ -3425,7 +3428,11 @@ class MathSandbox final : public Panel, private MathDocument {
         Canvas c{dl,center,{(io.MousePos.x-center.x)/z,(io.MousePos.y-center.y)/z},
             size.x*v.zoom/z,size.y*v.zoom/z,z,hover};
         if (v.mode==Diagram) diagram(c,v);
-        else if(v.mode==Cayley&&g.freeWord)FreeCayley::draw(c,v,g,object,12-c.height*.5f,c.height*.5f-12);
+        else if(v.mode==Cayley&&(g.freeWord||g.symbolicFree)){
+            auto opt=FreeCayley::overviewOptions(w,object);
+            FreeCayley::draw(c,v,g,object,12-c.height*.5f,c.height*.5f-12,{},0,nullptr,nullptr,opt);
+            if(g.symbolicFree)c.text(0,c.height*.5f-8,opt.schematic?"schematic basis charts":"sampled basis charts",muted,12);
+        }
         else if(infinite)infiniteRibbons(c,v);
         else if(v.mode==Ribbons)RibbonVisual::diagram(c,w,scope,object,arrow,
             [&](int i){return notation(i);},[&](int i){return edge(i);},

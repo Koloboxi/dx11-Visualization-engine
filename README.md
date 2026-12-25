@@ -221,6 +221,16 @@ middle button and reset with **Fit**.
   strip moves its window; ℕ stops at zero. ℚ/ℝ/ℂ are sampled windows, not
   finite enumerations. Ctrl+wheel changes the grid on ℚ/ℝ or the imaginary
   slice on ℂ. Existing free-module coordinate controls still work.
+- Free-group Ribbons use reduced-word Cayley charts in all scopes (single,
+  Whole diagram, inclusion chains and multiselection). Generator ports
+  extend the actual chart vertices into the adjacent ribbons. Hovering a
+  visible word traces evaluated images and visible preimages; a missing
+  endpoint outside the viewed chart is not fabricated. On a countably
+  generated group, the first two charts show six actual generators,
+  followed by a closed projected 3D silhouette containing an ellipsis.
+  The charts are finite views of the infinite free group, not a finite
+  enumeration of its elements. A countable free group can be inserted
+  directly and has its own initially hidden natural-number basis.
 - Free groups and manually created free modules have a generating-set
   object and canonical inclusion. Show/hide that automatically created
   basis using the free object's right-click menu. Right-click any

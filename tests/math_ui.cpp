@@ -104,6 +104,54 @@ struct SandboxTest {
         s.helpOpen=true;frame(s);s.helpOpen=false;frame(s);
         std::puts("Scene documents: 5 demos, JSON round-trips, exact UTF-8 notes, malformed graph/proof rejection, atomic overwrite OK");
     }
+    static void freeGraphOverview(MathSandbox& s,auto& frame){
+        using namespace Algebra;using namespace RibbonVisual;
+        s.w=Workspace{};s.nodes.clear();s.edges.clear();
+        Group g{Kind::Abstract,1,1};g.freeWord=true;g.rank=6;g.tex="F_6";
+        int a=s.w.add(g),b=s.w.add({Kind::Cyclic,6,1});
+        s.w.objects.at(a).x=.32f;s.w.objects.at(a).y=.40f;
+        s.w.objects.at(b).x=.78f;s.w.objects.at(b).y=.72f;
+        int f=s.w.byRule(a,b,Morph::Group,{{1},{2},{3},{4},{5},{1}});
+        s.addBasis(a);assert(s.hidden(s.w.objects.at(a).freeBasis));
+        s.selectArrow(f);s.layout=0;s.views[0]={MathDocument::Ribbons};s.views[0].whole=true;
+        frame(s);assert(s.ribbonSlice(s.views[0]).objects.size()==2);
+        // Same renderer and region as Whole, with known geometry and no mouse.
+        ImGui::NewFrame();ImGui::Begin("Free graph regression");
+        MathSandbox::Canvas c{ImGui::GetWindowDrawList(),{675,400},{},1200,800,1,false};
+        Strip source;source.x=-180;source.y=-50;
+        freeRow(c,s.views[0],source,s.w,a,a,600,280);
+        assert(source.freeGraph&&!source.symbolicGraph&&source.freePreview.charts.size()==2);
+        assert(source.freePreview.locate({1,2})&&source.freePreview.locate({4,5}));
+        assert(!source.freePreview.locate({1,4})&&!source.freePreview.locate({7}));
+        assert(addVisibleWord(source,s.w,a,{2,-1})>=0);
+        Strip destination;destination.cells=elements(s.w.objects.at(b));
+        auto links=connect(s.w,f,source,destination);assert(links.paths.size()==source.values.size());
+        for(auto path:links.paths)assert(s.w.evaluate(f,source.values[path.from])==Map{path.to});
+        // Countable group is still symbolic, not a rank-six finite object.
+        Group n{Kind::Abstract,1,1};n.structure=Structure::Set;n.base="N";n.rank=1;n.tex="\\mathbb{N}";
+        int basis=s.w.add(n),inc=s.w.freeGroup(basis),symbolic=s.w.arrows.at(inc).to;
+        auto opt=FreeCayley::overviewOptions(s.w,symbolic);
+        assert(opt.symbolic&&opt.continuation&&opt.names.front()=="[0]"&&opt.names.back()=="[5]");
+        Strip graph;freeRow(c,s.views[0],graph,s.w,symbolic,symbolic,690,300);
+        assert(graph.freeGraph&&graph.symbolicGraph&&graph.freePreview.charts.size()==2&&s.w.objects.at(symbolic).rank==0);
+        Strip numbers;numbers.cells={"0","1","2","3","4","5","6"};
+        auto canonical=connect(s.w,inc,numbers,graph);assert(canonical.paths.size()==6);
+        for(auto path:canonical.paths)assert(graph.cells[path.to]=="["+numbers.cells[path.from]+"]");
+        auto hull=FreeCayley::silhouette({{0,0},{1,0},{1,1},{0,1},{.5f,.5f}});
+        assert(hull.size()==4);
+        ImGui::End();ImGui::Render();
+        s.w.objects.at(symbolic).x=.65f;s.w.objects.at(symbolic).y=.34f;
+        s.w.objects.at(basis).x=.22f;s.w.objects.at(basis).y=.78f;
+        s.selectArrow(inc);frame(s);
+        s.views[0].whole=false;s.nodes.clear();s.edges={inc};frame(s);
+        s.selectNode(symbolic);frame(s);
+        // Direct creation of a countably generated group also owns its N basis.
+        Group direct{Kind::Abstract,1,1};direct.symbolicFree=true;
+        int d=s.w.add(direct);s.addBasis(d);
+        int hidden=s.w.objects.at(d).freeBasis;
+        assert(hidden&&s.hidden(hidden)&&s.w.objects.at(hidden).base=="N");
+        std::puts("Free overview: actual reduced-word chart anchors and images; 6 canonical N generator links; countable silhouette; Whole and isolated rendering OK");
+    }
     static void ribbonEditor(MathSandbox& s,auto& frame){
         using namespace Algebra;
         using namespace RibbonVisual;
@@ -636,6 +684,7 @@ int main() {
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
     MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);
+    MathSandbox seventh;SandboxTest::freeGraphOverview(seventh,frame);
     io.DisplaySize={800,500};
     frame(first);
     ImGui::DestroyContext();
