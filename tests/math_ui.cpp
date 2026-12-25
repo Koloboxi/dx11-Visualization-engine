@@ -1,4 +1,6 @@
-﻿#include "../source/graphics/gui/MathSandbox.h"
+﻿// The production graphics header already declares the 3D ::Scene.
+class Scene;
+#include "../source/graphics/gui/MathSandbox.h"
 #include "../source/graphics/gui/TabStripWindow.h"
 #include <cassert>
 #include "../source/graphics/imgui/imgui_internal.h"

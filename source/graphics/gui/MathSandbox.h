@@ -3187,7 +3187,7 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     static LoadedScene demoScene(const Str& title){
         using namespace Algebra;using namespace AtlasSemantics;
-        Scene s;LoadedScene out;Map chain;
+        AtlasSemantics::Scene s;LoadedScene out;Map chain;
         if(title=="Finite groups and quotient"){
             s=quotientProduct(true);out.claim="Representative independence in the quotient C6 / {0,3}.";
             auto& projection=s.w.arrows.at(3);projection.type=Morph::Group;

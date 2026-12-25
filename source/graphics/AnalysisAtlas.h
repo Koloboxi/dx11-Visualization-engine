@@ -41,9 +41,9 @@ inline S function(const Inputs& p,double shift=0){
     return par(shift)+"+"+par(p.radius)+"*"+t+"^2";
 }
 inline bool supported(const S& id){return id.starts_with("A.");}
-inline std::optional<Scene> build(const S& id,const Inputs& p){
+inline std::optional<AtlasSemantics::Scene> build(const S& id,const Inputs& p){
     if(!supported(id)||!p.valid())return {};
-    Scene s;
+    AtlasSemantics::Scene s;
     auto line=[&](S label,float x,float y,S base="R"){
         Group g{Kind::Abstract,1,1};g.structure=Structure::Set;g.form=Form::Set;
         g.base=base;g.rank=1;return s.object(g,std::move(label),x,y);
