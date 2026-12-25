@@ -251,6 +251,7 @@ public:
         }
     }
     bool browsing()const{return showIndex;}
+    void showConstruction(){showIndex=false;}
     int parameter()const{
         auto& c=card();
         return c.preset=="map"?c.multiplier:c.element;

@@ -127,8 +127,10 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
         c.formula(47-c.width/2,y,name(id),white,16);
         c.dl->AddLine(c.at(at(lo),y),c.at(at(hi),y),fade(muted,75));
         c.dl->AddLine(c.at(a,y),c.at(b,y),col,4*c.z);
-        for(float x:{a,b})c.dl->AddCircleFilled(c.at(x,y),4*c.z,col);
-        c.formula((a+b)*.5f,y-15,"["+decimal(g.lo)+","+decimal(g.hi)+"]",col,15);
+        bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
+        if(openL)c.dl->AddCircle(c.at(a,y),4*c.z,col);else c.dl->AddCircleFilled(c.at(a,y),4*c.z,col);
+        if(openR)c.dl->AddCircle(c.at(b,y),4*c.z,col);else c.dl->AddCircleFilled(c.at(b,y),4*c.z,col);
+        c.formula((a+b)*.5f,y-15,S(openL?"(":"[")+decimal(g.lo)+","+decimal(g.hi)+(openR?")":"]"),col,15);
         for(int k:s.arrows){
             auto& f=w.arrows.at(k);
             if(f.from!=id)continue;
@@ -533,7 +535,17 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float width=std::max(48.f,space-(whole?14:24));
             a.pitch=std::min(single?72.f:48.f,width/std::max<size_t>(1,a.cells.size()));
             if(g.form==Form::Category){a.cells.clear();a.half=17;continue;}
-            if(a.numeric!=NumberDomain::None){
+            if(g.form==Form::Interval){
+                a.cells.clear();a.samples.clear();a.positions.clear();a.values.clear();
+                bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
+                int count=7;a.pitch=std::min(62.f,width/float(count));
+                for(int j=0;j<count;j++){
+                    double t=double(j+int(openL))/(count-1+int(openL)+int(openR));
+                    double x=g.lo+(g.hi-g.lo)*t;
+                    a.samples.push_back(x);a.cells.push_back(decimal(x));
+                    a.positions.push_back({a.x+(j-(count-1)*.5f)*a.pitch,a.y,1});
+                }
+            }else if(a.numeric!=NumberDomain::None){
                 numericalRow(c,view,a,id,width,hh);
             }else if((whole||!single)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
                 moduleRows(c,view,a,id,g,width,hh);
@@ -556,12 +568,25 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(auto& row:levels)for(int src:row)for(int k:s.arrows){
         auto& f=w.arrows.at(k);if(f.from!=src)continue;
         auto& a=strips.at(src);auto& b=strips.at(loop?0:f.to);
-        if(b.numeric==NumberDomain::Real&&!a.samples.empty()&&w.realMap(k)){
+        if(b.numeric==NumberDomain::Real&&!a.samples.empty()&&(w.realMap(k)||f.relation==Relation::Inclusion)){
             auto inputs=a.samples;
             for(double x:inputs){
-                auto y=w.evaluateReal(k,x);if(!y||std::abs((*y-b.numericalCenter)/b.numericalStep)>3.7)continue;
+                auto y=f.relation==Relation::Inclusion?std::optional<double>(x):w.evaluateReal(k,x);if(!y||std::abs((*y-b.numericalCenter)/b.numericalStep)>3.7)continue;
                 if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
                 float px=b.x+float((*y-b.numericalCenter)/b.numericalStep)*b.pitch;
+                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,b.y-10,1});
+                if(c.hit(px,b.y-10,b.pitch*.25f,8)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
+            }
+        }
+        if(w.objects.at(f.to).form==Form::Interval&&!a.samples.empty()&&(w.realMap(k)||f.relation==Relation::Inclusion)){
+            auto& target=w.objects.at(f.to);auto inputs=a.samples;
+            for(double x:inputs){
+                auto y=f.relation==Relation::Inclusion?std::optional<double>(x):w.evaluateReal(k,x);
+                if(!y||*y<target.lo||*y>target.hi||
+                   (target.tex.starts_with("(")&&*y==target.lo)||(target.tex.ends_with(")")&&*y==target.hi))continue;
+                if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
+                if(b.samples.size()>=24)break;
+                float px=b.x+float((*y-target.lo)/std::max(1e-12,target.hi-target.lo)-.5)*6*b.pitch;
                 b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,b.y-10,1});
                 if(c.hit(px,b.y-10,b.pitch*.25f,8)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
             }

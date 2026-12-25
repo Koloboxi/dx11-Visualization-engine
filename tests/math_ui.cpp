@@ -530,7 +530,15 @@ struct SandboxTest {
                 assert(s.stepTables(true)&&s.w.arrows.at(2).image==edit.image);
                 assert(s.stepTables(false)&&s.w.arrows.at(2).image==original.image);
             }
-            if(card.id=="A.3.4")assert(s.w.evaluateReal(3,-2.)==5.);
+            if(card.id=="A.3.4"){
+                assert(s.w.evaluateReal(3,-2.)==5.);
+                auto inputs=s.analysisInputs;inputs.center=1;inputs.radius=2;inputs.other=3;
+                s.applyAnalysisInputs(inputs);frame(s);
+                assert(s.analysisInputs==inputs&&s.w.evaluateReal(3,3.)==11.);
+                assert(s.historyStep(false));frame(s);assert(s.w.evaluateReal(3,-2.)==5.);
+                assert(s.historyStep(true));frame(s);assert(s.w.evaluateReal(3,3.)==11.);
+                assert(s.historyStep(false));frame(s);
+            }
             if(card.id=="II.5.1")assert(s.w.objects.at(1).freeWord);
             if(card.model=="action"){
                 auto& action=s.w.arrows.at(1);
@@ -549,6 +557,12 @@ struct SandboxTest {
             if(card.preset=="map"&&s.bindings.empty()){
                 card.multiplier=2;s.applyParameter();
                 assert(s.w.arrows.at(s.arrow).image[1]==2);
+                if(s.adjustableFiniteExample()){
+                    s.rebuildExample(s.analysisInputs,12,4);frame(s);
+                    assert(s.w.objects.at(1).size()==12&&s.w.objects.at(2).size()==4);
+                    assert(s.w.arrows.at(1).image[11]==3);
+                    assert(s.historyStep(false));frame(s);assert(s.w.objects.at(1).size()==6);
+                }
             }
             card.example=false;frame(s);
         }

@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "../MathSceneIO.h"
+#include "../AnalysisAtlas.h"
 #include "Panel.h"
 #include "StudyAtlas.h"
 #include "FreeCayley.h"
@@ -131,6 +132,8 @@ struct MathDocument {
     std::vector<AtlasSemantics::Step> bindings;
     std::vector<AtlasMapEdits::Batch> undoTables,redoTables;
     Str tableMessage;
+    AnalysisAtlas::Inputs analysisInputs;
+    int exampleOrder=0,exampleDivisor=0; // zero denotes the authored defaults
     int lastStep=-1;
     std::map<int,int> examples;
 };
@@ -158,7 +161,8 @@ class MathSandbox final : public Panel, private MathDocument {
         for(auto& [i,f]:a.w.arrows)if(!b.w.arrows.contains(i)||!f.sameState(b.w.arrows.at(i)))return true;
         auto present=[](auto value){std::erase_if(value,[](auto& p){return p.second.empty();});return value;};
         auto props=[](auto value){std::erase_if(value,[](auto& p){return p.second==0;});return value;};
-        return present(a.names)!=present(b.names)||present(a.nodeTex)!=present(b.nodeTex)||present(a.edgeTex)!=present(b.edgeTex)||
+        return a.analysisInputs!=b.analysisInputs||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
+            present(a.names)!=present(b.names)||present(a.nodeTex)!=present(b.nodeTex)||present(a.edgeTex)!=present(b.edgeTex)||
             props(a.properties)!=props(b.properties)||a.shownBasis!=b.shownBasis||a.ownedBasis!=b.ownedBasis;
     }
     void captureHistory(){
@@ -213,6 +217,106 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::IsKeyPressed(ImGuiKey_Delete,false)){shortcutFrame=ImGui::GetFrameCount();eraseSelection();v.dragging=0;v.boxing=false;return true;}
         if(ImGui::IsKeyPressed(ImGuiKey_Escape,false)){shortcutFrame=ImGui::GetFrameCount();nodes.clear();edges.clear();arrow=0;v.source=v.dragging=0;v.boxing=false;return true;}
         return false;
+    }
+    AnalysisAtlas::Inputs pendingAnalysis;
+    int pendingOrder=6,pendingDivisor=3;
+    bool adjustableFiniteExample()const{
+        if(!atlas.open||!atlas.card().example||!bindings.empty()||atlas.card().model=="action")return false;
+        const auto& c=atlas.card();
+        if(c.id=="II.5.1"||c.id=="II.5.2"||c.id=="II.5.4")return false;
+        return c.preset=="cyclic"||c.preset=="dihedral"||c.preset=="map"||c.preset=="iso"||
+            c.preset=="exact"||c.preset=="split"||c.preset=="subgroup"||c.preset=="zero";
+    }
+    void rebuildExample(AnalysisAtlas::Inputs inputs,int order=0,int divisor=0){
+        if(!inputs.valid()||!atlas.open||!atlas.card().example)return;
+        auto& self=static_cast<MathDocument&>(*this);
+        auto previous=self;
+        self=MathDocument{};
+        self.analysisInputs=inputs;self.exampleOrder=order;self.exampleDivisor=divisor;
+        construct();
+        self.layout=previous.layout;self.ratio=previous.ratio;
+        for(int i=0;i<4;i++){
+            self.views[i]=previous.views[i];
+            auto& v=self.views[i];
+            v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
+            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.epsilon=float(inputs.epsilon);
+        }
+        for(auto& [id,v]:windows){
+            v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
+            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.epsilon=float(inputs.epsilon);
+        }
+        // Re-select the current proof step on the rebuilt graph.
+        self.lastStep=-1;synchronize();
+        auto& h=histories[active];if(h.undo.size()>=24)h.undo.erase(h.undo.begin());
+        h.undo.push_back(std::move(previous));h.redo.clear();h.baseline=self;h.gesture=false;
+    }
+    void applyAnalysisInputs(const AnalysisAtlas::Inputs& inputs){
+        if(atlas.open&&AnalysisAtlas::supported(atlas.card().id))rebuildExample(inputs);
+    }
+    void exampleInputs(){
+        if(!atlas.open||!atlas.card().example)return;
+        if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();
+        if(ImGui::Button("Example inputs")){
+            pendingAnalysis=analysisInputs;
+            pendingOrder=exampleOrder?exampleOrder:atlas.card().preset=="dihedral"&&atlas.card().id=="II.2.1"?3:6;
+            pendingDivisor=exampleDivisor?exampleDivisor:3;
+            ImGui::OpenPopup("atlas-inputs");
+        }
+        if(ImGui::BeginPopup("atlas-inputs")){
+            if(AnalysisAtlas::supported(atlas.card().id)){
+                auto& p=pendingAnalysis;
+                ImGui::TextUnformatted("Numerical illustration (not a proof)");
+                auto adjust=[&](const char* name,double& x,float lo,float hi){
+                    float v=float(x);if(ImGui::SliderFloat(name,&v,lo,hi,"%.3g",ImGuiSliderFlags_AlwaysClamp))x=v;
+                };
+                adjust("Center / limit",p.center,-10,10);adjust("Radius / amplitude",p.radius,.1f,5);
+                adjust("Epsilon",p.epsilon,.01f,2);
+                adjust("Second value / shift",p.other,-10,10);
+                const auto& id=atlas.card().id;
+                if(id.starts_with("A.3.")||id=="A.4.6")
+                    ImGui::Combo("Function family",&p.family,"Quadratic\0Sine\0Cubic\0");
+                else if(id.starts_with("A.2.")||id=="A.4.3")
+                    ImGui::Combo("Sequence family",&p.family,"1/(n+1)\01/(n+1)^2\0(1/2)^n\0");
+                if(id=="A.2.5"||id=="A.2.6"||id=="A.2.7"){
+                    if(id!="A.2.7")ImGui::SliderInt("Index stride",&p.stride,1,8);
+                    ImGui::SliderInt("Index offset",&p.offset,0,8);
+                }
+                ImGui::TextWrapped("Rebuild replaces this example's edited graph, including added or removed objects. Undo restores its previous construction.");
+                ImGui::BeginDisabled(!p.valid());
+                if(ImGui::Button("Rebuild example")){
+                    applyAnalysisInputs(p);ImGui::CloseCurrentPopup();
+                }
+                ImGui::EndDisabled();
+                ImGui::SameLine();if(ImGui::Button("Defaults"))p=AnalysisAtlas::Inputs{};
+            }else if(adjustableFiniteExample()){
+                const auto& preset=atlas.card().preset;
+                ImGui::SliderInt(preset=="dihedral"?"Polygon order":"Group order",&pendingOrder,2,preset=="dihedral"?6:12);
+                bool needsDivisor=preset=="map"||preset=="exact"||preset=="split"||preset=="subgroup";
+                if(needsDivisor){
+                    auto allowed=[&](int m){return pendingOrder%m==0&&(preset!="split"||std::gcd(m,pendingOrder/m)==1);};
+                    if(!allowed(pendingDivisor)||pendingDivisor>pendingOrder)pendingDivisor=1;
+                    if(ImGui::BeginCombo(preset=="subgroup"?"Subgroup order":"Target order",std::to_string(pendingDivisor).c_str())){
+                        for(int m=1;m<=pendingOrder;m++)if(allowed(m)&&ImGui::Selectable(std::to_string(m).c_str(),m==pendingDivisor))pendingDivisor=m;
+                        ImGui::EndCombo();
+                    }
+                }
+                ImGui::TextWrapped("Rebuild replaces this example's edited graph. Undo restores its previous construction.");
+                if(ImGui::Button("Rebuild example")){
+                    rebuildExample(analysisInputs,pendingOrder,needsDivisor?pendingDivisor:pendingOrder);ImGui::CloseCurrentPopup();
+                }
+            }else{
+                ImGui::TextWrapped("Editable source objects and maps in this example. The authored proof is independent of changes.");
+                for(auto& [i,g]:w.objects)if(!hidden(i)){
+                    ImGui::PushID(i);
+                    if(ImGui::Selectable(name(i).c_str())){selectNode(i);atlas.showConstruction();ImGui::CloseCurrentPopup();}
+                    ImGui::PopID();
+                }
+                if(ImGui::Button("Open construction")){atlas.showConstruction();ImGui::CloseCurrentPopup();}
+            }
+            ImGui::EndPopup();
+        }
     }
     struct ProofStep {Str reason,tex;int node=0,map=0;};
     Str statement,leanDraft;
@@ -611,6 +715,7 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     void updateMap(int id,Algebra::Arrow replacement,bool record=true){
         auto& original=w.arrows.at(id);
+        if(original.relation==Relation::Sequence)replacement.relation=Relation::Sequence;
         AtlasMapEdits::Batch history;
         if(!original.first&&!original.image.empty()&&original.image!=replacement.image&&
            original.image.size()==replacement.image.size()){
@@ -761,7 +866,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(!editing&&fn&&object!=target&&g.form==Form::Interval&&dst.form==Form::Interval&&dst.lo<=g.lo&&g.hi<=dst.hi){
             if(ImGui::Button("+ Inclusion")){finishMap(includeObjects(object,target),popup);return;}
         }
-        if(fn&&g.realLine()&&dst.realLine()){
+        if(fn&&(g.realLine()||g.base=="N"&&g.rank==1)&&dst.realLine()){
             ImGui::TextUnformatted("f(x)");
             ImGui::SetNextItemWidth(-1);
             ImGui::InputTextWithHint("##formula","sin(x) + x^2",&realInput);
@@ -2215,9 +2320,13 @@ class MathSandbox final : public Panel, private MathDocument {
         const auto& preset=card.preset;
         layout=3;
         views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
-        if(auto scene=AtlasSemantics::build(card.id,card.example)){
+        auto authored=AnalysisAtlas::supported(card.id)?AnalysisAtlas::build(card.id,analysisInputs):AtlasSemantics::build(card.id,card.example);
+        if(auto scene=std::move(authored)){
             w=std::move(scene->w);nodeTex=std::move(scene->nodes);edgeTex=std::move(scene->edges);
             bindings=std::move(scene->steps);attachFreeBases();select(w.objects.begin()->first);
+            if(AnalysisAtlas::supported(card.id)){
+                for(auto& v:views)v.epsilon=float(analysisInputs.epsilon);
+            }
             if(arrow)selectArrow(arrow);
             return;
         }
@@ -2516,13 +2625,14 @@ class MathSandbox final : public Panel, private MathDocument {
             }
         }else if(preset=="cyclic"||preset=="dihedral"){
             if(preset=="cyclic"){
-                cyclic(6);cyclic(6);
+                int count=exampleOrder?exampleOrder:6;
+                cyclic(count);cyclic(count);
                 Map shift;
-                for(int i=0;i<6;i++)shift.push_back((i+card.element)%6);
+                for(int i=0;i<count;i++)shift.push_back((i+card.element)%count);
                 int k=w.link(1,2,shift,false,Morph::Function);
                 edgeTex[k]="L_{"+std::to_string(card.element)+"}";
             }else{
-                int n=card.id=="II.2.1"?3:6;
+                int n=exampleOrder?exampleOrder:card.id=="II.2.1"?3:6;
                 w.add({Kind::Dihedral,n,2});
                 w.add({Kind::Dihedral,n,2});
                 Map reflection,rotation;
@@ -2538,12 +2648,15 @@ class MathSandbox final : public Panel, private MathDocument {
             w.objects.at(1).y=w.objects.at(2).y=.5f;
 
         }else if(preset=="zero"){
-            cyclic(1);cyclic(6);cyclic(1);
-            w.link(1,2,{0});w.link(2,3,Map(6,0));
+            int count=exampleOrder?exampleOrder:6;
+            cyclic(1);cyclic(count);cyclic(1);
+            w.link(1,2,{0});w.link(2,3,Map(count,0));
             highlights={1,2,1};
         }else if(preset=="subgroup"){
-            cyclic(3);cyclic(6);
-            w.link(1,2,{0,2,4});edgeTex[1]="\\iota";
+            int count=exampleOrder?exampleOrder:6,d=exampleDivisor?exampleDivisor:3;
+            cyclic(d);cyclic(count);
+            Map values;for(int j=0;j<d;j++)values.push_back(j*(count/d));
+            w.link(1,2,std::move(values));edgeTex[1]="\\iota";
 
         }else if(preset=="homology"||preset=="cokernel"){
             cyclic(2);cyclic(4);
@@ -2551,8 +2664,10 @@ class MathSandbox final : public Panel, private MathDocument {
             int g=preset=="homology"?w.link(2,cyclic(2),{0,1,0,1}):w.cokernel(1);
             highlights=chain={1,g};views[2]={Diagram};arrangeChain();
         }else if(preset=="map"||preset=="iso"||preset=="exact"||preset=="split"){
-            cyclic(6);cyclic(preset=="iso"?6:3);
-            int f=w.link(1,2,preset=="iso"?Map{0,5,4,3,2,1}:Map{0,1,2,0,1,2});
+            int count=exampleOrder?exampleOrder:6,d=preset=="iso"?count:exampleDivisor?exampleDivisor:3;
+            cyclic(count);cyclic(d);
+            Map values;for(int j=0;j<count;j++)values.push_back(preset=="iso"?(count-j)%count:j%d);
+            int f=w.link(1,2,std::move(values));
             edgeTex[f]="\\phi";
             examples[1]=f;
             if(preset!="map"&&preset!="iso"){
@@ -2712,6 +2827,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(!w.objects.contains(1))return;
         if(preset=="cyclic"){
             select(1);
+            k%=w.objects.at(1).size();
             w.objects.at(1).a=k;
             if(w.arrows.contains(1)){
                 auto& shift=w.arrows.at(1).image;
@@ -2879,11 +2995,19 @@ class MathSandbox final : public Panel, private MathDocument {
            scope.objects.size()==size_t(w.arrows.at(arrow).from==w.arrows.at(arrow).to?1:2)){
             auto& f=w.arrows.at(arrow);
             auto& g=w.objects.at(f.from);
-            if(f.relation==Relation::Sequence&&f.formula.valid()){
+            if((f.relation==Relation::Sequence||g.base=="N"&&g.rank==1)&&w.realMap(arrow)){
                 ImGui::BeginChild("sequence");
-                MathNotation::expression(edge(arrow)+"(n)="+f.formula.source,19);
-                RibbonVisual::sequence(f.formula,notation(f.from),notation(f.to),v.epsilon);
-                ImGui::SliderFloat("##epsilon",&v.epsilon,.03f,.7f,"epsilon = %.3f");
+                MathNotation::expression(edge(arrow)+"(n)"+(f.formula.valid()?"="+f.formula.source:""),19);
+                double l=0;bool mark=w.objects.at(f.to).base!="N";
+                if(atlas.open&&AnalysisAtlas::supported(atlas.card().id)){
+                    const auto& id=atlas.card().id;auto& p=analysisInputs;l=p.center;
+                    if(id=="A.2.7"){mark=mark&&f.first;l+=p.radius;}
+                    if(id=="A.3.2"&&f.first)l=p.other;
+                    if(id=="A.2.9"){if(arrow==3)l=p.center+p.other;if(arrow==4)l=p.center*p.other;}
+                }
+                RibbonVisual::sequence([&](double n){return w.evaluateReal(arrow,n).value_or(NAN);},
+                    notation(f.from),notation(f.to),v.epsilon,l,mark);
+                if(mark)ImGui::SliderFloat("##epsilon",&v.epsilon,.01f,2.f,"epsilon = %.3f");
                 ImGui::EndChild();return true;
             }
             if(g.realLine()&&w.objects.at(f.to).realLine()&&w.realMap(arrow)){
@@ -2900,7 +3024,10 @@ class MathSandbox final : public Panel, private MathDocument {
                 Str rule=f.formula.valid()?f.formula.source:f.polynomial.size()==4?realFormulaText(f.polynomial.data()):f.path.empty()?"x":"";
                 MathNotation::expression(edge(arrow)+"(x)"+(rule.empty()?"":"="+rule),19);
                 double l=v.domainCenter-v.domainRadius,r=v.domainCenter+v.domainRadius;
-                if(g.form==Form::Interval){l=g.lo;r=g.hi;}
+                if(g.form==Form::Interval){
+                    l=g.tex.starts_with("(")?std::nextafter(g.lo,g.hi):g.lo;
+                    r=g.tex.ends_with(")")?std::nextafter(g.hi,g.lo):g.hi;
+                }
                 float height=std::max(120.f,ImGui::GetContentRegionAvail().y-4);
                 v.probe=RibbonVisual::realBands([&](double x){return w.evaluateReal(arrow,x).value_or(NAN);},
                     notation(f.from),notation(f.to),edge(arrow),height,(l+r)/2,std::max(1e-8,(r-l)/2),v.rangeRadius,v.rangeCenter);
@@ -3379,6 +3506,7 @@ public:
             if(ImGui::GetContentRegionAvail().x<160)ImGui::NewLine();
             atlas.navigate();
             synchronize();
+            exampleInputs();
         }
         if(ImGui::GetContentRegionAvail().x>135)ImGui::SameLine();sceneTools();
         ImGui::SameLine();if(ImGui::Button("Help"))helpOpen=!helpOpen;

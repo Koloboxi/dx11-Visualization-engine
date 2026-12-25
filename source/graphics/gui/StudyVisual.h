@@ -174,24 +174,27 @@ inline void axis(const S& name,double center,double radius,float height){
         p.dot(t,.5f,gold,5);p.tex(t,.5f-25/height,decimal(center+(t-.55f)*radius/.4),gold,.15f,17);
     }
 }
-inline void sequence(const RealMath::Formula& f,const S& source,const S& target,float eps){
+inline void sequence(auto f,const S& source,const S& target,float eps,double center=0,bool showLimit=true){
     Paint p(std::clamp(ImGui::GetContentRegionAvail().y-40.f,185.f,360.f));
     double bound=1;
-    for(int i=1;i<=36;i++)if(std::isfinite(f(i)))bound=std::max(bound,std::abs(f(i)));
+    for(int i=0;i<36;i++)if(std::isfinite(f(i)))bound=std::max(bound,std::abs(f(i)-center));
     p.line(.12f,.18f,.96f,.18f,blue);
     p.line(.12f,.65f,.96f,.65f,mint);
     p.tex(.06f,.18f,source,blue,.11f);
     p.tex(.06f,.65f,target,mint,.11f);
-    p.box(.54f,.65f,.84f,float(.55*eps/bound),mint,28,2);
-    for(int i=1;i<=36;i++){
-        float x=.12f+.84f*(i-1)/35;
+    if(showLimit){
+        p.box(.54f,.65f,.84f,float(.55*eps/bound),mint,28,2);
+        p.tex(.06f,.65f+22/p.height,decimal(center),mint,.1f,13);
+    }
+    for(int i=0;i<36;i++){
+        float x=.12f+.84f*i/35;
         double y=f(i);if(!std::isfinite(y))continue;
-        float z=.65f-float(.275*y/bound);
+        float z=.65f-float(.275*(y-center)/bound);
         bool hot=ImGui::IsWindowHovered()&&std::abs(ImGui::GetIO().MousePos.x-p.pt(x,z).x)<.0119f*p.width;
-        C color=hot?gold:std::abs(y)<eps?mint:blue;
+        C color=hot?gold:showLimit&&std::abs(y-center)<eps?mint:blue;
         p.line(x,.18f,x,z,fade(color,hot?230:64));
         p.dot(x,.18f,color,hot?4.f:2.f);p.dot(x,z,color,hot?5.f:3.f);
-        if(i==1||i%5==0)p.tex(x,.095f,std::to_string(i),white,.065f,15);
+        if(i%5==0)p.tex(x,.095f,std::to_string(i),white,.065f,15);
         if(hot)p.tex(.54f,.30f,std::to_string(i)+"\\mapsto "+decimal(y),gold,.6f);
     }
 }

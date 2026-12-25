@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 build=$(mktemp -d)
 trap 'rm -rf -- "$build"' EXIT
 compiler=${CXX:-c++}
-for t in algebra atlas_semantics; do
+for t in algebra atlas_semantics analysis_atlas; do
     "$compiler" -std=c++20 -O1 "tests/$t.cpp" -o "$build/$t"
     "$build/$t"
 done
