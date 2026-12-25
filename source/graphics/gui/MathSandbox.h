@@ -1,5 +1,5 @@
 ﻿#pragma once
-#include "../AtlasSemantics.h"
+#include "../AtlasMapEdits.h"
 #include "Panel.h"
 #include "StudyAtlas.h"
 #include "FreeCayley.h"
@@ -125,6 +125,8 @@ struct MathDocument {
     double start = 0;
     Map highlights;
     std::vector<AtlasSemantics::Step> bindings;
+    std::vector<AtlasMapEdits::Batch> undoTables,redoTables;
+    Str tableMessage;
     int lastStep=-1;
     std::map<int,int> examples;
 };
@@ -472,7 +474,20 @@ class MathSandbox final : public Panel, private MathDocument {
         nodes.clear();edges={k};
         if(popup)ImGui::CloseCurrentPopup();
     }
-    void updateMap(int id,Algebra::Arrow replacement){
+    void rememberTables(AtlasMapEdits::Batch batch){
+        if(batch.empty())return;
+        if(undoTables.size()>=32)undoTables.erase(undoTables.begin());
+        undoTables.push_back(std::move(batch));redoTables.clear();
+    }
+    void updateMap(int id,Algebra::Arrow replacement,bool record=true){
+        auto& original=w.arrows.at(id);
+        AtlasMapEdits::Batch history;
+        if(!original.first&&!original.image.empty()&&original.image!=replacement.image&&
+           original.image.size()==replacement.image.size()){
+            if(record)history.push_back({id,original.from,original.to,original.type,original.image,replacement.image});
+            // A table edit changes the function, not the role of the edge.
+            replacement.relation=original.relation;replacement.regular=original.regular;replacement.projection=original.projection;
+        }
         auto changed=w.replace(id,std::move(replacement));
         // A finite action and its permutation representation share the
         // same data. The latter is the editable generator presentation.
@@ -514,6 +529,61 @@ class MathSandbox final : public Panel, private MathDocument {
         std::erase_if(edges,[&](int k){return !w.arrows.contains(k);});
         if(std::any_of(chain.begin(),chain.end(),[&](int k){return !w.arrows.contains(k);}))chain.clear();
         finishMap(id,false);
+        rememberTables(std::move(history));
+    }
+    bool replayTables(const AtlasMapEdits::Batch& batch,bool forward){
+        for(auto& e:batch){
+            if(!e.matches(w,forward?e.before:e.after)||
+               !Algebra::validMap(w.objects.at(e.from),w.objects.at(e.to),forward?e.after:e.before,e.type))return false;
+        }
+        // Capture document state so interdependent edits (e.g. curried
+        // actions that update a sibling) cannot partially apply a batch.
+        auto before=static_cast<const MathDocument&>(*this);
+        try{
+            for(auto& e:batch){
+                if(!e.matches(w,forward?e.before:e.after))throw std::runtime_error("Conflicting map edit");
+                auto copy=w.arrows.at(e.key);copy.image=forward?e.after:e.before;
+                updateMap(e.key,std::move(copy),false);
+            }
+        }catch(...){static_cast<MathDocument&>(*this)=std::move(before);return false;}
+        return true;
+    }
+    bool stepTables(bool forward){
+        auto& source=forward?redoTables:undoTables;
+        if(source.empty())return false;
+        auto batch=source.back();
+        if(!replayTables(batch,forward))return false;
+        source.pop_back();(forward?undoTables:redoTables).push_back(std::move(batch));return true;
+    }
+    void tableTools(){
+        if(ImGui::Button("Table edits"))ImGui::OpenPopup("table-history");
+        if(!ImGui::BeginPopup("table-history"))return;
+        ImGui::TextDisabled("Finite map tables only (not the whole document).");
+        for(bool redo:{false,true}){
+            ImGui::BeginDisabled((redo?redoTables:undoTables).empty());
+            if(ImGui::Button(redo?"Redo table edit":"Undo table edit"))
+                tableMessage=stepTables(redo)?"OK":"Map changed; operation not applied.";
+            ImGui::EndDisabled();if(!redo)ImGui::SameLine();
+        }
+        if(atlas.open&&atlas.card().example&&!bindings.empty()&&std::any_of(w.arrows.begin(),w.arrows.end(),[](auto& item){return !item.second.first&&!item.second.image.empty();})){
+            ImGui::Separator();ImGui::TextDisabled("This example: original finite arrows only.");
+            bool save=ImGui::Button("Save changed tables");ImGui::SameLine();bool load=ImGui::Button("Apply saved tables");
+            if(save||load)try{
+                auto base=AtlasSemantics::build(atlas.card().id,true);
+                if(!base)throw std::runtime_error("Missing scene template");
+                auto file=AtlasMapEdits::file(active);
+                if(save){
+                    auto edits=AtlasMapEdits::diff(base->w,w);
+                    AtlasMapEdits::save(file,active,edits);tableMessage="Saved tables: "+std::to_string(edits.size());
+                }else{
+                    auto edits=AtlasMapEdits::load(file,active,base->w,w);
+                    if(!replayTables(edits,true))throw std::runtime_error("Conflicting table edit");
+                    tableMessage="Applied tables: "+std::to_string(edits.size());rememberTables(std::move(edits));
+                }
+            }catch(const std::exception& e){tableMessage=e.what();}
+        }
+        if(!tableMessage.empty())ImGui::TextWrapped("%s",tableMessage.c_str());
+        ImGui::EndPopup();
     }
     void links(Group& g,bool popup=false,int editing=0){
         auto commit=[&](int k){
@@ -880,7 +950,7 @@ class MathSandbox final : public Panel, private MathDocument {
             Str term=symbol(i);
             auto assignment=definition(i);
             if(!assignment.empty()&&assignment!=term)term+="="+assignment;
-            Str type=g.set()?"Set":g.ring()?"Ring":g.module()?"Mod":g.abstract()&&!g.rank&&(g.form==Form::Auto||g.form==Form::Category)&&!derived.contains(i)?"Obj":"Grp";
+            Str type=g.form==Form::Category?"Obj":g.set()?"Set":g.ring()?"Ring":g.module()?"Mod":g.abstract()&&!g.rank&&(g.form==Form::Auto||g.form==Form::Category)&&!derived.contains(i)?"Obj":"Grp";
             if(mathRow("##object",term,"\\in\\mathrm{"+type+"}",object==i)){
                 select(i);nodes={i};edges.clear();
             }
@@ -2321,15 +2391,6 @@ class MathSandbox final : public Panel, private MathDocument {
             w.objects.at(1).x=.22f;w.objects.at(2).x=.78f;
             w.objects.at(1).y=w.objects.at(2).y=.5f;
 
-        }else if(preset=="ring"||preset=="field"||preset=="polynomial"){
-            int n=preset=="field"?5:6;
-            cyclic(n);
-            w.objects.at(1).x=w.objects.at(1).y=.5f;
-            Map times;
-            for(int x=0;x<n;x++)times.push_back(2*x%n);
-            examples[2]=w.link(1,1,times);
-            edgeTex[1]="m_2";
-
         }else if(preset=="zero"){
             cyclic(1);cyclic(6);cyclic(1);
             w.link(1,2,{0});w.link(2,3,Map(6,0));
@@ -2498,6 +2559,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(arrow)selectArrow(arrow);
     }
     void applyParameter(){
+        if(!bindings.empty())return;
         auto& preset=atlas.card().preset;
         int k=atlas.parameter();
         if(!w.objects.contains(1))return;
@@ -2510,8 +2572,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 edgeTex[1]="L_{"+std::to_string(k)+"}";
                 selectArrow(1);
             }
-        }else if(preset=="map"||preset=="ring"||preset=="field"||preset=="polynomial"){
-            int dst=preset=="map"?2:1;
+        }else if(preset=="map"){
+            int dst=2;
             if(!w.objects.contains(dst))return;
             if(!w.arrows.contains(examples[k])){
                 Map values;
@@ -2720,7 +2782,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 if(i>=0&&i<int(bindings.size())){
                     auto& b=bindings[i];
                     ImGui::TextDisabled("%s",AtlasSemantics::caption(b.status(w)));
-                    ImGui::TextWrapped("%s",b.witness.c_str());
+                    ImGui::TextWrapped("В исходной сцене: %s",b.witness.c_str());
                 }else ImGui::TextDisabled("%s",AtlasSemantics::caption(AtlasSemantics::Evidence::Unchecked));
             }
             ImGui::PushID(active.c_str());
@@ -2905,6 +2967,7 @@ public:
             atlas.open=!atlas.open;
             synchronize();
         }
+        ImGui::SameLine();tableTools();
         if(atlas.open){
             ImGui::SameLine();
             if(ImGui::GetContentRegionAvail().x<160)ImGui::NewLine();

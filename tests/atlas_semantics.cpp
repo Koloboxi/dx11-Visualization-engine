@@ -1,4 +1,4 @@
-#include "../source/graphics/AtlasSemantics.h"
+#include "../source/graphics/AtlasMapEdits.h"
 #include <cassert>
 #include <iostream>
 
@@ -18,7 +18,7 @@ int main(){
     assert(assoc.w.arrows.at(l).image.size()==216&&assoc.steps.back().status(assoc.w)==Evidence::Exact);
     auto changed=assoc.w.arrows.at(assoc.w.arrows.at(l).second);
     changed.image[0]=1;assoc.w.replace(assoc.w.arrows.at(l).second,changed);
-    assert(assoc.steps.back().status(assoc.w)==Evidence::Unchecked);
+    assert(assoc.steps.back().status(assoc.w)==Evidence::Mismatch);
     auto quot=quotientProduct(true);
     auto [qm,mq]=quot.steps.back().equality;
     assert(quot.steps.back().status(quot.w)==Evidence::Exact);
@@ -52,5 +52,24 @@ int main(){
             if(a.type==Morph::Module)assert(b->w.objects.at(a.from).scalars==b->w.objects.at(a.to).scalars);
         }
     }
+    auto original=quotientProduct(true);auto edited=original.w;
+    auto altered=edited.arrows.at(2);altered.image[0]=1;edited.replace(2,altered);
+    auto delta=AtlasMapEdits::diff(original.w,edited);assert(delta.size()==1);
+    std::stringstream wire;AtlasMapEdits::write(wire,"II.7.4#example",delta);
+    auto apply=AtlasMapEdits::read(wire,"II.7.4#example",original.w,original.w);
+    assert(apply.size()==1&&apply.front().after==altered.image);
+    auto reject=[&](auto encoded){
+        std::istringstream input(encoded);
+        try{AtlasMapEdits::read(input,"II.7.4#example",original.w,original.w);return false;}
+        catch(const std::runtime_error&){return true;}
+    };
+    assert(reject("AtlasTables 1 wrong 0")&&reject("AtlasTables 1 II.7.4#example 99999")&&reject(wire.str()+"unexpected"));
+    assert(reject(wire.str().substr(0,wire.str().size()/2)));
+    auto data=std::filesystem::temp_directory_path()/("atlas-map-test-"+std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()))/"table.txt";
+    AtlasMapEdits::save(data,"II.7.4#example",delta);
+    assert(AtlasMapEdits::load(data,"II.7.4#example",original.w,original.w).size()==1);
+    AtlasMapEdits::save(data,"II.7.4#example",{});
+    assert(AtlasMapEdits::load(data,"II.7.4#example",original.w,original.w).empty());
+    std::filesystem::remove(data);std::filesystem::remove(data.parent_path());
     std::cout<<"Atlas semantics: opposite/mono/epi routes; 216 triples; 144 representative substitutions; Horner; bounds; two sequences; 26 typed examples OK\n";
 }

@@ -434,6 +434,14 @@ struct SandboxTest {
             }
             s.views[0].whole=true;frame(s);s.views[0].whole=false;
             assert(s.views[2].mode==MathDocument::Diagram);
+            if(card.id=="II.7.4"){
+                auto original=s.w.arrows.at(2),edit=original;edit.image[0]=1;s.updateMap(2,edit);
+                assert(s.bindings.back().status(s.w)==AtlasSemantics::Evidence::Mismatch);
+                assert(s.stepTables(false)&&s.w.arrows.at(2).image==original.image);
+                assert(s.bindings.back().status(s.w)==AtlasSemantics::Evidence::Exact);
+                assert(s.stepTables(true)&&s.w.arrows.at(2).image==edit.image);
+                assert(s.stepTables(false)&&s.w.arrows.at(2).image==original.image);
+            }
             if(card.id=="A.3.4")assert(s.w.evaluateReal(3,-2.)==5.);
             if(card.id=="II.5.1")assert(s.w.objects.at(1).freeWord);
             if(card.model=="action"){

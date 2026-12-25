@@ -107,7 +107,7 @@ A.2.4	monotone	x_n;L;L-\varepsilon
 A.2.5	subseq	n;k(n);x_{k(n)}
 A.2.6	cauchy	x_m;L;x_n
 A.2.7	nested	I_n;x_{k(n)};L
-A.2.9	sumlimit	x_n;y_n;x_n+y_n
+A.2.9	sumlimit	x_n;y_n;x_n+y_n;w_n=x_ny_n
 A.3.1	puncture	a;L;\delta
 A.3.2	heine	x_n;f(x_n);a
 A.3.3	continuous	a;f(a);\delta

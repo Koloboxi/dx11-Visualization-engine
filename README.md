@@ -208,6 +208,32 @@ middle button and reset with **Fit**.
   illustration where available. Diagrams contain the maps, inclusions and exact sequences.
   **Lean 4** switches a Proof pane to the source corresponding to that card.
   In a regular workspace the same switch opens a separate editable Lean draft.
+- On migrated cards, a proof step selects a **set of actual arrows** in both
+  views. Compare the upper/lower rows in **I.3.2**, or try **II.10.1 → Try
+  example**: both bracketings of multiplication are tested on all 216 triples
+  of the noncommutative group D₃. Change a table value to see whether the two
+  paths still agree. A match is exact **for that finite model**, not a proof of
+  the theorem. Other statuses distinguish a numerical example, a schematic
+  general case, an unverified binding, and a checked mismatch. The explanation
+  describes the authored construction, not a proof about a user's edits.
+- **Table edits** undoes/redoes up to 32 finite map-table edits per document;
+  unrelated objects are not rolled back. For migrated finite atlas examples,
+  **Save changed tables** writes a versioned per-card overlay under
+  `DX11VisualizationEngine/AtlasTables` in the user's local application data.
+  Reopen the example and choose **Apply saved tables** to restore it. The loader
+  checks the original maps, types and bounds and refuses conflicting edits.
+  This is **not a full document save**: added objects, notes, symbolic rules,
+  deleted arrows and window/layout changes are not persisted.
+- Author semantic scenes in `source/graphics/AtlasSemantics.h` on top of
+  `Algebra::Workspace`, independently of ImGui. Both projections use that
+  same workspace. `Step` holds arrow references and optional parallel-map
+  equality, reevaluated against the edited graph. Old cards without such a
+  binding are explicitly unverified; they have not all been semantically
+  re-authored. The Lean source is independent of these executable examples.
+- From the repository root on Linux, `bash tests/run_atlas.sh` compiles the
+  algebra, semantic and headless ImGui tests with a C++20 compiler and the
+  bundled assets. No display, DirectX or Lean installation is needed.
+  This does not replace a native Windows/DX11 renderer smoke test.
 - **Proof** introduces terms before the steps. First appearances open
   automatically. Expand earlier terms for a reminder or open **Словарь**
   to search definitions across all chapters. Chapter search also checks

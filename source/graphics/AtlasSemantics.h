@@ -8,7 +8,7 @@
 namespace AtlasSemantics {
 using namespace Algebra;
 using S=std::string;
-enum class Evidence { Schematic, Numerical, Exact, Unchecked };
+enum class Evidence { Schematic, Numerical, Exact, Unchecked, Mismatch };
 struct Step {
     Map arrows;
     S witness;
@@ -22,12 +22,13 @@ struct Step {
         if(a==w.arrows.end()||b==w.arrows.end())return Evidence::Unchecked;
         auto& f=a->second;auto& g=b->second;
         if(f.from!=g.from||f.to!=g.to||!w.objects.contains(f.from)||w.objects.at(f.from).abstract()||
-           int(f.image.size())!=w.objects.at(f.from).size()||f.image!=g.image)return Evidence::Unchecked;
-        return Evidence::Exact;
+           int(f.image.size())!=w.objects.at(f.from).size()||g.image.size()!=f.image.size())return Evidence::Unchecked;
+        return f.image==g.image?Evidence::Exact:Evidence::Mismatch;
     }
 };
 inline const char* caption(Evidence e){
     switch(e){
+        case Evidence::Mismatch:return "Не совпадает: таблицы дают разные значения";
         case Evidence::Exact:return "Точно: равенство на всём конечном носителе";
         case Evidence::Numerical:return "Численный пример, не доказательство";
         case Evidence::Schematic:return "Схема общего случая";
@@ -92,10 +93,10 @@ inline Scene cancellation(){
     Scene s;auto obj=[&](S name,float x){return s.symbol(name,Form::Category,x,.50f);};
     int t=obj("T",.08f),a=obj("A",.36f),b=obj("B",.64f),z=obj("Z",.92f);
     auto arr=[&](int i,int j,S label){return s.map(i,j,label,{},Relation::Map,Morph::Formal);};
-    int u=arr(t,a,"u"),v=arr(t,a,"v"),f=arr(a,b,"f"),p=arr(b,z,"p"),q=arr(b,z,"q");
-    int fu=s.composite(u,f,"fu"),fv=s.composite(v,f,"fv"),pf=s.composite(f,p,"pf"),qf=s.composite(f,q,"qf");
+    int u=arr(t,a,"u"),v=arr(t,a,"v"),f=arr(a,b,"f"),p=arr(b,z,"u"),q=arr(b,z,"v");
+    int fu=s.composite(u,f,"fu"),fv=s.composite(v,f,"fv"),pf=s.composite(f,p,"uf"),qf=s.composite(f,q,"vf");
     s.step({fu,fv,f,u,v},"Моно: для любой пары T → A из fu = fv следует u = v.");
-    s.step({pf,qf,f,p,q},"Эпи: для любой пары B → Z из pf = qf следует p = q.");
+    s.step({pf,qf,f,p,q},"Эпи: для любой пары B → Z из uf = vf следует u = v.");
     return s;
 }
 inline Scene associative(bool finite){
@@ -111,19 +112,23 @@ inline Scene associative(bool finite){
         one=s.carrier("1",{"*"},.84f,.12f);unit=s.map(one,d,"e",{0});
     }else{
         a=s.symbol("G^3",Form::Product,.12f,.5f);b=s.symbol("G^2",Form::Product,.48f,.19f);
-        c=s.symbol("G^2",Form::Product,.48f,.83f);d=s.symbol("G",Form::Group,.85f,.5f,Structure::Group);
-        one=s.symbol("1",Form::Category,.84f,.12f);unit=s.map(one,d,"e");
+        c=s.symbol("G^2",Form::Product,.48f,.83f);d=s.symbol("G",Form::Category,.85f,.5f);
+        one=s.symbol("1",Form::Category,.84f,.12f);unit=s.map(one,d,"e",{},Relation::Map,Morph::Formal);
     }
     auto arrow=[&](int x,int y,S label,auto fun){
-        return finite?s.table(x,y,label,fun,Relation::Operation):s.map(x,y,label,{},Relation::Operation);
+        return finite?s.table(x,y,label,fun,Relation::Operation):s.map(x,y,label,{},Relation::Operation,Morph::Formal);
     };
     int l=arrow(a,b,"m\\times 1",[&](int i){return group.mul(i/36,(i/6)%6)*6+i%6;});
     int r=arrow(a,c,"1\\times m",[&](int i){return i/36*6+group.mul((i/6)%6,i%6);});
     auto m=[&](int i){return group.mul(i/6,i%6);};
     int lm=arrow(b,d,"m",m),rm=arrow(c,d,"m",m);
     int left=s.composite(l,lm,"(ab)c"),right=s.composite(r,rm,"a(bc)");
+    if(!finite){
+        s.pairs(l,{{"(a,b,c)","(ab,c)"}});s.pairs(r,{{"(a,b,c)","(a,bc)"}});
+        s.pairs(lm,{{"(ab,c)","(ab)c"}});s.pairs(rm,{{"(a,bc)","a(bc)"}});
+    }
     s.step({lm,unit},"Умножение G² → G и единица 1 → G.");
-    s.step({l,r,lm,rm},"Слева перемножаем первые две координаты, справа последние две.");
+    s.step({l,r,lm,rm},finite?"Слева перемножаем первые две координаты, справа последние две.":"Для обобщённых элементов a,b,c: T → G слева соединяем первые две координаты, справа последние две.");
     s.compare(left,right,finite?"Сравнение двух таблиц на всех 216 тройках D₃.":"Оба композита имеют тип G³ → G. Аксиома требует их равенства.",finite);
     return s;
 }
@@ -200,7 +205,7 @@ inline Scene bounds(bool example){
     }
     s.step({incl,sup},example?"Каждая точка [0,1] не больше 1; сравнивай включение и постоянную 1.":"Для каждого x ∈ S требуется x ≤ s.");
     s.step({sup,upper,incl},example?"1 принадлежит [0,1], поэтому любая верхняя грань M ≥ 1. Например, 2 тоже верхняя грань, но не наименьшая.":"Среди всех верхних граней s наименьшая: s ≤ M. Грань не обязана принадлежать S.");
-    s.step({inf,incl},example?"Двойственно, 0 принадлежит [0,1] и является наибольшей нижней гранью.":"Обратив порядок, получаем наибольшую нижнюю грань.");
+    s.step({sup,upper,inf,incl},example?"Для верхних граней 1 ≤ M (например, 1 ≤ 2). Двойственно, 0 — наибольшая нижняя грань [0,1].":"Полнота даёт s для непустого ограниченного сверху S; обратив порядок, получаем инфимум.");
     return s;
 }
 inline Scene sequenceArithmetic(bool example){
@@ -343,15 +348,20 @@ inline std::optional<Scene> typedExample(const S& id){
             s.compare(h,m,"L₂L₂=L₄ на всём Z/6.",true);
         }
     }else return std::nullopt;
+    if(s.steps.empty())return std::nullopt;
+    return s;
+}
+inline Scene concrete(Scene s){
+    for(auto& step:s.steps)if(!step.equality.first&&step.evidence==Evidence::Schematic)step.evidence=Evidence::Numerical;
     return s;
 }
 inline std::optional<Scene> build(const S& id,bool example){
     if(id=="I.3.2")return opposite();
     if(id=="I.4.2")return cancellation();
-    if(id=="II.10.1")return associative(example);
-    if(id=="II.7.4")return quotientProduct(example);
-    if(id=="III.1.5")return horner(example);
-    if(id=="A.1.2")return bounds(example);
+    if(id=="II.10.1")return example?concrete(associative(true)):associative(false);
+    if(id=="II.7.4")return example?concrete(quotientProduct(true)):quotientProduct(false);
+    if(id=="III.1.5")return example?concrete(horner(true)):horner(false);
+    if(id=="A.1.2")return example?concrete(bounds(true)):bounds(false);
     if(id=="A.2.9")return sequenceArithmetic(example);
     if(example)return typedExample(id);
     return std::nullopt;
