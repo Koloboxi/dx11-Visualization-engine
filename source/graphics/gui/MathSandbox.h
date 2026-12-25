@@ -47,7 +47,8 @@ struct MathDocument {
         Point insertion{};
         float domainRadius=3.14159265f;
         float yaw=.58f, tilt=.42f;
-        std::map<int,std::array<Map,4>> prefixes;
+        std::map<int,std::map<int,Map>> prefixes; // actual block identity, no four-block cap
+        std::map<std::pair<int,int>,std::pair<int,int>> railFrames;
         bool rowHover=false;
         float rangeRadius=0,rangeCenter=0,epsilon=.24f;
         RibbonVisual::Probe probe;
@@ -244,12 +245,12 @@ class MathSandbox final : public Panel, private MathDocument {
             self.views[i]=previous.views[i];
             auto& v=self.views[i];
             v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
-            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
             v.epsilon=float(inputs.epsilon);
         }
         for(auto& [id,v]:windows){
             v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;
-            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
+            v.pending.reset();v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.plotOptions.clear();v.previousNodes.clear();v.previousEdges.clear();
             v.epsilon=float(inputs.epsilon);
         }
         // Re-select the current proof step on the rebuilt graph.
@@ -3352,7 +3353,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Click: select a node or arrow. Ctrl/Shift+click: extend selection. Drag nodes or drag empty space to box-select. Double-click a node and click a target to make a map. Shift+A: insert object. Right-click a node or arrow: rename, inspect, generate free group, show basis or edit map.");
             ImGui::TextWrapped("Ctrl+A selects visible items; Delete removes selection; Escape cancels. Ctrl+Z undo; Ctrl+Y or Ctrl+Shift+Z redo. Alt snaps alignment; Alt+Shift/Ctrl snaps paths; Alt+Ctrl+wheel adjusts link length.");
             ImGui::SeparatorText("Ribbons and views");
-            ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. The final closed silhouette with an ellipsis denotes the remaining generators, not a finite group.");
+            ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
             ImGui::TextWrapped("Ribbons projection: Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions.");
             ImGui::SeparatorText("Documents and proof");
             ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
@@ -3394,7 +3395,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(v.mode!=Ribbons||v.binding!=arrow)v.binding=0;
         if(v.mode==Ribbons&&ribbonTools(v,scope))return;
         if(w.objects.empty()&&v.mode!=Diagram){ImGui::NewLine();return;}
-        if (ImGui::Button("Fit")) { v.zoom=1; v.pan={};v.scroll.clear();v.prefixes.clear();v.yaw=.58f;v.tilt=.42f; }
+        if (ImGui::Button("Fit")) { v.zoom=1; v.pan={};v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.yaw=.58f;v.tilt=.42f; }
         if(!w.objects.empty()){
             ImGui::SameLine();
             auto p=ImGui::GetCursorScreenPos();
@@ -3470,7 +3471,8 @@ class MathSandbox final : public Panel, private MathDocument {
             else for(int k:scope.arrows)if(MapPlot::kind(w,k)!=MapPlot::Kind::None){plotArrow=k;break;}
         }
         bool standalonePlot=plotArrow&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1&&scope.objects.size()<=2;
-        bool infinite=!plotArrow&&!symbolicWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
+        bool rollingWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return FreeCayley::railSpec(w,i).has_value();});
+        bool infinite=!plotArrow&&!symbolicWindow&&!rollingWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
             scope.objects.size()<=(arrow?2:1)&&complexStrip;
         if (v.mode==Ribbons) {
             if(infinite||plotArrow&&v.plotMode==MapPlot::Hybrid&&!v.whole&&moduleWindow){

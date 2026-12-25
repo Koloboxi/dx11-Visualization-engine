@@ -222,15 +222,21 @@ middle button and reset with **Fit**.
   finite enumerations. Ctrl+wheel changes the grid on ℚ/ℝ or the imaginary
   slice on ℂ. Existing free-module coordinate controls still work.
 - Free-group Ribbons use reduced-word Cayley charts in all scopes (single,
-  Whole diagram, inclusion chains and multiselection). Generator ports
-  extend the actual chart vertices into the adjacent ribbons. Hovering a
-  visible word traces evaluated images and visible preimages; a missing
-  endpoint outside the viewed chart is not fabricated. On a countably
-  generated group, the first two charts show six actual generators,
-  followed by a closed projected 3D silhouette containing an ellipsis.
-  The charts are finite views of the infinite free group, not a finite
-  enumeration of its elements. A countable free group can be inserted
-  directly and has its own initially hidden natural-number basis.
+  Whole diagram, inclusion chains and multiselection). For finite rank
+  greater than three and natural/integer/rational countable bases, the generator ports form
+  one continuous, horizontally scrollable basis ribbon. Each block of one
+  to three generators has its own Cayley chart rooted at identity; chart
+  centers, generator extensions and basis cells move together from their
+  actual global indices. At either viewport edge the chart and its
+  extensions fade into the closed silhouette of its 3D projection. A
+  countable continuation has an ellipsis; a finite basis stops at its
+  endpoint, without an invented continuation. Integer and rational bases can use
+  explicitly enumerated basis indices, not a finite truncation of the set. The actual N or finite carrier
+  object, when visible, uses the same scroll position as its free-group
+  chart in that view. Hovering a visible reduced word traces evaluated
+  images and visible preimages, not an enumeration of infinite fibers.
+  A directly created countably generated group has its own initially
+  hidden natural-number basis.
 - Free groups and manually created free modules have a generating-set
   object and canonical inclusion. Show/hide that automatically created
   basis using the free object's right-click menu. Right-click any

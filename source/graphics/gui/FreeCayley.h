@@ -50,20 +50,20 @@ inline Word wordAt(const Tree& tree,int i,int base){
 struct Options {
     std::vector<std::string> names;
     bool continuation=false, compact=false, symbolic=false, schematic=false;
-    int depth=5;
+    int depth=5,firstGenerator=0;
 };
 struct Anchor {
-    Word word;P position;std::string label;bool generator=false;
+    Word word;P position;std::string label;bool generator=false;float opacity=1;
 };
 struct Chart {
     int base,dim;Word prefix;const Tree* tree=nullptr;
-    std::vector<P> points;
+    std::vector<P> points;float opacity=1;
 };
 struct Preview {
     std::vector<Anchor> anchors;
     std::vector<Chart> charts;
     std::optional<Anchor> hover;
-    std::optional<P> locate(const Word& word)const{
+    std::optional<P> locate(const Word& word,float* opacity=nullptr)const{
         for(auto& c:charts){
             if(word.size()<c.prefix.size()||!std::equal(c.prefix.begin(),c.prefix.end(),word.begin()))continue;
             int k=0;
@@ -73,7 +73,7 @@ struct Preview {
                 for(int x=k+1;x<int(c.tree->size());x++)if((*c.tree)[x].parent==k&&(*c.tree)[x].letter==letter){next=x;break;}
                 k=next;if(k<0)break;
             }
-            if(k>=0)return c.points[k];
+            if(k>=0){if(opacity)*opacity=c.opacity;return c.points[k];}
         }
         return {};
     }
@@ -84,7 +84,8 @@ struct Preview {
     }
 };
 inline std::string generatorName(const Options& o,int index){
-    return index<int(o.names.size())?o.names[index]:std::string(1,char('a'+index));
+    int local=index-o.firstGenerator;
+    return local>=0&&local<int(o.names.size())?o.names[local]:std::string(1,char('a'+index));
 }
 inline std::string displayWord(const Word& word,const Options& options){
     std::string result;
@@ -153,6 +154,7 @@ template<class Canvas> struct Region {
     Region(Canvas& c,float x,float y,float width,float height):parent(c),x(x),y(y),width(width),height(height),z(c.z),
         mouse{c.mouse.x-x,c.mouse.y-y},hover(c.hit(x,y,width/2,height/2)),dl(c.dl){}
     P at(float a,float b)const{return parent.at(x+a,y+b);}
+    bool hit(float a,float b,float w,float h)const{return hover&&std::abs(mouse.x-a)<w&&std::abs(mouse.y-b)<h;}
     void formula(float a,float b,const std::string& s,C col,float size){parent.formula(x+a,y+b,s,col,size);}
 };
 inline void ribbon(auto& c,P a,P b,float half,C col){
@@ -192,7 +194,7 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
     P anchor{};
     auto& chosen=view.prefixes[id];
     for(int block=0;block<count;block++){
-        int base=block*3,dim=std::min(3,rank-base);
+        int localBase=block*3,base=options.firstGenerator+localBase,dim=std::min(3,rank-localBase);
         const auto& tree=(options.depth<=3?shortTrees:options.depth==4?mediumTrees:trees)[dim-1];
         float center=(block-(slots-1)*.5f)*w;
         float pad=options.compact?8.f:26.f;
@@ -219,7 +221,7 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
             if(block==0)preview->anchors.push_back({{},points[0],"1",false});
             for(int k=0;k<dim;k++){
                 Word gen=prefix;gen.push_back(base+k+1);
-                P port=base+k<int(strip.size())?strip[base+k]:points[2*k+1];
+                P port=localBase+k<int(strip.size())?strip[localBase+k]:points[2*k+1];
                 preview->anchors.push_back({gen,port,displayWord(gen,options),true});
             }
             if(hover>=0){Word word=prefix;auto local=wordAt(tree,hover,base);word.insert(word.end(),local.begin(),local.end());preview->hover=Anchor{word,points[hover],displayWord(word,options),false};}
@@ -243,7 +245,7 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         }
         for(int k=0;k<dim;k++){
             P source=points[2*k+1];
-            if(base+k<int(strip.size()))ribbon(c,source,strip[base+k],half,alpha(colors[k],64));
+            if(localBase+k<int(strip.size()))ribbon(c,source,strip[localBase+k],half,alpha(colors[k],64));
             float labelStep=std::min(38.f,w/std::max(1,dim));
             float x=center+(k-(dim-1)*.5f)*labelStep;
             c.dl->AddLine(c.at(x-9,top+8),c.at(x-2,top+8),colors[k],1.7f);
@@ -331,4 +333,159 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         c.formula(center,mid,"\\cdots",ink,std::clamp(w*.3f,12.f,32.f));
     }
 }
+// All screen geometries in a rolling view derive from the same semantic
+// integer basis index. A finite rail has a real right endpoint; F(N) does not.
+struct RailSpec {
+    int basis=0,total=0; // total == -1: countably infinite natural basis
+    bool symbolic=false,natural=false;
+    Algebra::NumberDomain domain=Algebra::NumberDomain::None;
+    std::pair<int,int> key()const{return {basis,natural?-10:-20};}
+};
+inline std::optional<RailSpec> railSpec(const Algebra::Workspace& w,int id){
+    auto& g=w.objects.at(id);
+    int basis=g.freeBasis&&w.objects.contains(g.freeBasis)?g.freeBasis:id;
+    if(g.freeWord&&g.rank>3)return RailSpec{basis,g.rank,false,false};
+    if(g.symbolicFree&&basis!=id){
+        auto& b=w.objects.at(basis);
+        auto domain=b.numbers();
+        if(domain==Algebra::NumberDomain::Natural||domain==Algebra::NumberDomain::Integer||domain==Algebra::NumberDomain::Rational)
+            return RailSpec{basis,-1,true,domain==Algebra::NumberDomain::Natural,domain};
+        if(!b.abstract()&&b.size()>3)return RailSpec{basis,b.size(),true,false};
+    }
+    return {};
+}
+inline float smooth(float x){x=std::clamp(x,0.f,1.f);return x*x*(3-2*x);}
+struct RailSlot { int index;float x,opacity; };
+struct RailBlock { int base,dimension;float x,body,outline; };
+struct RailWindow {
+    float offset=0,pitch=0;
+    std::vector<RailSlot> cells;
+    std::vector<RailBlock> blocks;
+};
+inline std::pair<float,float> railBounds(int total){
+    if(total<0)return {4.f,100000.f};
+    float center=std::min(4.f,(total-1)*.5f);
+    return {center,std::max(center,total-1-center)};
+}
+inline RailWindow railWindow(const RailSpec& spec,float offset,float width){
+    auto [lo,hi]=railBounds(spec.total);
+    RailWindow out;out.offset=std::clamp(offset,lo,hi);out.pitch=std::max(3.f,std::min(62.f,width/14.f));
+    int first=std::max(0,int(std::floor(out.offset-6.7f))),last=int(std::ceil(out.offset+6.7f));
+    if(spec.total>=0)last=std::min(last,spec.total-1);
+    for(int i=first;i<=last;i++){
+        float dx=i-out.offset,opacity=smooth((6.65f-std::abs(dx))/1.2f);
+        if(opacity>.001f)out.cells.push_back({i,dx*out.pitch,opacity});
+    }
+    int firstBlock=std::max(0,int(std::floor((out.offset-7.5f)/3))),lastBlock=int(std::ceil((out.offset+7.5f)/3));
+    if(spec.total>=0)lastBlock=std::min(lastBlock,(spec.total-1)/3);
+    for(int b=firstBlock;b<=lastBlock;b++){
+        int base=b*3,dim=spec.total<0?3:std::min(3,spec.total-base);
+        if(dim<=0)continue;
+        float dx=base+(dim-1)*.5f-out.offset,d=std::abs(dx),vis=smooth((7.35f-d)/1.15f);
+        float body=smooth((6.f-d)/2.f);
+        if(vis>.001f)out.blocks.push_back({base,dim,dx*out.pitch,body*vis,(1-body)*vis});
+    }
+    return out;
+}
+inline float advanceRail(auto& view,const RailSpec& spec,bool over){
+    auto key=spec.key();auto [lo,hi]=railBounds(spec.total);
+    auto [it,inserted]=view.scroll.try_emplace(key);auto& state=it->second;
+    if(inserted){state.offset=state.goal=lo;}
+    state.offset=std::clamp(state.offset,lo,hi);state.goal=std::clamp(state.goal,lo,hi);
+    auto& frames=view.railFrames[key];int frame=ImGui::GetFrameCount()+1;
+    auto& io=ImGui::GetIO();
+    if(over&&io.MouseWheel&&frames.second!=frame){state.goal=std::clamp(state.goal-io.MouseWheel,lo,hi);frames.second=frame;}
+    // A visible basis and its chart use this exact same state. Smooth once
+    // per frame, even when both are drawn. A later wheel updates next frame.
+    if(frames.first!=frame){
+        state.offset+=(state.goal-state.offset)*(1-std::exp(-20*io.DeltaTime));
+        if(std::abs(state.goal-state.offset)<.002f)state.offset=state.goal;
+        frames.first=frame;
+    }
+    view.rowHover|=over;
+    return state.offset;
+}
+// A countable non-natural basis can use an explicit enumeration without
+// pretending that Z or Q is a finite carrier. Calkin-Wilf yields each
+// positive rational exactly once; signs alternate, and zero is first.
+inline std::pair<int,int> rationalIndex(int index){
+    if(!index)return {0,1};
+    unsigned k=unsigned((index+1)/2);int numerator=1,denominator=1;
+    unsigned highest=1;while(highest<=k/2)highest*=2;
+    for(unsigned bit=highest/2;bit;bit/=2){
+        if(k&bit)numerator+=denominator;else denominator+=numerator;
+    }
+    return {index%2?numerator:-numerator,denominator};
+}
+inline std::optional<double> railScalar(const RailSpec& spec,int index){
+    using Algebra::NumberDomain;
+    if(spec.natural||spec.domain==NumberDomain::Natural)return double(index);
+    if(spec.domain==NumberDomain::Integer)return double(index%2?(index+1)/2:-index/2);
+    if(spec.domain==NumberDomain::Rational){auto [n,d]=rationalIndex(index);return double(n)/d;}
+    return {};
+}
+inline std::string railName(const Algebra::Workspace& w,const RailSpec& spec,int index,bool generator){
+    if(!generator){
+        auto& b=w.objects.at(spec.basis);
+        if(spec.natural)return std::to_string(index);
+        if(spec.domain==Algebra::NumberDomain::Integer)return std::to_string(index%2?(index+1)/2:-index/2);
+        if(spec.domain==Algebra::NumberDomain::Rational){auto [n,d]=rationalIndex(index);return std::to_string(n)+(d==1?"":"/"+std::to_string(d));}
+        if(!b.abstract())return b.label(index);
+        return std::string(1,char('a'+index));
+    }
+    if(!spec.symbolic)return std::string(1,char('a'+index));
+    return "["+railName(w,spec,index,false)+"]";
+}
+inline void fadeVertices(ImDrawList* dl,int start,float opacity){
+    for(int i=start;i<dl->VtxBuffer.Size;i++){
+        auto& col=dl->VtxBuffer[i].col;
+        col=alpha(col,int(float(col>>24)*std::clamp(opacity,0.f,1.f)));
+    }
+}
+inline void rollingDraw(auto& region,auto& view,const Algebra::Workspace& w,int groupId,int chartId,
+                        const RailSpec& spec,const RailWindow& rail,float top,float bottom,float railY,
+                        Preview& preview,const std::vector<std::optional<Word>>* images=nullptr){
+    preview=Preview{};
+    auto& g=w.objects.at(groupId);
+    for(auto block:rail.blocks){
+        float width=std::max(8.f,block.dimension*rail.pitch);
+        Region chart(region,block.x,0,width,region.height);
+        Options opt;opt.compact=true;opt.symbolic=spec.symbolic;opt.firstGenerator=block.base;
+        opt.depth=block.body<.15f||width*chart.z<110?3:width*chart.z<250?4:5;
+        for(int j=0;j<block.dimension;j++)opt.names.push_back(railName(w,spec,block.base+j,true));
+        std::vector<P> ports;
+        for(int j=0;j<block.dimension;j++)ports.push_back({(block.base+j-rail.offset)*rail.pitch-block.x,railY});
+        struct ChartView {
+            float& yaw;float& tilt;std::map<int,std::map<int,Word>> prefixes;
+        } local{view.yaw,view.tilt,{}};
+        auto& selected=view.prefixes[chartId][block.base/3];
+        local.prefixes[0][0]=selected;
+        Preview one;int start=region.dl->VtxBuffer.Size;
+        // Every chart is rooted at the identity of its own generator subset.
+        // Unlike a prefix-rebased chart, its ports always represent literal
+        // basis generators even after selecting a reduced word.
+        chart.hover=chart.hover&&block.body>.22f;
+        draw(chart,local,g,0,top,bottom,ports,std::min(8.f,rail.pitch*.28f),images,&one,opt);
+        selected=local.prefixes[0][0];fadeVertices(region.dl,start,block.body);
+        one.translate(block.x,0);
+        if(block.outline>.002f&&!one.charts.empty()){
+            P mid{block.x,(top+bottom)*.5f};
+            auto hull=treeSilhouette(one.charts.front().points,mid);
+            std::vector<P> canvas;for(auto p:hull)canvas.push_back(region.at(p.x,p.y));
+            auto c=region.at(mid.x,mid.y);C fill=alpha(IM_COL32(71,100,152,42),int(42*block.outline));
+            for(size_t j=0;j<canvas.size();j++)region.dl->AddTriangleFilled(c,canvas[j],canvas[(j+1)%canvas.size()],fill);
+            if(canvas.size()>=3)region.dl->AddPolyline(canvas.data(),int(canvas.size()),alpha(ink,int(210*block.outline)),ImDrawFlags_Closed,std::max(1.f,region.z));
+            if(spec.total<0)region.formula(mid.x,mid.y,"\\cdots",alpha(ink,int(255*block.outline)),std::clamp(width*.22f,12.f,32.f));
+        }
+        if(block.body>.05f){
+            for(auto& c:one.charts){c.opacity=block.body;preview.charts.push_back(std::move(c));}
+            if(one.hover){one.hover->opacity=block.body;preview.hover=std::move(one.hover);}
+            for(auto& a:one.anchors)if(!a.generator){a.opacity=block.body;preview.anchors.push_back(std::move(a));}
+        }
+    }
+    // Rail cells remain the exact basis even while a chart is a silhouette.
+    // Map trace links attach to these stable ports, never to a fake vertex.
+    for(auto item:rail.cells)preview.anchors.push_back({{item.index+1},{item.x,railY},railName(w,spec,item.index,true),true,item.opacity});
+}
+
 }

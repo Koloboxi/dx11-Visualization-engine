@@ -156,7 +156,7 @@ struct Strip {
     Map coordinates;
     std::vector<std::pair<float,int>> rows;
     std::set<int> sampleWitnesses; // exact evaluated images, not additional grid cells
-    bool freeGraph=false,symbolicGraph=false,schematicGraph=false;
+    bool freeGraph=false,symbolicGraph=false,schematicGraph=false,rollingBasis=false,basisIndexed=false;
     float graphWidth=0;
     FreeCayley::Preview freePreview;
     std::vector<bool> generatorPorts;
@@ -191,7 +191,13 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
             if(j!=b.cells.end())link(k,int(j-b.cells.begin()),mint);
         }
     }else if(!f.image.empty()){
-        for(int k=0;k<int(f.image.size());k++)link(k,f.image[k],f.image[k]==0&&f.type!=Morph::Function?gold:mint);
+        for(int k=0;k<int(a.cells.size());k++){
+            int source=a.basisIndexed&&k<int(a.values.size())&&!a.values[k].empty()?a.values[k][0]:k;
+            if(source<0||source>=int(f.image.size()))continue;
+            int y=f.image[source];C color=y==0&&f.type!=Morph::Function?gold:mint;
+            if(b.basisIndexed){for(int j=0;j<int(b.values.size());j++)if(b.values[j]==Map{y})link(k,j,color);}
+            else link(k,y,color);
+        }
     }else if(w.objects.at(f.from).form==Form::Zero&&f.type!=Morph::Function){
         if(b.values.empty())link(0,0,gold);
         else for(int j=0;j<int(b.values.size());j++)
@@ -373,15 +379,38 @@ inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float widt
     }
 }
 inline int wordAnchor(Strip& a,const FreeCayley::Anchor& anchor){
-    for(int k=0;k<int(a.values.size());k++)if(a.values[k]==anchor.word)return k;
+    for(int k=0;k<int(a.values.size());k++)if(a.values[k]==anchor.word){
+        if(!a.generatorPorts[k]&&anchor.opacity>a.positions[k].alpha){
+            a.positions[k]={anchor.position.x,anchor.position.y,anchor.opacity};
+        }
+        return k;
+    }
     a.values.push_back(anchor.word);a.cells.push_back(anchor.label);
-    a.positions.push_back({anchor.position.x,anchor.position.y,1});a.generatorPorts.push_back(anchor.generator);
+    a.positions.push_back({anchor.position.x,anchor.position.y,anchor.opacity});a.generatorPorts.push_back(anchor.generator);
     return int(a.cells.size())-1;
 }
 inline int addVisibleWord(Strip& a,const Workspace& w,int id,const Map& word){
     if(!a.freeGraph||a.symbolicGraph)return -1;
-    auto p=a.freePreview.locate(word);if(!p)return -1;
-    return wordAnchor(a,{word,*p,Algebra::element(w.objects.at(id),word),false});
+    float opacity=1;auto p=a.freePreview.locate(word,&opacity);if(!p)return -1;
+    return wordAnchor(a,{word,*p,Algebra::element(w.objects.at(id),word),false,opacity});
+}
+inline void basisRow(auto& c,auto& view,Strip& a,const Workspace& w,const FreeCayley::RailSpec& spec,float width,float hh){
+    bool over=c.hit(a.x,a.y,width*.5f,hh+7);
+    auto rail=FreeCayley::railWindow(spec,FreeCayley::advanceRail(view,spec,over),width);
+    a.pitch=rail.pitch;a.half=hh;a.basisIndexed=spec.domain!=NumberDomain::Rational;
+    a.cells.clear();a.values.clear();a.positions.clear();a.samples.clear();
+    for(auto cell:rail.cells){
+        a.cells.push_back(FreeCayley::railName(w,spec,cell.index,false));
+        a.positions.push_back({a.x+cell.x,a.y,cell.opacity});
+        if(auto value=FreeCayley::railScalar(spec,cell.index)){
+            a.samples.push_back(*value);
+            if(spec.domain!=NumberDomain::Rational)a.values.push_back({int(*value)});
+        }else a.values.push_back({cell.index});
+    }
+    if(!rail.cells.empty()){
+        if(rail.cells.front().index>0)c.text(a.x-6.75f*rail.pitch,a.y,"...",muted,14);
+        if(spec.total<0||rail.cells.back().index<spec.total-1)c.text(a.x+6.75f*rail.pitch,a.y,"...",muted,14);
+    }
 }
 inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int key,
                     float width,float height,int selectedMap=0){
@@ -396,6 +425,32 @@ inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int ke
     a.half=height/2;a.pitch=std::clamp(chartWidth/3,10.f,54.f);
     a.cells.clear();a.values.clear();a.positions.clear();a.samples.clear();a.generatorPorts.clear();
     FreeCayley::Region region(c,a.x,a.y,width,height);
+    std::vector<std::optional<Map>> images;
+    if(g.freeWord&&w.arrows.contains(selectedMap)){
+        const auto& f=w.arrows.at(selectedMap);const auto& source=w.objects.at(f.from);
+        if(f.to==key&&source.freeWord&&f.type==Morph::Group){
+            for(int j=1;j<=source.rank;j++)images.push_back(w.evaluate(selectedMap,{j}));
+            if(std::any_of(images.begin(),images.end(),[](auto& x){return !x;}))images.clear();
+        }
+    }
+    if(auto spec=FreeCayley::railSpec(w,key)){
+        a.rollingBasis=true;
+        float yRail=height/2-11;
+        bool over=c.hit(a.x,a.y+yRail,width/2,24);
+        auto rail=FreeCayley::railWindow(*spec,FreeCayley::advanceRail(view,*spec,over),width);
+        a.pitch=rail.pitch;
+        c.dl->PushClipRect(region.at(-width/2,-height/2),region.at(width/2,height/2),true);
+        FreeCayley::rollingDraw(region,view,w,key,id,*spec,rail,-height/2+12,height/2-35,yRail,a.freePreview,images.empty()?nullptr:&images);
+        c.dl->PopClipRect();
+        a.freePreview.translate(a.x,a.y);
+        for(auto& anchor:a.freePreview.anchors)wordAnchor(a,anchor);
+        if(a.freePreview.hover)wordAnchor(a,*a.freePreview.hover);
+        if(!rail.cells.empty()){
+            if(rail.cells.front().index>0)c.text(a.x-6.75f*rail.pitch,a.y+yRail,"...",muted,14);
+            if(spec->total<0||rail.cells.back().index<spec->total-1)c.text(a.x+6.75f*rail.pitch,a.y+yRail,"...",muted,14);
+        }
+        return;
+    }
     std::vector<ImVec2> ports;
     float plotWidth=(width-10)/slots;
     for(int k=0;k<rank;k++){
@@ -406,14 +461,6 @@ inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int ke
     }
     auto lo=region.at(-width/2,-height/2),hi=region.at(width/2,height/2);
     c.dl->PushClipRect(lo,hi,true);
-    std::vector<std::optional<Map>> images;
-    if(g.freeWord&&w.arrows.contains(selectedMap)){
-        const auto& f=w.arrows.at(selectedMap);const auto& source=w.objects.at(f.from);
-        if(f.to==key&&source.freeWord&&f.type==Morph::Group){
-            for(int j=1;j<=source.rank;j++)images.push_back(w.evaluate(selectedMap,{j}));
-            if(std::any_of(images.begin(),images.end(),[](auto& x){return !x;}))images.clear();
-        }
-    }
     FreeCayley::draw(region,view,g,id,-height/2+10,height/2-25,ports,
                     std::min(8.f,a.pitch*.28f),images.empty()?nullptr:&images,&a.freePreview,opt);
     c.dl->PopClipRect();
@@ -430,6 +477,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         intervals(c,w,s,name,edge);return;
     }
     auto levels=layers(w,s);
+    std::map<int,FreeCayley::RailSpec> railBases;
+    for(int id:s.objects)if(auto rail=FreeCayley::railSpec(w,id))if(rail->basis!=id)railBases.emplace(rail->basis,*rail);
     std::map<int,Strip> strips;
     for(int id:s.objects){
         auto& g=w.objects.at(id);
@@ -614,7 +663,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 }
                 continue;
             }
-            if(g.form==Form::Interval){
+            if(railBases.contains(key(id))){
+                basisRow(c,view,a,w,railBases.at(key(id)),width,hh);
+            }else if(g.form==Form::Interval){
                 a.cells.clear();a.samples.clear();a.positions.clear();a.values.clear();
                 bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
                 int count=7;a.pitch=std::min(62.f,width/float(count));
@@ -896,9 +947,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 auto p=a.pos(i);int strength=lit.intensity[{id,i}];
                 C col=strength?gold:colors.contains({id,i})?colors.at({id,i}):tint(real);
                 if(a.generatorPorts[i]){
-                    float hw=std::min(18.f,a.pitch*.43f);
-                    c.box(p.x,p.y,hw,9,fade(col,strength?125:45),fade(col,185));
-                    text(p.x,p.y,a.cells[i],hw*1.8f,white,13);
+                    float hw=a.rollingBasis?a.pitch*.47f:std::min(18.f,a.pitch*.43f);
+                    float rh=a.rollingBasis?hh:9.f;
+                    c.box(p.x,p.y,hw,rh,fade(col,int((strength?125:45)*p.alpha)),fade(col,int(185*p.alpha)));
+                    text(p.x,p.y,a.cells[i],hw*1.8f,fade(white,int(255*p.alpha)),a.rollingBasis?16.f:13.f);
                 }else if(strength||colors.contains({id,i})){
                     c.dl->AddCircle(c.at(p.x,p.y),std::max(3.f,4*c.z),fade(col,strength?255:170),12,1.6f);
                 }

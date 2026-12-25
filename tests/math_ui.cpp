@@ -133,10 +133,37 @@ struct SandboxTest {
         auto opt=FreeCayley::overviewOptions(s.w,symbolic);
         assert(opt.symbolic&&opt.continuation&&opt.names.front()=="[0]"&&opt.names.back()=="[5]");
         Strip graph;freeRow(c,s.views[0],graph,s.w,symbolic,symbolic,690,300);
-        assert(graph.freeGraph&&graph.symbolicGraph&&graph.freePreview.charts.size()==2&&s.w.objects.at(symbolic).rank==0);
+        assert(graph.freeGraph&&graph.symbolicGraph&&graph.freePreview.charts.size()>=2&&s.w.objects.at(symbolic).rank==0);
         Strip numbers;numbers.cells={"0","1","2","3","4","5","6"};
-        auto canonical=connect(s.w,inc,numbers,graph);assert(canonical.paths.size()==6);
+        auto canonical=connect(s.w,inc,numbers,graph);assert(canonical.paths.size()==7);
         for(auto path:canonical.paths)assert(graph.cells[path.to]=="["+numbers.cells[path.from]+"]");
+        auto spec=FreeCayley::railSpec(s.w,symbolic);assert(spec&&spec->basis==basis&&spec->natural);
+        auto initial=FreeCayley::railWindow(*spec,0,690),moved=FreeCayley::railWindow(*spec,8.5f,690);
+        assert(initial.offset==4&&moved.offset==8.5f&&initial.cells.front().index==0&&moved.cells.front().index>0);
+        auto blockAt=[](const FreeCayley::RailWindow& rail,int k){return *std::find_if(rail.blocks.begin(),rail.blocks.end(),[&](auto b){return b.base==k;});};
+        auto oldBlock=blockAt(initial,9),newBlock=blockAt(moved,9);
+        assert(oldBlock.outline>oldBlock.body&&newBlock.body>newBlock.outline&&newBlock.x<oldBlock.x);
+        FreeCayley::RailSpec finite{a,15,false,false};
+        auto end=FreeCayley::railWindow(finite,10000,690);assert(end.offset==10&&end.cells.back().index==14);
+        std::set<std::pair<int,int>> rationals;
+        for(int j=0;j<100;j++){auto q=FreeCayley::rationalIndex(j);assert(std::gcd(std::abs(q.first),q.second)==1&&rationals.insert(q).second);}
+        auto smallRank=FreeCayley::railWindow({a,6,false,false},100,690);assert(smallRank.offset==2.5f&&smallRank.cells.size()==6);
+        // Same state is consumed once per frame, even when both visual
+        // basis and graph are rendered and receive the same wheel event.
+        auto& view=s.views[0];view.scroll.erase(spec->key());view.railFrames.clear();
+        auto& io=ImGui::GetIO();io.MouseWheel=-3;
+        float center1=FreeCayley::advanceRail(view,*spec,true),center2=FreeCayley::advanceRail(view,*spec,true);io.MouseWheel=0;
+        assert(center1==center2&&view.scroll.at(spec->key()).goal==7);
+        Strip basisStrip;basisStrip.x=-200;basisStrip.y=200;
+        basisRow(c,view,basisStrip,s.w,*spec,690,18);
+        Strip graphStrip;graphStrip.x=200;graphStrip.y=-50;
+        freeRow(c,view,graphStrip,s.w,symbolic,symbolic,690,300);
+        auto synced=connect(s.w,inc,basisStrip,graphStrip);
+        assert(synced.paths.size()==basisStrip.cells.size());
+        for(auto path:synced.paths){
+            assert(graphStrip.cells[path.to]=="["+basisStrip.cells[path.from]+"]");
+            assert(std::abs((graphStrip.positions[path.to].x-graphStrip.x)-(basisStrip.positions[path.from].x-basisStrip.x))<.001f);
+        }
         auto hull=FreeCayley::silhouette({{0,0},{1,0},{1,1},{0,1},{.5f,.5f}});
         assert(hull.size()==4);
         ImGui::End();ImGui::Render();
@@ -162,7 +189,7 @@ struct SandboxTest {
         assert(s.views[0].plottedArrows==1&&s.views[0].plottedPoints>100);
         assert(ImGui::GetDrawData()->TotalVtxCount>3000);
         s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows==1);
-        std::puts("Free overview: actual reduced-word chart anchors and images; 6 canonical N generator links; countable silhouette; Whole and isolated rendering OK");
+        std::puts("Free overview: actual reduced-word chart anchors and images; shared continuous N basis, finite clamp, moving fade/silhouette; Whole and isolated rendering OK");
     }
     static void ribbonEditor(MathSandbox& s,auto& frame){
         using namespace Algebra;
