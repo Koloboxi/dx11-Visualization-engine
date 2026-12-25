@@ -51,6 +51,11 @@ int main(){
     Group g{Algebra::Kind::Abstract,1,1};g.form=Form::Interval;g.structure=Structure::Set;g.base="R";g.rank=1;g.lo=-1;g.hi=1;g.tex="(-1,1]";
     int i=w.add(g),inc=fun(i,q,"x");auto part=MapPlot::build(w,inc,MapPlot::defaults(w,inc));
     assert(part.points.front().x==-1&&!part.points.front().valid&&part.points.back().valid);
+    Group punctured=g;punctured.form=Form::Set;punctured.tex="\\mathbb{R}^{*}";
+    int pr=w.add(punctured),fi=fun(pr,q,"x");
+    auto hole=MapPlot::build(w,fi,MapPlot::defaults(w,fi));
+    assert(!MapPlot::evaluateScalar(w,fi,0));
+    for(auto [i,j]:hole.segments)assert(hole.points[i].x*hole.points[j].x>0);
     std::vector<MapPlot::Box> blocked={{-250,120,130,45},{0,-150,130,45},{250,120,130,45}};
     auto cards=MapPlot::place(800,420,{{f,-250,120,0,-150},{seq,0,-150,250,120},{jump,-250,120,250,120}},blocked,f);
     assert(!cards.empty()&&cards.front().id==f);

@@ -56,6 +56,7 @@ struct MathDocument {
         std::map<int,MapPlot::Options> plotOptions;
         int plottedArrows=0;
         int plottedPoints=0;
+        int realAxesDrawn=0;
     };
     Algebra::Workspace w;
     int object = 1, arrow = 1, target = 2;
@@ -3036,16 +3037,12 @@ class MathSandbox final : public Panel, private MathDocument {
             if(ImGui::GetContentRegionAvail().x>110)ImGui::SameLine();
             if(ImGui::Checkbox("Chain",&v.expandInclusions))scope=ribbonSlice(v);
         }
-        if(!v.whole&&scope.objects.size()==1&&scope.arrows.empty()&&w.objects.contains(object)&&
-            w.objects.at(object).realLine()&&w.objects.at(object).form!=Form::Interval){
-            RibbonVisual::axis(notation(object),v.domainCenter,v.domainRadius,std::max(115.f,ImGui::GetContentRegionAvail().y-4));
-            return true;
-        }
         if(!v.whole&&scope.arrows.size()==1&&arrow&&scope.arrows.contains(arrow)&&
            scope.objects.size()==size_t(w.arrows.at(arrow).from==w.arrows.at(arrow).to?1:2)){
             auto& f=w.arrows.at(arrow);
             auto& g=w.objects.at(f.from);
-            if((f.relation==Relation::Sequence||g.base=="N"&&g.rank==1)&&w.realMap(arrow)){
+            if((f.relation==Relation::Sequence||g.base=="N"&&g.rank==1)&&w.realMap(arrow)&&
+               w.objects.at(f.to).form!=Form::Interval&&!RibbonVisual::puncturedReal(notation(f.to))&&!RibbonVisual::puncturedReal(w.objects.at(f.to).tex)){
                 ImGui::BeginChild("sequence");
                 MathNotation::expression(edge(arrow)+"(n)"+(f.formula.valid()?"="+f.formula.source:""),19);
                 double l=0;bool mark=w.objects.at(f.to).base!="N";
@@ -3055,12 +3052,15 @@ class MathSandbox final : public Panel, private MathDocument {
                     if(id=="A.3.2"&&f.first)l=p.other;
                     if(id=="A.2.9"){if(arrow==3)l=p.center+p.other;if(arrow==4)l=p.center*p.other;}
                 }
+                v.realAxesDrawn=w.objects.at(f.to).realLine()?1:0;
                 RibbonVisual::sequence([&](double n){return w.evaluateReal(arrow,n).value_or(NAN);},
-                    notation(f.from),notation(f.to),v.epsilon,l,mark);
+                    notation(f.from),notation(f.to),v.epsilon,l,mark,w.objects.at(f.to).realLine());
                 if(mark)ImGui::SliderFloat("##epsilon",&v.epsilon,.01f,2.f,"epsilon = %.3f");
                 ImGui::EndChild();return true;
             }
-            if(g.realLine()&&w.objects.at(f.to).realLine()&&w.realMap(arrow)){
+            if(g.realLine()&&w.objects.at(f.to).realLine()&&g.form!=Form::Interval&&w.objects.at(f.to).form!=Form::Interval&&
+               !RibbonVisual::puncturedReal(notation(object))&&!RibbonVisual::puncturedReal(notation(f.to))&&
+               !RibbonVisual::puncturedReal(g.tex)&&!RibbonVisual::puncturedReal(w.objects.at(f.to).tex)&&w.realMap(arrow)){
                 if(ImGui::GetContentRegionAvail().x>120)ImGui::SameLine();
                 if(ImGui::Button("Range"))ImGui::OpenPopup("realRange");
                 if(ImGui::BeginPopup("realRange")){
@@ -3079,7 +3079,7 @@ class MathSandbox final : public Panel, private MathDocument {
                     r=g.tex.ends_with(")")?std::nextafter(g.hi,g.lo):g.hi;
                 }
                 float height=std::max(120.f,ImGui::GetContentRegionAvail().y-4);
-                v.probe=RibbonVisual::realBands([&](double x){return w.evaluateReal(arrow,x).value_or(NAN);},
+                v.realAxesDrawn=2;v.probe=RibbonVisual::realBands([&](double x){return w.evaluateReal(arrow,x).value_or(NAN);},
                     notation(f.from),notation(f.to),edge(arrow),height,(l+r)/2,std::max(1e-8,(r-l)/2),v.rangeRadius,v.rangeCenter);
                 return true;
             }
@@ -3353,14 +3353,14 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Click: select a node or arrow. Ctrl/Shift+click: extend selection. Drag nodes or drag empty space to box-select. Double-click a node and click a target to make a map. Shift+A: insert object. Right-click a node or arrow: rename, inspect, generate free group, show basis or edit map.");
             ImGui::TextWrapped("Ctrl+A selects visible items; Delete removes selection; Escape cancels. Ctrl+Z undo; Ctrl+Y or Ctrl+Shift+Z redo. Alt snaps alignment; Alt+Shift/Ctrl snaps paths; Alt+Ctrl+wheel adjusts link length.");
             ImGui::SeparatorText("Ribbons and views");
-            ImGui::TextWrapped("Wheel over a number strip scrolls independently; Ctrl+wheel changes rational/real sampling or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
+            ImGui::TextWrapped("Wheel over a number strip or real number line scrolls independently; Ctrl+wheel changes the rational sample or real line scale, or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
             ImGui::TextWrapped("Ribbons projection: Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions.");
             ImGui::SeparatorText("Documents and proof");
             ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
         }ImGui::End();
     }
     void pane(View& v) {
-        v.plottedArrows=v.plottedPoints=0;
+        v.plottedArrows=v.plottedPoints=v.realAxesDrawn=0;
         ImGui::SetNextItemWidth(125);
         ImGui::Combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
         ImGui::SameLine();
@@ -3461,6 +3461,10 @@ class MathSandbox final : public Panel, private MathDocument {
         bool numericWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
             return w.objects.at(i).numbers(notation(i))!=Algebra::NumberDomain::None;
         });
+        bool realWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
+            auto& g=w.objects.at(i);return RibbonVisual::realCarrier(g,g.numbers(notation(i)),notation(i))||
+                (g.abstract()&&!g.freeWord&&g.base=="R"&&g.rank!=0);
+        });
         bool moduleWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
             auto& g=w.objects.at(i);return g.module()&&g.strips();
         });
@@ -3472,10 +3476,10 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         bool standalonePlot=plotArrow&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1&&scope.objects.size()<=2;
         bool rollingWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return FreeCayley::railSpec(w,i).has_value();});
-        bool infinite=!plotArrow&&!symbolicWindow&&!rollingWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
+        bool infinite=!plotArrow&&!symbolicWindow&&!rollingWindow&&!realWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
             scope.objects.size()<=(arrow?2:1)&&complexStrip;
         if (v.mode==Ribbons) {
-            if(infinite||plotArrow&&v.plotMode==MapPlot::Hybrid&&!v.whole&&moduleWindow){
+            if(infinite||((plotArrow&&v.plotMode==MapPlot::Hybrid||realWindow)&&!v.whole&&moduleWindow)){
                 auto rows=ribbonRows;
                 minWidth=536;
                 minSize=std::max(minSize,40.f*rows(g)+(arrow?40.f*rows(w.objects.at(w.arrows.at(arrow).to))+130:48));

@@ -174,10 +174,50 @@ inline void axis(const S& name,double center,double radius,float height){
         p.dot(t,.5f,gold,5);p.tex(t,.5f-25/height,decimal(center+(t-.55f)*radius/.4),gold,.15f,17);
     }
 }
-inline void sequence(auto f,const S& source,const S& target,float eps,double center=0,bool showLimit=true){
+inline void sequence(auto f,const S& source,const S& target,float eps,double center=0,bool showLimit=true,bool realTarget=false){
     Paint p(std::clamp(ImGui::GetContentRegionAvail().y-40.f,185.f,360.f));
     double bound=1;
     for(int i=0;i<36;i++)if(std::isfinite(f(i)))bound=std::max(bound,std::abs(f(i)-center));
+    if(realTarget){
+        const float left=.12f,right=.96f,top=.18f,bottom=.69f;
+        auto X=[&](int n){return left+(right-left)*n/35;};
+        auto Y=[&](double y){return (left+right)*.5f+float((y-center)/bound)*(right-left)*.5f;};
+        p.line(left,top,right,top,blue);p.line(left,bottom,right,bottom,mint,2);
+        p.tex(.06f,top,source,blue,.11f);p.tex(.06f,bottom,target,mint,.11f);
+        if(showLimit){
+            float a=Y(center-eps),b=Y(center+eps);
+            p.line(std::max(left,a),bottom,std::min(right,b),bottom,fade(gold,160),5);
+            p.tex(Y(center),bottom+30/p.height,decimal(center),gold,.12f,15);
+        }
+        for(int j=-4;j<=4;j++){
+            float x=Y(center+bound*j/4.);
+            p.line(x,bottom-4/p.height,x,bottom+4/p.height,mint);
+            if(j%2==0)p.tex(x,bottom+18/p.height,decimal(center+bound*j/4.),white,.14f,13);
+        }
+        auto mouse=ImGui::GetIO().MousePos;int selected=-1;double selectedY=NAN;
+        if(ImGui::IsWindowHovered()){
+            float mx=(mouse.x-p.origin.x)/p.width,my=(mouse.y-p.origin.y)/p.height;
+            if(std::abs(my-top)*p.height<=16&&mx>=left&&mx<=right)selected=int(std::round((mx-left)/(right-left)*35));
+            if(std::abs(my-bottom)*p.height<=18&&mx>=left&&mx<=right){
+                float best=6/p.width;
+                for(int n=0;n<36;n++)if(std::isfinite(f(n))){
+                    float distance=std::abs(Y(f(n))-mx);
+                    if(distance<best){best=distance;selectedY=f(n);}
+                }
+            }
+        }
+        for(int n=0;n<36;n++){
+            double y=f(n);if(!std::isfinite(y))continue;
+            bool hot=n==selected||std::isfinite(selectedY)&&y==selectedY;
+            C col=hot?gold:showLimit&&std::abs(y-center)<eps?mint:blue;
+            p.line(X(n),top,Y(y),bottom,fade(col,hot?230:55),hot?2.2f:1.f);
+            p.dot(X(n),top,col,hot?4:2);p.dot(Y(y),bottom,col,hot?4:2);
+            if(n%5==0)p.tex(X(n),top-18/p.height,std::to_string(n),white,.065f,13);
+            if(n==selected)p.tex(.54f,.90f,std::to_string(n)+"\\mapsto "+decimal(y),gold,.75f,16);
+        }
+        if(std::isfinite(selectedY))p.tex(.54f,.90f,"y="+decimal(selectedY),gold,.75f,16);
+        return;
+    }
     p.line(.12f,.18f,.96f,.18f,blue);
     p.line(.12f,.65f,.96f,.65f,mint);
     p.tex(.06f,.18f,source,blue,.11f);

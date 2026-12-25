@@ -125,7 +125,7 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
     for(int j=0;j<int(order.size());j++){
         auto id=order[j];auto& g=w.objects.at(id);
         float y=(j-(order.size()-1)*.5f)*step,a=at(g.lo),b=at(g.hi);
-        C col=hot&&probe>=g.lo&&probe<=g.hi?gold:j%2?mint:blue;
+        C col=hot&&probe>=g.lo&&probe<=g.hi&&!(g.tex.starts_with("(")&&probe==g.lo)&&!(g.tex.ends_with(")")&&probe==g.hi)?gold:j%2?mint:blue;
         c.formula(47-c.width/2,y,name(id),white,16);
         c.dl->AddLine(c.at(at(lo),y),c.at(at(hi),y),fade(muted,75));
         c.dl->AddLine(c.at(a,y),c.at(b,y),col,4*c.z);
@@ -157,6 +157,29 @@ struct Strip {
     std::vector<std::pair<float,int>> rows;
     std::set<int> sampleWitnesses; // exact evaluated images, not additional grid cells
     bool freeGraph=false,symbolicGraph=false,schematicGraph=false,rollingBasis=false,basisIndexed=false;
+    bool realAxis=false,boundedAxis=false,openLeft=false,openRight=false,excludeZero=false;
+    double axisLo=0,axisHi=1;
+    float axisLeft=0,axisRight=1;
+    std::vector<std::pair<double,double>> axisHighlights;
+    bool realCoordinates=false; // R-valued module coordinate rows, evaluator may only support integer probes
+    std::vector<std::pair<float,float>> axisRows; // row y, opacity
+    float coordinateWidth=0;
+    float xAt(double u)const{return axisLeft+float((u-axisLo)/std::max(1e-14,axisHi-axisLo))*(axisRight-axisLeft);}
+    double valueAt(float px)const{return axisLo+double((px-axisLeft)/std::max(1.f,axisRight-axisLeft))*(axisHi-axisLo);}
+    bool containsReal(double u)const{
+        return std::isfinite(u)&&u>=axisLo&&u<=axisHi&&!(openLeft&&u==axisLo)&&!(openRight&&u==axisHi)&&!(excludeZero&&u==0);
+    }
+    int realAnchor(double u,bool witness=false){
+        if(!realAxis||!containsReal(u))return -1;
+        double tolerance=std::numeric_limits<double>::epsilon()*16*std::max({std::abs(axisLo),std::abs(axisHi),1e-12});
+        for(int i=0;i<int(samples.size());i++)if(std::abs(samples[i]-u)<=tolerance){
+            if(witness)sampleWitnesses.insert(i);return i;
+        }
+        if(samples.size()>=128&&!witness)return -1;
+        if(samples.size()>=256)return -1;
+        int i=int(samples.size());samples.push_back(u);cells.push_back(decimal(u));positions.push_back({xAt(u),y,1});
+        if(witness)sampleWitnesses.insert(i);return i;
+    }
     float graphWidth=0;
     FreeCayley::Preview freePreview;
     std::vector<bool> generatorPorts;
@@ -190,6 +213,39 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
             auto j=std::find(b.cells.begin(),b.cells.end(),"["+a.cells[k]+"]");
             if(j!=b.cells.end())link(k,int(j-b.cells.begin()),mint);
         }
+    }else if((a.realAxis||b.realAxis)&&(MapPlot::scalarMap(w,i)||MapPlot::indexedMap(w,i))){
+        bool scalarMap=MapPlot::scalarMap(w,i);
+        auto same=[&](double x,double y){
+            double scale=b.realAxis?std::max(std::abs(b.axisLo),std::abs(b.axisHi)):0;
+            return std::abs(x-y)<=32*std::numeric_limits<double>::epsilon()*std::max({std::abs(x),std::abs(y),scale,1e-12});
+        };
+        for(int k=0;k<int(a.cells.size());k++){
+            if(scalarMap){
+                if(k>=int(a.samples.size()))continue;
+                auto y=MapPlot::evaluateScalar(w,i,a.samples[k]);if(!y)continue;
+                for(int j=0;j<int(b.samples.size());j++)if(same(b.samples[j],*y))link(k,j,mint);
+            }else{
+                Map x;
+                if(a.realAxis){
+                    double u=a.samples[k];if(std::floor(u)!=u||std::abs(u)>1e8)continue;x={int(u)};
+                }else if(k<int(a.values.size()))x=a.values[k];
+                else if(!w.objects.at(f.from).abstract())x={k};
+                if(x.empty())continue;
+                auto y=w.evaluate(i,x);if(!y||y->empty())continue;
+                if(b.realAxis&&y->size()==1){
+                    for(int j=0;j<int(b.samples.size());j++)if(same(b.samples[j],y->front()))link(k,j,mint);
+                }else if(!w.objects.at(f.to).abstract()&&y->size()==1)link(k,y->front(),mint);
+                else for(int j=0;j<int(b.values.size());j++){
+                    if(b.values[j]==*y)link(k,j,mint);
+                    else if(j<int(b.coordinates.size())&&b.coordinates[j]<int(y->size())&&
+                            b.coordinates[j]<int(b.values[j].size())&&(*y)[b.coordinates[j]]==b.values[j][b.coordinates[j]])
+                        flow.paths.push_back({k,j,mint,true});
+                }
+            }
+        }
+    }else if(a.realAxis||b.realAxis){
+        // No numeric evaluator: keep only the ordinary arrow, never
+        // manufacture maps between the displayed real-line tick samples.
     }else if(!f.image.empty()){
         for(int k=0;k<int(a.cells.size());k++){
             int source=a.basisIndexed&&k<int(a.values.size())&&!a.values[k].empty()?a.values[k][0]:k;
@@ -307,7 +363,50 @@ inline void scroll(auto& state,bool hold,bool wheel){
     state.offset+=(state.goal-state.offset)*(1-std::exp(-26*io.DeltaTime));
     if(std::abs(state.goal-state.offset)<.002f)state.offset=state.goal;
 }
+using MapPlot::puncturedReal;
+inline bool realCarrier(const Group& g,NumberDomain label=NumberDomain::None,const S& name=""){
+    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.form!=Form::Category&&
+           (g.form==Form::Interval||g.realLine()||label==NumberDomain::Real||puncturedReal(g.tex)||puncturedReal(name));
+}
+inline void realRow(auto& c,auto& v,Strip& a,int id,float width,float hh,const Group* interval=nullptr,bool excludeZero=false){
+    a.realAxis=true;a.excludeZero=excludeZero;a.boundedAxis=interval!=nullptr;a.numeric=NumberDomain::Real;
+    a.cells.clear();a.values.clear();a.samples.clear();a.positions.clear();a.sampleWitnesses.clear();
+    float extent=std::max(10.f,width*.5f-9);
+    a.axisLeft=a.x-extent;a.axisRight=a.x+extent;a.half=hh;a.pitch=extent/4;
+    if(interval){
+        a.axisLo=interval->lo;a.axisHi=interval->hi;
+        a.openLeft=interval->tex.starts_with("(");a.openRight=interval->tex.ends_with(")");
+        if(a.axisHi==a.axisLo){
+            a.axisLeft=a.axisRight=a.x;if(!a.openLeft&&!a.openRight)a.realAnchor(a.axisLo);return;
+        }
+        for(int j=0;j<=8;j++)a.realAnchor(a.axisLo+(a.axisHi-a.axisLo)*j/8.);
+        return;
+    }
+    auto& offset=v.scroll[{id,-10}];auto& scale=v.scroll[{id,-12}];auto& io=ImGui::GetIO();
+    bool over=c.hit(a.x,a.y,extent,hh);v.rowHover|=over;
+    auto denom=[](float x){return 1<<std::clamp(1+int(std::round(x)),1,13);};
+    int before=denom(scale.offset);
+    if(over&&io.MouseWheel){
+        if(io.KeyCtrl)scale.goal=std::clamp(scale.goal-io.MouseWheel,0.f,12.f);
+        else offset.goal=std::clamp(offset.goal-io.MouseWheel,-100000.f,100000.f);
+    }
+    for(auto* q:{&offset,&scale}){
+        q->offset+=(q->goal-q->offset)*(1-std::exp(-26*io.DeltaTime));
+        if(std::abs(q->goal-q->offset)<.002f)q->offset=q->goal;
+    }
+    int after=denom(scale.offset);
+    if(before!=after){
+        float factor=float(after)/before;
+        offset.offset=std::clamp(offset.offset*factor,-100000.f,100000.f);
+        offset.goal=std::clamp(offset.goal*factor,-100000.f,100000.f);
+    }
+    a.numericalStep=1./after;a.numericalCenter=offset.offset*a.numericalStep;
+    a.axisLo=a.numericalCenter-4*a.numericalStep;a.axisHi=a.numericalCenter+4*a.numericalStep;
+    int first=int(std::ceil(a.axisLo/a.numericalStep)),last=int(std::floor(a.axisHi/a.numericalStep));
+    for(int k=first;k<=last;k++)a.realAnchor(k*a.numericalStep);
+}
 inline void numericalRow(auto& c,auto& v,Strip& a,int id,float width,float hh){
+    if(a.numeric==NumberDomain::Real){realRow(c,v,a,id,width,hh);return;}
     const auto kind=a.numeric;auto& state=v.scroll[{id,-10}];auto& imag=v.scroll[{id,-11}];auto& scale=v.scroll[{id,-12}];
     bool over=c.hit(a.x,a.y,width*.5f,hh);auto& io=ImGui::GetIO();v.rowHover|=over;
     bool dense=kind==NumberDomain::Rational||kind==NumberDomain::Real;
@@ -346,6 +445,7 @@ inline void numericalRow(auto& c,auto& v,Strip& a,int id,float width,float hh){
 }
 inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float width,float hh){
     const int count=g.rank<0?5:std::max(g.rank,1);
+    a.realCoordinates=g.base=="R";a.coordinateWidth=width;
     float dy=hh*2+4;
     a.half=(count-1)*dy/2+hh;
     a.pitch=std::min(40.f,width/(count>1?8:7));
@@ -361,6 +461,7 @@ inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float widt
         float alpha=g.rank<0?std::clamp((3.f-std::abs(y-a.y)/dy)*.56f,0.f,1.f):1;
         if(alpha<.01f)continue;
         if(count>1)a.rows.emplace_back(y,row+1);
+        if(a.realCoordinates)a.axisRows.emplace_back(y,alpha);
         auto& offset=v.scroll[{id,row}];
         bool here=over&&std::abs(c.mouse.y-y)<dy*.5f;
         scroll(offset,here,here&&!vertical);
@@ -474,7 +575,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     if(s.objects.empty())return;
     if(!whole&&std::all_of(s.objects.begin(),s.objects.end(),[&](int i){return w.objects.at(i).form==Form::Interval;})&&
        std::all_of(s.arrows.begin(),s.arrows.end(),[&](int i){return w.arrows.at(i).relation==Relation::Inclusion;})){
-        intervals(c,w,s,name,edge);return;
+        view.realAxesDrawn=int(s.objects.size());intervals(c,w,s,name,edge);return;
     }
     auto levels=layers(w,s);
     std::map<int,FreeCayley::RailSpec> railBases;
@@ -634,8 +735,11 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 for(int other:s.objects)if(other!=id){
                     auto& h=w.objects.at(other);
                     float dx=std::abs(g.x-h.x)*c.width;
-                    auto height=[](const Group& group){return !group.strips()?1:group.rank<0?5:group.rank;};
-                    if(dx>1&&std::abs(g.y-h.y)*c.height<45+14*(height(g)+height(h)))space=std::min(space,dx);
+                    auto extent=[](const Group& group){
+                        if(group.freeWord||group.symbolicFree)return 190.f; // half of the largest embedded Cayley chart
+                        return 14.f*(!group.strips()?1:group.rank<0?5:group.rank);
+                    };
+                    if(dx>1&&std::abs(g.y-h.y)*c.height<45+extent(g)+extent(h))space=std::min(space,dx);
                 }
             }
             float width=std::max(48.f,space-(whole?14:24));
@@ -665,18 +769,22 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             }
             if(railBases.contains(key(id))){
                 basisRow(c,view,a,w,railBases.at(key(id)),width,hh);
-            }else if(g.form==Form::Interval){
-                a.cells.clear();a.samples.clear();a.positions.clear();a.values.clear();
-                bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
-                int count=7;a.pitch=std::min(62.f,width/float(count));
-                for(int j=0;j<count;j++){
-                    double t=double(j+int(openL))/(count-1+int(openL)+int(openR));
-                    double x=g.lo+(g.hi-g.lo)*t;
-                    a.samples.push_back(x);a.cells.push_back(decimal(x));
-                    a.positions.push_back({a.x+(j-(count-1)*.5f)*a.pitch,a.y,1});
+            }else if(realCarrier(g,a.numeric,name(key(id)))){
+                realRow(c,view,a,id,width,hh,g.form==Form::Interval?&g:nullptr,puncturedReal(g.tex)||puncturedReal(name(key(id))));
+                if(c.hit((a.axisLeft+a.axisRight)*.5f,a.y,std::max(5.f,(a.axisRight-a.axisLeft)*.5f),hh)){
+                    double value=a.axisRight==a.axisLeft?a.axisLo:a.valueAt(c.mouse.x);
+                    // Exact probe of the coordinate at the pointer, not a grid index.
+                    if(a.containsReal(value)){
+                        hover=id;index=a.realAnchor(value,true);
+                        if(ImGui::IsMouseClicked(0))choose(key(id));
+                    }
                 }
+                continue;
             }else if(a.numeric!=NumberDomain::None){
                 numericalRow(c,view,a,id,width,hh);
+            }else if(g.base=="R"&&g.strips()&&g.form!=Form::Interval){
+                a.samples.clear();a.values.clear();a.positions.clear();a.coordinates.clear();
+                moduleRows(c,view,a,id,g,width,hh);
             }else if((whole||!single||view.plotMode==MapPlot::Hybrid)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
                 moduleRows(c,view,a,id,g,width,hh);
             }
@@ -694,31 +802,23 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(auto& row:levels)for(int src:row)for(int k:s.arrows){
         auto& f=w.arrows.at(k);if(f.from!=src)continue;
         auto& a=strips.at(src);auto& b=strips.at(loop?0:f.to);
-        if(b.numeric==NumberDomain::Real&&!a.samples.empty()&&(w.realMap(k)||f.relation==Relation::Inclusion)){
-            auto inputs=a.samples;
-            for(double x:inputs){
-                auto y=f.relation==Relation::Inclusion?std::optional<double>(x):w.evaluateReal(k,x);if(!y||std::abs((*y-b.numericalCenter)/b.numericalStep)>3.7)continue;
-                if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
-                float px=b.x+float((*y-b.numericalCenter)/b.numericalStep)*b.pitch;
-                float wy=b.y-hh-10;
-                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,wy,1});
-                b.sampleWitnesses.insert(int(b.cells.size()-1));
-                if(c.hit(px,wy,std::min(5.f,b.pitch*.25f),7)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
-            }
-        }
-        if(w.objects.at(f.to).form==Form::Interval&&!a.samples.empty()&&(w.realMap(k)||f.relation==Relation::Inclusion)){
-            auto& target=w.objects.at(f.to);auto inputs=a.samples;
-            for(double x:inputs){
-                auto y=f.relation==Relation::Inclusion?std::optional<double>(x):w.evaluateReal(k,x);
-                if(!y||*y<target.lo||*y>target.hi||
-                   (target.tex.starts_with("(")&&*y==target.lo)||(target.tex.ends_with(")")&&*y==target.hi))continue;
-                if(std::any_of(b.samples.begin(),b.samples.end(),[&](double v){return std::abs(v-*y)<1e-10;}))continue;
-                if(b.samples.size()>=24)break;
-                float px=b.x+float((*y-target.lo)/std::max(1e-12,target.hi-target.lo)-.5)*6*b.pitch;
-                float wy=b.y-hh-10;
-                b.samples.push_back(*y);b.cells.push_back(decimal(*y));b.positions.push_back({px,wy,1});
-                b.sampleWitnesses.insert(int(b.cells.size()-1));
-                if(c.hit(px,wy,std::min(5.f,b.pitch*.25f),7)){hover=loop?0:f.to;index=int(b.cells.size()-1);}
+        if(b.realAxis){
+            if(MapPlot::scalarMap(w,k)){
+                auto inputs=a.samples;
+                for(double x:inputs)if(auto y=MapPlot::evaluateScalar(w,k,x))b.realAnchor(*y,true);
+            }else if(MapPlot::indexedMap(w,k)){
+                int n=int(a.cells.size());
+                for(int j=0;j<n;j++){
+                    Map input;
+                    if(a.realAxis){
+                        double x=a.samples[j];
+                        if(std::floor(x)!=x||std::abs(x)>1e8)continue;
+                        input={int(x)};
+                    }else if(j<int(a.values.size()))input=a.values[j];
+                    else if(!w.objects.at(f.from).abstract())input={j};
+                    if(input.empty())continue;
+                    if(auto y=w.evaluate(k,input);y&&y->size()==1)b.realAnchor(y->front(),true);
+                }
             }
         }
         if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree&&!b.freeGraph){
@@ -727,6 +827,76 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             for(auto& label:a.cells)if(label!="\\cdots")b.cells.push_back("["+label+"]");
             b.cells.push_back("\\cdots");
             b.pitch=std::min(b.pitch,48.f);
+        }
+    }
+    std::map<int,std::vector<Pair>> inverseWitnesses;
+    if(hover>=0&&index>=0&&strips.contains(hover)&&strips.at(hover).realAxis){
+        auto& axis=strips.at(hover);
+        if(index<int(axis.samples.size())){
+            // A visible image dot is a precise value. Prefer its exact
+            // coordinate if the pointer is on it, never a nearby tick.
+            int best=index;float distance=3/std::max(.3f,c.z);
+            for(int j:axis.sampleWitnesses)if(j!=index){
+                float d=std::abs(axis.pos(j).x-c.mouse.x);
+                if(d<distance){distance=d;best=j;}
+            }
+            index=best;
+            int inverseBudget=10;
+            for(bool reverse:{false,true}){
+                std::vector<std::pair<int,int>> todo{{hover,index}};std::set<std::pair<int,int>> seen{{hover,index}};
+                auto add=[&](int id,int n){if(n>=0&&seen.insert({id,n}).second&&todo.size()<48)todo.push_back({id,n});};
+                for(size_t n=0;n<todo.size();n++){
+                    auto [id,j]=todo[n];auto& row=strips.at(id);
+                    if(j>=int(row.samples.size()))continue;
+                    double u=row.samples[j];
+                    for(int k:s.arrows){
+                        auto& f=w.arrows.at(k);if(!MapPlot::scalarMap(w,k))continue;
+                        int dst=loop?0:f.to;
+                        if(!reverse&&f.from==id){
+                            auto& b=strips.at(dst);auto y=MapPlot::evaluateScalar(w,k,u);if(!y)continue;
+                            if(b.realAxis)add(dst,b.realAnchor(*y,true));
+                            else for(int i=0;i<int(b.samples.size());i++)if(b.samples[i]==*y)add(dst,i);
+                        }else if(reverse&&dst==id){
+                            auto& a=strips.at(f.from);
+                            if(a.realAxis&&a.axisHi>a.axisLo&&inverseBudget>0){
+                                --inverseBudget;
+                                double lo=a.openLeft?std::nextafter(a.axisLo,a.axisHi):a.axisLo;
+                                double hi=a.openRight?std::nextafter(a.axisHi,a.axisLo):a.axisHi;
+                                auto evaluate=[&](double x){return a.containsReal(x)?MapPlot::evaluateScalar(w,k,x).value_or(NAN):NAN;};
+                                RealMath::Samples samples(evaluate,lo,hi,768);
+                                auto spans=samples.inverse(evaluate,u);
+                                auto verified=[&](double x){
+                                    double y=evaluate(x);return std::isfinite(y)&&std::abs(y-u)<=1e-8*(1+std::abs(u));
+                                };
+                                for(auto span:spans){
+                                    if(span.hi>span.lo+(hi-lo)*1e-8){
+                                        double l=span.openLeft?std::nextafter(span.lo,span.hi):span.lo;
+                                        double r=span.openRight?std::nextafter(span.hi,span.lo):span.hi;
+                                        a.axisHighlights.push_back({l,r});
+                                        for(int m=0;m<=6;m++){
+                                            double x=l+(r-l)*m/6.;if(!verified(x))continue;
+                                            int i=a.realAnchor(x,true);if(i<0)continue;
+                                            inverseWitnesses[k].push_back({i,j,mint});add(f.from,i);
+                                        }
+                                    }else{
+                                        if(!verified(span.lo))continue;
+                                        int i=a.realAnchor(span.lo,true);if(i<0)continue;
+                                        inverseWitnesses[k].push_back({i,j,mint});add(f.from,i);
+                                    }
+                                    if(inverseWitnesses[k].size()>=32)break;
+                                }
+                            }else{
+                                // Discrete domains have only their visible,
+                                // actual sampled indices; no inverse is guessed.
+                                for(int i=0;i<int(a.samples.size());i++){
+                                    auto y=MapPlot::evaluateScalar(w,k,a.samples[i]);
+                                    if(y&&*y==u){inverseWitnesses[k].push_back({i,j,mint});add(f.from,i);}
+                                }
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
     for(int k:s.arrows){
@@ -782,6 +952,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     if(!p.projected&&p.to==q.from)next.paths.push_back({p.from,q.to,q.color,q.projected});
             }
         }
+        if(inverseWitnesses.contains(id))for(auto p:inverseWitnesses[id]){
+            if(std::none_of(next.paths.begin(),next.paths.end(),[&](auto q){return q.from==p.from&&q.to==p.to;}))next.paths.push_back(p);
+        }
         flows.push_back(std::move(next));
     }
     // Projection cards live in unused diagram space, while source and
@@ -792,6 +965,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         std::vector<MapPlot::Box> blocked;
         for(auto& [id,a]:strips){
             if(a.freeGraph){blocked.push_back({a.x,a.y,a.graphWidth+12,2*a.half+40});continue;}
+            if(a.realAxis){blocked.push_back({a.x,a.y,a.axisRight-a.axisLeft+20,64});continue;}
             // The samples' bounds already include row displacement;
             // don't add the full stack half-height to every displaced cell.
             float xmin=a.x-24,xmax=a.x+24,ymin=a.y-a.half-24,ymax=a.y+a.half+15;
@@ -889,9 +1063,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
             if((a.freeGraph&&!a.generatorPorts[path.from])||(b.freeGraph&&!b.generatorPorts[path.to]))width=std::min(2.5f,width);
             auto p=a.pos(path.from),q=b.pos(path.to);
-            if(!a.freeGraph&&!a.sampleWitnesses.contains(path.from)){p.x+=lane*width*2;p.y+=dir*hh;}
-            if(!b.freeGraph&&!b.sampleWitnesses.contains(path.to)){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
-            if(a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,7.f);
+            if(!a.freeGraph&&!a.realAxis&&!a.realCoordinates&&!a.sampleWitnesses.contains(path.from)){p.x+=lane*width*2;p.y+=dir*hh;}
+            if(!b.freeGraph&&!b.realAxis&&!b.realCoordinates&&!b.sampleWitnesses.contains(path.to)){q.x+=lane*width*2;q.y+=(arch?dir:-dir)*hh;}
+            if(a.realAxis||b.realAxis||a.realCoordinates||b.realCoordinates||a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,4.f);
             auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
             if(arch){
                 float dx=src==dst?32.f:0;
@@ -958,6 +1132,62 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             if(c.hit(a.x,a.y-a.half-8,labelWidth/2,10)&&ImGui::IsMouseClicked(0))choose(real);
             continue;
         }
+        if(a.realAxis){
+            ++view.realAxesDrawn;
+            float labelWidth=std::min(std::max(65.f,a.axisRight-a.axisLeft),
+                MathNotation::label(nullptr,{},18,head,name(real))+14);
+            if(single)text(52-c.width*.5f,a.y,name(real),90,head,21);
+            else text(a.x,a.y-23,name(real),labelWidth,head,18);
+            C axisColor=tint(real);
+            if(a.boundedAxis){
+                c.dl->AddLine(c.at(a.axisLeft,a.y),c.at(a.axisRight,a.y),axisColor,3*c.z);
+                for(bool right:{false,true}){
+                    float x=right?a.axisRight:a.axisLeft;
+                    bool open=a.axisHi==a.axisLo?(a.openLeft||a.openRight):(right?a.openRight:a.openLeft);
+                    if(open){c.dl->AddCircleFilled(c.at(x,a.y),4*c.z,IM_COL32(19,24,36,255));c.dl->AddCircle(c.at(x,a.y),4*c.z,axisColor,14,1.5f*c.z);}
+                    else c.dl->AddCircleFilled(c.at(x,a.y),3.7f*c.z,axisColor);
+                }
+            }else{
+                c.dl->AddLine(c.at(a.axisLeft,a.y),c.at(a.axisRight,a.y),axisColor,2*c.z);
+                c.tip(a.axisLeft,a.y,-1,0,axisColor);c.tip(a.axisRight,a.y,1,0,axisColor);
+            }
+            // Tick labels are graduated positions, not carrier elements.
+            double step=(a.axisHi-a.axisLo)/4.;
+            if(step>0){
+                double magnitude=std::pow(10.,std::floor(std::log10(step)));
+                double f=step/magnitude;step=(f<=1?1:f<=2?2:f<=5?5:10)*magnitude;
+                if(a.pitch>50&&!a.boundedAxis)step=a.numericalStep;
+                double start=std::ceil(a.axisLo/step)*step;
+                float previous=-1e30f;
+                for(int j=0;j<20;j++){
+                    double u=start+j*step;if(u>a.axisHi+step*1e-8)break;float x=a.xAt(u);
+                    if(a.boundedAxis&&(std::abs(x-a.axisLeft)<24||std::abs(x-a.axisRight)<24))continue;
+                    if(!a.boundedAxis&&(std::abs(x-a.axisLeft)<12||std::abs(x-a.axisRight)<12))continue;
+                    c.dl->AddLine(c.at(x,a.y-4),c.at(x,a.y+4),axisColor,1*c.z);
+                    if(x-previous>35){text(x,a.y+15,decimal(u),55,head,13);previous=x;}
+                }
+            }
+            if(a.boundedAxis){
+                text(a.axisLeft,a.y+15,decimal(a.axisLo),62,head,13);
+                if(a.axisHi!=a.axisLo)text(a.axisRight,a.y+15,decimal(a.axisHi),62,head,13);
+            }
+            for(auto [lo,hi]:a.axisHighlights)c.dl->AddLine(c.at(a.xAt(lo),a.y),c.at(a.xAt(hi),a.y),gold,4*c.z);
+            if(a.excludeZero&&a.axisLo<=0&&a.axisHi>=0){
+                float x=a.xAt(0);c.dl->AddCircleFilled(c.at(x,a.y),4.5f*c.z,IM_COL32(19,24,36,255));
+                c.dl->AddCircle(c.at(x,a.y),4.5f*c.z,axisColor,14,1.5f*c.z);
+            }
+            bool shown=false;
+            for(int i=0;i<int(a.samples.size());i++){
+                int strength=lit.intensity[{id,i}];bool direct=id==hover&&i==index;
+                if(!strength&&!a.sampleWitnesses.contains(i))continue;
+                auto p=a.pos(i);C col=strength?gold:colors.contains({id,i})?colors.at({id,i}):axisColor;
+                c.dl->AddCircleFilled(c.at(p.x,p.y),std::max(2.f,c.z*(strength?4.f:2.5f)),fade(col,strength?255:175),12);
+                if(direct||strength&&!shown&&hover!=id){
+                    shown=true;text(p.x,p.y-12,decimal(a.samples[i]),80,gold,14);
+                }
+            }
+            continue;
+        }
         if(a.cells.empty()){
             float width=std::max(48.f,MathNotation::label(nullptr,{},22,head,name(real))+18);
             c.box(a.x,a.y,width/2,17,IM_COL32(22,33,49,255),fade(head,128));
@@ -972,6 +1202,12 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             text(a.x,a.y-a.half-14,name(real),labelWidth,head,17);
         }
         for(auto [y,j]:a.rows)text(a.x-3.5f*a.pitch,y,"e_{"+std::to_string(j)+"}",a.pitch,muted,15);
+        if(a.realCoordinates)for(auto [y,alpha]:a.axisRows){
+            ++view.realAxesDrawn;
+            float l=a.x-a.coordinateWidth*.5f+8,r=a.x+a.coordinateWidth*.5f-8;
+            C col=fade(tint(real),int(220*alpha));c.dl->AddLine(c.at(l,y),c.at(r,y),col,1.8f*c.z);
+            c.tip(l,y,-1,0,col);c.tip(r,y,1,0,col);
+        }
         bool witnessLabel=false;
         for(int i=0;i<int(a.cells.size());++i){
             Cell cell{id,i};
@@ -990,12 +1226,15 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 }
                 continue;
             }
+            if(a.realCoordinates){
+                c.dl->AddLine(c.at(p.x,p.y-4),c.at(p.x,p.y+4),fade(col,int(210*p.alpha)));
+                text(p.x,p.y+14,a.cells[i],a.pitch*.9f,white,12);
+                if(strength)c.dl->AddCircleFilled(c.at(p.x,p.y),4*c.z,gold,12);
+                continue;
+            }
             c.box(p.x,p.y,a.pitch*.47f,hh,fade(col,int((strength?80*strength:42)*p.alpha)),
                 fade(col,int((strength?127*strength:190)*p.alpha)));
             text(p.x,p.y,a.cells[i],a.pitch*.87f,fade(white,int(p.alpha*255)),single?18.f:15.f);
-        }
-        if(w.objects.at(real).form==Form::Interval){
-            c.dl->AddLine(c.at(a.at(0),a.y+hh+3),c.at(a.at(int(a.cells.size())-1),a.y+hh+3),head);
         }
     }
     for(auto& item:graphCards){

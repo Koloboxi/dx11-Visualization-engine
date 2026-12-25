@@ -186,7 +186,7 @@ struct SandboxTest {
         assert(MapPlot::kind(s.w,h)==MapPlot::Kind::Continuous);
         s.selectArrow(h);s.nodes={basis,symbolic,r,t};s.edges={inc,h};
         s.views[0].whole=false;s.views[0].plotMode=MapPlot::Plot;frame(s);
-        assert(s.views[0].plottedArrows==1&&s.views[0].plottedPoints>100);
+        assert(s.views[0].plottedArrows==1&&s.views[0].plottedPoints>100&&s.views[0].realAxesDrawn==2);
         assert(ImGui::GetDrawData()->TotalVtxCount>3000);
         s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows==1);
         std::puts("Free overview: actual reduced-word chart anchors and images; shared continuous N basis, finite clamp, moving fade/silhouette; Whole and isolated rendering OK");
@@ -214,6 +214,34 @@ struct SandboxTest {
         for(int i=0;i<30;i++)numericalRow(probe,v,left,a,320,18);
         numericalRow(probe,v,right,b,320,18);assert(left.samples.front()>0&&right.samples.front()==0);
         numericalRow(probe,v,real,c,320,18);assert(real.samples.front()<0&&real.samples.back()>0);
+        assert(real.realAxis&&v.realAxesDrawn==1);
+        int point=real.realAnchor(.137,true);assert(point>=0);
+        assert(real.samples[point]==.137&&real.pos(point).y==real.y&&
+               std::abs(real.valueAt(real.pos(point).x)-.137)<1e-7);
+        // Interval endpoints live at their exact affine coordinates; open
+        // ends never become model elements. R* excludes zero.
+        Group interval=r;interval.form=Form::Interval;interval.lo=-1;interval.hi=2;interval.tex="(-1,2]";
+        Strip segment;realRow(probe,v,segment,c,320,18,&interval);
+        assert(segment.realAxis&&segment.boundedAxis&&!segment.containsReal(-1)&&segment.containsReal(2));
+        assert(segment.realAnchor(-1,true)==-1&&segment.realAnchor(.53,true)>=0);
+        assert(std::abs(segment.valueAt(segment.xAt(.53))-.53)<1e-7);
+        Strip nonzero;realRow(probe,v,nonzero,c,320,18,nullptr,true);
+        assert(nonzero.realAnchor(0,true)==-1&&nonzero.realAnchor(.137,true)>=0);
+        // Computed image connects to its actual value, not any rounded tick.
+        int rr=s.w.add(r),square=s.w.byRule(c,rr,Morph::Function,{});
+        s.w.arrows.at(square).formula=RealMath::Formula("x^2");
+        Strip targetLine;realRow(probe,v,targetLine,rr,320,18);
+        int image=targetLine.realAnchor(.137*.137,true);assert(image>=0);
+        auto paths=connect(s.w,square,real,targetLine);
+        assert(std::any_of(paths.paths.begin(),paths.paths.end(),[&](auto q){return q.from==point&&q.to==image;}));
+        s.selectNode(c);v.whole=false;frame(s);assert(v.realAxesDrawn==1);
+        s.selectArrow(square);frame(s);assert(v.realAxesDrawn==2);
+        v.plotMode=MapPlot::Hybrid;frame(s);assert(v.realAxesDrawn==2);
+        v.whole=true;frame(s);assert(v.realAxesDrawn==2);
+        v.plotMode=MapPlot::Bands;frame(s);assert(v.realAxesDrawn==2);
+        // Multiplicative/additive real carriers share the same line rule.
+        Group ring=r;ring.structure=Structure::Ring;Group group=r;group.structure=Structure::Group;
+        assert(realCarrier(ring)&&realCarrier(group));
         auto old=v.scroll.at({a,-10}).offset;probe.over=false;numericalRow(probe,v,left,a,320,18);
         assert(std::abs(v.scroll.at({a,-10}).offset-old)<.01f);
         s.generateFree(a);int symbolic=s.object;assert(s.w.objects.at(symbolic).symbolicFree&&s.w.objects.at(symbolic).freeBasis==a);

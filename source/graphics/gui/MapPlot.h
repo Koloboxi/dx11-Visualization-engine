@@ -25,6 +25,10 @@ struct Data {
     std::vector<Point> points;
     std::vector<std::pair<size_t,size_t>> segments;
 };
+inline bool puncturedReal(const S& label){
+    return label=="R^*"||label=="R*"||label=="\\mathbb{R}^*"||label=="\\mathbb{R}^{*}"||
+        label=="\\mathbb{R}^\\times"||label=="\\mathbb{R}^{\\times}";
+}
 inline bool scalar(const Group& g){
     return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank==1&&
         (g.base=="R"||g.base=="Q"||g.base=="Z"||g.base=="N"||g.form==Form::Interval);
@@ -35,7 +39,7 @@ inline bool coordinate(const Group& g){
         (g.base=="Z"||g.base=="Q"||g.base=="R"||g.base=="C"||g.base=="N");
 }
 inline bool allowedScalar(const Group& g,double x){
-    if(!scalar(g)||!std::isfinite(x))return false;
+    if(!scalar(g)||!std::isfinite(x)||puncturedReal(g.tex)&&x==0)return false;
     if(g.form==Form::Interval){
         if(x<g.lo||x>g.hi||g.tex.starts_with("(")&&x==g.lo||g.tex.ends_with(")")&&x==g.hi)return false;
     }
@@ -185,6 +189,7 @@ inline Data build(const Workspace& w,int id,Options o){
             auto& p=d.points[i-1];auto& q=d.points[i];
             if(!p.valid||!q.valid||p.y<d.bottom||p.y>d.top||q.y<d.bottom||q.y>d.top)continue;
             if(std::abs(q.y-p.y)>span*.45)continue;
+            if((puncturedReal(g.tex)&&p.x*q.x<0)||(puncturedReal(h.tex)&&p.y*q.y<0))continue;
             bool safe=true;
             // Do not join across undefined probes or steep sampled jumps.
             // No finite sampling algorithm can certify global continuity.
