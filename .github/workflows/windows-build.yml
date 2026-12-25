@@ -1,0 +1,37 @@
+name: Windows MSVC build
+on:
+  push:
+    branches: [box/atlas-semantics]
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: windows-2022
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        configuration: [Debug, Release]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Fetch matching Lua 5.4.8 source
+        shell: pwsh
+        run: |
+          Invoke-WebRequest https://www.lua.org/ftp/lua-5.4.8.tar.gz -OutFile "$env:RUNNER_TEMP/lua.tar.gz"
+          tar -xf "$env:RUNNER_TEMP/lua.tar.gz" -C "$env:RUNNER_TEMP"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          New-Item -ItemType Directory -Force "libs/${{ matrix.configuration }}" | Out-Null
+          Copy-Item surface_extender_mesher.lib libs/
+      - name: Build Lua and rebuild VS solution (v143 x64)
+        shell: cmd
+        run: |
+          for /f "usebackq tokens=*" %%i in (`"%ProgramFiles(x86)%\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath`) do set "VSROOT=%%i"
+          call "%VSROOT%\VC\Auxiliary\Build\vcvars64.bat" || exit /b 1
+          set CRT=/MD
+          if "${{ matrix.configuration }}"=="Debug" set CRT=/MDd
+          pushd "%RUNNER_TEMP%\lua-5.4.8\src"
+          cl /nologo /c /TC %CRT% lapi.c lauxlib.c lbaselib.c lcode.c lcorolib.c lctype.c ldblib.c ldebug.c ldo.c ldump.c lfunc.c lgc.c linit.c liolib.c llex.c lmathlib.c lmem.c loadlib.c lobject.c lopcodes.c loslib.c lparser.c lstate.c lstring.c lstrlib.c ltable.c ltablib.c ltm.c lundump.c lutf8lib.c lvm.c lzio.c || exit /b 1
+          lib /nologo /out:"%GITHUB_WORKSPACE%\libs\${{ matrix.configuration }}\lua54.lib" *.obj || exit /b 1
+          popd
+          msbuild dx11-Visualization-engine.sln /m /t:Rebuild /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 /verbosity:minimal || exit /b 1
