@@ -343,7 +343,7 @@
     <ClInclude Include="source\loaders\STLLoader.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="source\graphics\gui\gui.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="source\graphics\gui\gui.cpp"><AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <ClCompile Include="source\graphics\solar\SolarPanel.cpp" />
     <ClCompile Include="source\external\astronomy\astronomy.c">
       <LanguageStandard_C>stdc17</LanguageStandard_C>
