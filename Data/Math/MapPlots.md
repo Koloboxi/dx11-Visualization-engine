@@ -24,3 +24,11 @@ Hover a plotted point to inspect the actual input/output; if that input also
 occurs on a visible source ribbon, the existing image/preimage trace is reused.
 Click a graph card to select its map. Modes/ranges are stored in scene view
 settings. Bands remains the default, so old saved views work unchanged.
+
+Each plot has its own numerical viewport: the mouse wheel zooms about the
+pointer inside that plot, and a middle-mouse drag pans its x/y limits. The
+samples, graduations and clipping update as the viewport changes; in Whole
+and Hybrid this does not change the surrounding canvas or another plot card.
+Finite element indices and natural-number inputs stay within their domain.
+Fit resets an isolated Plot's range; Fit in Whole/Hybrid resets the canvas.
+The Plot range menu can reset the selected graph independently.

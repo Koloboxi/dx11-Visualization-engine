@@ -989,6 +989,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         for(auto pos:MapPlot::place(c.width,c.height,std::move(candidates),std::move(blocked),selectedMap)){
             auto& o=view.plotOptions.try_emplace(pos.id,MapPlot::defaults(w,pos.id)).first->second;
             auto data=MapPlot::build(w,pos.id,o);
+            if(MapPlot::navigate(c,w,data,pos.box,o,view))data=MapPlot::build(w,pos.id,o);
             if(c.hit(pos.box.x,pos.box.y,pos.box.w*.5f,pos.box.h*.5f)){
                 hover=-1;index=-1;
                 // When a plotted probe also occurs on the displayed source

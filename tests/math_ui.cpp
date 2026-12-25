@@ -191,6 +191,48 @@ struct SandboxTest {
         s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows==1);
         std::puts("Free overview: actual reduced-word chart anchors and images; shared continuous N basis, finite clamp, moving fade/silhouette; Whole and isolated rendering OK");
     }
+    static void plotNavigation(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        s.w=Workspace{};s.atlas.open=false;s.layout=0;s.views[0]={MathDocument::Ribbons};
+        Group r{Kind::Abstract,1,1};r.base="R";r.rank=1;r.structure=Structure::Set;r.form=Form::Set;
+        int a=s.w.add(r),b=s.w.add(r),c=s.w.add(r);
+        s.w.objects.at(a).x=.15f;s.w.objects.at(a).y=.72f;
+        s.w.objects.at(b).x=.50f;s.w.objects.at(b).y=.19f;
+        s.w.objects.at(c).x=.85f;s.w.objects.at(c).y=.72f;
+        int f=s.w.byRule(a,b,Morph::Function,{}),g=s.w.byRule(b,c,Morph::Function,{});
+        s.w.arrows.at(f).formula=RealMath::Formula("x^2");s.w.arrows.at(g).formula=RealMath::Formula("x+1");
+        s.selectArrow(f);s.nodes.clear();s.edges={f};
+        auto& v=s.views[0];v.plotMode=MapPlot::Plot;
+        auto& io=ImGui::GetIO();frame(s);frame(s);
+        auto interact=[&](int id){
+            assert(v.plotRects.contains(id));
+            auto rect=v.plotRects.at(id);
+            float mx=rect[0]+.66f*(rect[2]-rect[0]),my=rect[1]+.48f*(rect[3]-rect[1]);
+            auto old=v.plotOptions.at(id);float zoom=v.zoom;auto pan=v.pan;
+            auto sample=MapPlot::build(s.w,id,old);
+            io.AddMousePosEvent(mx,my);frame(s);
+            io.AddMouseWheelEvent(0,1);frame(s);
+            auto scaled=v.plotOptions.at(id);auto changed=MapPlot::build(s.w,id,scaled);
+            assert(scaled.radius<old.radius&&scaled.rangeRadius>0&&changed.points.front().x!=sample.points.front().x);
+            assert(v.zoom==zoom&&v.pan.x==pan.x&&v.pan.y==pan.y);
+            io.AddMouseButtonEvent(2,true);frame(s);
+            io.AddMousePosEvent(mx+36,my+18);frame(s);
+            io.AddMouseButtonEvent(2,false);frame(s);
+            assert(v.plotOptions.at(id).center!=scaled.center&&v.plotOptions.at(id).rangeCenter!=scaled.rangeCenter);
+            assert(v.zoom==zoom&&v.pan.x==pan.x&&v.pan.y==pan.y);
+        };
+        interact(f);
+        v.whole=true;frame(s);frame(s);
+        assert(v.plotRects.contains(f)&&v.plotRects.contains(g));
+        auto other=v.plotOptions.at(g);interact(f);
+        assert(v.plotOptions.at(g).center==other.center&&v.plotOptions.at(g).radius==other.radius&&
+               v.plotOptions.at(g).rangeRadius==other.rangeRadius);
+        v.plotMode=MapPlot::Hybrid;frame(s);frame(s);assert(v.plotRects.contains(f));
+        interact(f);
+        auto saved=s.loadView(s.saveView(v));
+        assert(saved.plotMode==MapPlot::Hybrid&&std::abs(saved.plotOptions.at(f).center-v.plotOptions.at(f).center)<1e-5);
+        std::puts("Plot navigation: independent standalone, Whole and Hybrid wheel/drag, sample rebuild and scene persistence OK");
+    }
     static void ribbonEditor(MathSandbox& s,auto& frame){
         using namespace Algebra;
         using namespace RibbonVisual;
@@ -758,6 +800,7 @@ int main() {
     MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
+    MathSandbox plots;SandboxTest::plotNavigation(plots,frame);
     MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);
     MathSandbox seventh;SandboxTest::freeGraphOverview(seventh,frame);
     io.DisplaySize={800,500};

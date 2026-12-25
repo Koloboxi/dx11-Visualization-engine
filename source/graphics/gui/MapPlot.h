@@ -95,6 +95,9 @@ inline Kind kind(const Workspace& w,int id){
 }
 inline Options defaults(const Workspace& w,int id){
     Options o;auto k=kind(w,id);
+    auto& g=w.objects.at(w.arrows.at(id).from);
+    if(k==Kind::Finite){o.center=std::max(1,g.size()-1)*.5;o.radius=o.center;}
+    if(g.form==Form::Interval&&g.hi>g.lo){o.center=(g.lo+g.hi)*.5;o.radius=(g.hi-g.lo)*.5;}
     if(k==Kind::Natural){o.center=16;o.radius=16;}
     if(k==Kind::Integer||k==Kind::Coordinate){o.radius=6;}
     if(k==Kind::Rational)o.radius=4;
@@ -111,6 +114,21 @@ inline S caption(Kind k){
         default:return "No computable graph";
     }
 }
+inline void constrainDomain(const Group& g,Kind k,double& lo,double& hi){
+    double span=std::clamp(hi-lo,.00002,200000.);
+    if(k==Kind::Natural||k==Kind::Integer||k==Kind::Finite||k==Kind::Coordinate)span=std::max(1.,span);
+    double lower=-200000,upper=200000;
+    if(g.abstract()&&g.base=="N")lower=0;
+    if(!g.abstract()){lower=0;upper=std::max(1,g.size()-1);}
+    if(g.form==Form::Interval){
+        lower=g.lo;upper=g.hi;
+        if(!(upper>lower)){lo=lower;hi=lower+1;return;}
+    }
+    span=std::min(span,upper-lower);
+    double center=(lo+hi)*.5;
+    center=std::clamp(center,lower+span*.5,upper-span*.5);
+    lo=center-span*.5;hi=center+span*.5;
+}
 inline Data build(const Workspace& w,int id,Options o){
     Data d;d.arrow=id;d.kind=kind(w,id);if(d.kind==Kind::None)return d;
     auto& a=w.arrows.at(id);auto& g=w.objects.at(a.from);auto& h=w.objects.at(a.to);
@@ -122,13 +140,7 @@ inline Data build(const Workspace& w,int id,Options o){
     if(!std::isfinite(o.center))o.center=0;if(!std::isfinite(o.radius))o.radius=3;
     o.center=std::clamp(o.center,-100000.,100000.);o.radius=std::clamp(o.radius,.00001,100000.);
     d.lo=o.center-o.radius;d.hi=o.center+o.radius;
-    if(g.form==Form::Interval){
-        d.lo=std::max(d.lo,g.lo);d.hi=std::min(d.hi,g.hi);
-        // Keep a finite display window for degenerate or disjoint ranges.
-        if(d.hi<=d.lo){d.lo=g.lo;d.hi=g.hi;}
-    }
-    if(g.base=="N"&&g.abstract()){d.lo=std::max(0.,d.lo);d.hi=std::max(0.,d.hi);}
-    if(d.sourceIndex){d.lo=0;d.hi=std::max(1,g.size()-1);}
+    constrainDomain(g,d.kind,d.lo,d.hi);
     if(!(d.hi>d.lo))d.hi=d.lo+1;
     auto appendReal=[&](double x){
         Point p;p.x=x;auto y=evaluateScalar(w,id,x);
@@ -146,8 +158,9 @@ inline Data build(const Workspace& w,int id,Options o){
         }d.points.push_back(std::move(p));
     };
     if(d.sourceIndex){
-        int n=g.size(),stride=std::max(1,(n+511)/512);
-        for(int i=0;i<n;i+=stride)appendMap(i,{i});
+        int first=std::max(0,int(std::ceil(d.lo))),last=std::min(g.size()-1,int(std::floor(d.hi)));
+        int stride=std::max(1,(last-first+512)/512);
+        for(int i=first;i<=last;i+=stride)appendMap(i,{i});
     }else if(d.kind==Kind::Continuous){
         for(int i=0;i<=320;i++)appendReal(d.lo+(d.hi-d.lo)*i/320.);
     }else {
@@ -247,6 +260,41 @@ struct Rect {
     float Y(double y,const Data& d)const{return b-float((y-d.bottom)/(d.top-d.bottom))*(b-t);}
 };
 inline Rect axes(Box b){return {b.x-b.w*.5f+37,b.x+b.w*.5f-12,b.y-b.h*.5f+26,b.y+b.h*.5f-32};}
+// Local plot navigation. Domain options, not canvas geometry, are
+// changed; the caller immediately rebuilds the mathematical samples.
+inline bool navigate(auto& c,const Workspace& w,const Data& d,Box box,Options& o,auto& view){
+    auto r=axes(box);if(r.r-r.l<=10||r.b-r.t<=10)return false;
+    auto a=c.at(box.x-box.w*.5f,box.y-box.h*.5f),b=c.at(box.x+box.w*.5f,box.y+box.h*.5f);
+    view.plotRects[d.arrow]={a.x,a.y,b.x,b.y};
+    auto& io=ImGui::GetIO();
+    bool over=c.hit(box.x,box.y,box.w*.5f,box.h*.5f);
+    if(over&&ImGui::IsMouseClicked(2))view.plotDrag=d.arrow;
+    bool dragging=view.plotDrag==d.arrow&&ImGui::IsMouseDown(2);
+    if(!over&&!dragging)return false;
+    view.plotCaptured=true;
+    double lo=d.lo,hi=d.hi,bottom=d.bottom,top=d.top;
+    double dx=hi-lo,dy=top-bottom;bool changed=false;
+    if(over&&io.MouseWheel){
+        double fx=std::clamp(double(c.mouse.x-r.l)/(r.r-r.l),0.,1.);
+        double fy=std::clamp(double(r.b-c.mouse.y)/(r.b-r.t),0.,1.);
+        double factor=std::pow(1.20,-double(io.MouseWheel));
+        double ax=lo+fx*dx,ay=bottom+fy*dy;
+        double nx=std::clamp(dx*factor,.00002,200000.);
+        double ny=std::clamp(dy*factor,2e-8,2e9);
+        lo=ax-fx*nx;hi=lo+nx;bottom=ay-fy*ny;top=bottom+ny;changed=true;
+    }
+    if(dragging&&ImGui::IsMouseDragging(2)){
+        double mx=io.MouseDelta.x/(std::max(.01f,c.z)*(r.r-r.l))*(hi-lo);
+        double my=io.MouseDelta.y/(std::max(.01f,c.z)*(r.b-r.t))*(top-bottom);
+        lo-=mx;hi-=mx;bottom+=my;top+=my;changed|=mx!=0||my!=0;
+    }
+    if(!changed)return false;
+    auto& g=w.objects.at(w.arrows.at(d.arrow).from);
+    constrainDomain(g,d.kind,lo,hi);
+    o.center=std::clamp((lo+hi)*.5,-100000.,100000.);o.radius=std::clamp((hi-lo)*.5,.00001,100000.);
+    o.rangeCenter=std::clamp((bottom+top)*.5,-1e9,1e9);o.rangeRadius=std::clamp((top-bottom)*.5,1e-8,1e9);
+    return true;
+}
 inline bool visible(const Point& p,const Data& d){return p.valid&&p.x>=d.lo&&p.x<=d.hi&&p.y>=d.bottom&&p.y<=d.top;}
 inline std::optional<size_t> nearest(const Data& d,Box b,float mx,float my,float distance=11){
     auto r=axes(b);if(mx<r.l||mx>r.r||my<r.t||my>r.b)return {};

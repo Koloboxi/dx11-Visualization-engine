@@ -41,6 +41,14 @@ int main(){
     auto finite=MapPlot::build(w,h,MapPlot::defaults(w,h));
     assert(finite.kind==MapPlot::Kind::Finite&&finite.points.size()==6&&finite.segments.empty());
     for(auto& p:finite.points)assert(p.valid&&p.y==int(p.x)%3);
+    auto narrowed=MapPlot::defaults(w,h);narrowed.center=3;narrowed.radius=1;
+    auto zoomed=MapPlot::build(w,h,narrowed);
+    assert(zoomed.lo==2&&zoomed.hi==4&&zoomed.points.size()==3&&zoomed.points.front().x==2);
+    narrowed.center=-100;narrowed.radius=1;zoomed=MapPlot::build(w,h,narrowed);
+    assert(zoomed.lo==0&&zoomed.hi<=5);
+    auto nat=MapPlot::defaults(w,seq);nat.center=-10;nat.radius=2;
+    auto naturalWindow=MapPlot::build(w,seq,nat);
+    assert(naturalWindow.lo==0&&naturalWindow.points.front().x>=0);
     int unchecked=w.byRule(r,q,Morph::Function,{});
     assert(MapPlot::kind(w,unchecked)==MapPlot::Kind::None);
     int symbolic=w.byRule(r,q,Morph::Formal,{},{"f(x)"});
