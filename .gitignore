@@ -364,3 +364,5 @@ MigrationBackup/
 FodyWeavers.xsd
 
 .claude/
+# MSBuild scratch files and standalone test binaries
+/intermediate/

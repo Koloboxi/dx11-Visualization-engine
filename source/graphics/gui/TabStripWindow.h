@@ -1,32 +1,21 @@
 #pragma once
 #include "../imgui/imgui.h"
-#include "../scene/scene.h"
+#include <memory>
+#include <vector>
+#include <string>
 
-// A thin strip of workspace tabs, pinned directly below the OS window caption and
-// above the dock host's top strip. It holds the always-present "Main menu" tab
-// and, once a workspace has been opened, a single workspace tab (max two, for
-// now). Selecting a tab switches scene.activeTab.
 namespace TabStripWindow {
+inline float Height() { return ImGui::GetFrameHeight() + 8; }
 
-// Same height as the dock host's top strip (an ImGui menu bar), so the two bars
-// stack flush with equal height.
-inline float Height() { return ImGui::GetFrameHeight(); }
+template<class Document>
+struct Action {
+    Document* select;
+    Document* close = nullptr;
+};
 
-// Draw one tab-styled button; returns true when clicked. Active tab is drawn in
-// the highlighted (header-active) colour.
-inline bool TabButton(const char* label, bool active) {
-    const ImVec4 act   = ImGui::GetStyleColorVec4(ImGuiCol_TabActive);
-    const ImVec4 inact = ImGui::GetStyleColorVec4(ImGuiCol_Tab);
-    ImGui::PushStyleColor(ImGuiCol_Button,        active ? act : inact);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImGui::GetStyleColorVec4(ImGuiCol_TabHovered));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive,  act);
-    // width 0 => auto-size to the label (workspace tabs carry the source name).
-    bool clicked = ImGui::Button(label, { 0.f, ImGui::GetFrameHeight() });
-    ImGui::PopStyleColor(3);
-    return clicked;
-}
-
-inline void Draw(Scene& scene) {
+template<class Document>
+inline Action<Document> Draw(const std::vector<std::unique_ptr<Document>>& tabs, Document* active, bool focus) {
+    Action<Document> action{active};
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos(vp->WorkPos);
     ImGui::SetNextWindowSize({ vp->WorkSize.x, Height() });
@@ -43,25 +32,56 @@ inline void Draw(Scene& scene) {
     ImGui::PushStyleColor(ImGuiCol_WindowBg, barBg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,   0.f);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowBorderSize, 0.f);
-    // No vertical padding + no min-size clamp so the window is exactly one
-    // frame tall (matching the top strip); otherwise ImGui clamps it to
-    // style.WindowMinSize and the extra height overlaps the strip below.
-    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.f, 0.f));
+    // Avoid ImGui clamping the strip into the toolbar below it.
+    ImGui::PushStyleVar(ImGuiStyleVar_WindowPadding, ImVec2(6.f, 3.f));
     ImGui::PushStyleVar(ImGuiStyleVar_WindowMinSize, ImVec2(0.f, 0.f));
     ImGui::Begin("##tabstrip", nullptr, flags);
     ImGui::PopStyleVar(4);
     ImGui::PopStyleColor();
 
-    if (TabButton("Main menu", scene.activeTab == 0))
-        scene.activeTab = 0;
-
-    if (scene.workspaceOpen) {
-        ImGui::SameLine();
-        if (TabButton(scene.workspaceLabel.c_str(), scene.activeTab == 1))
-            scene.activeTab = 1;
+    if (ImGui::BeginTabBar("Documents", ImGuiTabBarFlags_Reorderable |
+        ImGuiTabBarFlags_TabListPopupButton | ImGuiTabBarFlags_FittingPolicyScroll |
+        ImGuiTabBarFlags_DrawSelectedOverline)) {
+        auto item = [&](Document* doc, std::string label) {
+            bool open = true;
+            bool busy = doc && doc->Busy();
+            int flags = doc ? 0 : ImGuiTabItemFlags_Leading;
+            if (focus && doc == active) flags |= ImGuiTabItemFlags_SetSelected;
+            if (ImGui::BeginTabItem(label.c_str(), doc && !busy ? &open : nullptr, flags)) {
+                if (!focus) action.select = doc;
+                ImGui::EndTabItem();
+            }
+            if (!open) action.close = doc;
+        };
+        item(nullptr, "Main menu");
+        for (auto& t : tabs)
+            item(t.get(), t->title + (t->Busy() ? "  [...] " : "  ") + std::to_string(t->id) + "###doc" + std::to_string(t->id));
+        if (ImGui::TabItemButton("+", ImGuiTabItemFlags_Trailing)) action.select = nullptr;
+        ImGui::EndTabBar();
     }
-
+    if (ImGui::GetIO().KeyCtrl && !ImGui::GetIO().WantTextInput &&
+        !ImGui::IsPopupOpen(nullptr, ImGuiPopupFlags_AnyPopup)) {
+        if (ImGui::IsKeyPressed(ImGuiKey_N, false)) action.select = nullptr;
+        if (active && ImGui::IsKeyPressed(ImGuiKey_W, false) &&
+            !active->Busy()) action.close = active;
+    }
+    static Document* pending = nullptr;
+    if (action.close) {
+        pending = action.close;
+        action.close = nullptr;
+        ImGui::OpenPopup("Close tab?");
+    }
+    if (ImGui::BeginPopupModal("Close tab?", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
+        ImGui::Text("Close %s %d? Unsaved edits will be lost.", pending->title.c_str(), pending->id);
+        if (ImGui::Button("Close", {110,0})) {
+            action.close = pending;
+            ImGui::CloseCurrentPopup();
+        }
+        ImGui::SameLine();
+        if (ImGui::Button("Cancel", {110,0})) ImGui::CloseCurrentPopup();
+        ImGui::EndPopup();
+    }
     ImGui::End();
+    return action;
 }
-
 }

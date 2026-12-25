@@ -47,7 +47,7 @@ bool Scene::Initialize(ID3D11Device* device, ID3D11DeviceContext* deviceContext,
 	PrimitiveConstructor::device = device;
 	PrimitiveConstructor::deviceContext = deviceContext;
 
-	InitializeDirectX();
+	if (!InitializeDirectX()) return false;
 
 	camera.SetProjectionValues(this->width, this->height, -1000000, 1000000);
 	this->camera.SetRotation(Projections::DIM);
@@ -90,6 +90,18 @@ void Scene::ApplyLineThickness(float t)
 	if (!this->gsThicknessCB) return;
 	this->gsThicknessCB->data.Thickness = t;
 	this->gsThicknessCB->ApplyChanges();
+}
+
+// Full-resolution MSAA and picking buffers are needed only by the visible tab.
+// OnResize rebuilds the borrowed view arrays when the tab becomes visible.
+void Scene::SuspendViewport()
+{
+    maskSRV.Reset(); outlinesSRV.Reset(); sceneSRV.Reset();
+    maskRTV.Reset(); outlinesRTV.Reset(); primitivesIDsRTV.Reset();
+    geometryPresenceMask.Reset(); geometryPresenceMaskResolved.Reset();
+    outlinesTexture.Reset(); outlinesTextureResolved.Reset();
+    mainRTVTexture.Reset(); mainRTVTextureResolved.Reset();
+    primitivesIDsTexture.Reset(); primitivesIDsTextureStaging.Reset();
 }
 
 void Scene::OnResize(ID3D11DepthStencilView* dsView, ID3D11DepthStencilView* dsViewNoMSAA, ID3D11RenderTargetView* mainRTV, int newWidth, int newHeight)
@@ -1481,21 +1493,7 @@ HRESULT Scene::CreateResources()
 {
 	HRESULT hr{};
 	try {
-		this->geometryPresenceMask.Reset();
-		this->geometryPresenceMaskResolved.Reset();
-		this->outlinesTexture.Reset();
-		this->outlinesTextureResolved.Reset();
-		this->mainRTVTextureResolved.Reset();
-		this->primitivesIDsTexture.Reset();
-		this->primitivesIDsTextureStaging.Reset();
-
-		this->maskRTV.Reset();
-		this->outlinesRTV.Reset();
-		this->primitivesIDsRTV.Reset();
-
-		this->maskSRV.Reset();
-		this->outlinesSRV.Reset();
-		this->sceneSRV.Reset();
+		SuspendViewport();
 
 		CD3D11_TEXTURE2D_DESC maskDesc(
 			DXGI_FORMAT_R8_UNORM,

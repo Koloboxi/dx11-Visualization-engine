@@ -104,6 +104,8 @@ void SemSession::Activate() const {
 }
 
 void SemSession::Release() {
+    // At application shutdown a background tab may still be using its DLL context.
+    if (m_job.worker.joinable()) m_job.worker.join();
     // A body session owns its halves' sessions, and each of those owns a SEM
     // context; give those back before our own.
     for (int i = 0; i < 2; ++i) {

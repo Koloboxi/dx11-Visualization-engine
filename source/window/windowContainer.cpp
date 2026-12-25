@@ -151,7 +151,7 @@ LRESULT WindowContainer::WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM 
 
 			std::string pathStr(wpath.begin(), wpath.end());
 			std::string nameStr(stem.begin(), stem.end());
-			gfx.scene.AddFromSTL(pathStr, XMFLOAT4(0.6f, 0.6f, 0.9f, 1.0f), nameStr);
+			if (auto v = gfx.ActiveView()) v->scene.AddFromSTL(pathStr, XMFLOAT4(0.6f, 0.6f, 0.9f, 1.0f), nameStr);
 		}
 		DragFinish(hDrop);
 		return 0;

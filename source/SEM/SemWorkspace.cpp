@@ -8,9 +8,22 @@ namespace SemSessionNS {
 
 using namespace detail;
 
-SemWorkspace& Workspace() {
-    static SemWorkspace w;
-    return w;
+// GUI thread only. The DLL has per-context data but process-wide progress.
+static std::vector<SemWorkspace*> live;
+static SemWorkspace* current = nullptr;
+SemWorkspace::SemWorkspace() { live.push_back(this); }
+SemWorkspace::~SemWorkspace() {
+    if (current == this) current = nullptr;
+    std::erase(live, this);
+}
+SemWorkspace& Workspace() { return *current; }
+void BindWorkspace(SemWorkspace* w) {
+    current = w;
+    if (w) w->Active().Activate();
+}
+SemWorkspace* OwnerOf(const std::string& dir) {
+    for (auto w : live) if (w->IndexOfWorkDir(dir) >= 0) return w;
+    return nullptr;
 }
 
 // Stand-in handed out while no setup is open, so the SEM window can query a
@@ -96,6 +109,11 @@ std::string SemWorkspace::Label(int i) const {
 }
 
 bool SemWorkspace::AnyAsyncRunning() const {
+    for (auto w : live) if (w->Busy()) return true;
+    return false;
+}
+
+bool SemWorkspace::Busy() const {
     for (const auto& s : m_sessions)
         if (s->AsyncRunning()) return true;
     return false;
@@ -125,6 +143,7 @@ int SemWorkspace::Adopt(Scene& scene, Primitive* prim) {
     // A source whose session folder already holds a manifest is reopened through
     // the session reload, not a bare load: SEM_LoadSurface3D would rewrite that
     // manifest as a fresh source and lose every saved stage.
+    if (OwnerOf(prim->semWorkDir)) return -1;
     const bool hasSaved = !prim->semWorkDir.empty() &&
                           fs::exists(fs::path(prim->semWorkDir) / "session3d.txt");
 

@@ -22,6 +22,7 @@
 #include <vector>
 
 class Scene;
+namespace PrimitivesWindow { struct TreeState; }
 
 namespace CSV3DLoader { struct CSV3DData; }
 
@@ -134,13 +135,11 @@ public:
 	// the backbuffer clear colour (soft off-white vs. dark grey) in Graphics.
 	bool lightTheme = true;
 
-	// Application shell tabs. A tab strip below the OS caption holds the "Main menu"
-	// tab (always) and, once a workspace has been opened from it, a single
-	// workspace tab (a scene or a SEM pipeline — only one at a time, for now).
-	// activeTab: 0 = main menu, 1 = workspace. workspaceOpen gates the second tab.
-	bool        workspaceOpen  = false;
-	int         activeTab      = 0;
-	std::string workspaceLabel = "Workspace";
+    std::shared_ptr<PrimitivesWindow::TreeState> treeState;
+    void ResumeViewport() { tpsTimer.Restart(); idPassNeeded = true; UpdateLight(); UpdateSavedScenes(); }
+    void SuspendViewport();
+    int savedIndex = 0;
+    std::string workspaceLabel = "Workspace";
 	// When true (SEM-session workspace) the merged "Scene" window shows only the
 	// primitive tree; when false (scene workspace) it also shows the scene-
 	// management, Time Control and Lua Globals collapsible sections.

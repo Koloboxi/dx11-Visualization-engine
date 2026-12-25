@@ -13,11 +13,6 @@
 #include <vector>
 #include <shellapi.h>
 
-// Full-screen start menu shown while scene.activeTab == 0. It offers two entry
-// points: a SEM session (import a new CSV3D source, or reopen one of the saved
-// sessions from %TEMP%/sem) and a scene (empty or one of the four demo scenes).
-// Picking either opens the single workspace tab. Only one workspace may be open
-// at a time (parallel workspaces are not implemented yet).
 namespace MainMenuWindow {
 
 // A unique source stem and the session folders saved under it, and whether each
@@ -89,6 +84,7 @@ inline std::string ResolveSourcePath(const std::string& stem) {
 // Send a folder to the Recycle Bin (FOF_ALLOWUNDO). Narrow paths match the rest
 // of the SEM path handling. pFrom must be double-null terminated.
 inline void RecycleToBin(const std::string& path) {
+    if (SemSessionNS::OwnerOf(path)) return;
     std::string buf = path;
     buf.push_back('\0');
     buf.push_back('\0');
@@ -116,28 +112,8 @@ inline void SelectClick(std::set<int>& sel, int& last, int i) {
     }
 }
 
-inline void OpenSemSession(Scene& scene, const std::string& stem, const std::string& dir) {
-    namespace fs = std::filesystem;
-    // An emptied folder has nothing to reopen: the reload would leave a setup with
-    // no source in its core.
-    if (!SemSessionNS::SemSession::SessionFolderUsable(dir)) return;
-    // The session folder keeps a copy of the source (SEM writes it on import), so a
-    // reopen is self-contained; fall back to the Data tree for legacy sessions.
-    std::string src = (fs::path(dir) / (stem + ".csv3d")).string();
-    if (!fs::exists(src)) src = ResolveSourcePath(stem);
-    if (src.empty()) return;  // no in-folder copy and none in Data — cannot reopen
-    SemSessionNS::SemWorkspace& W = SemSessionNS::Workspace();
-    const bool fresh = W.IndexOfWorkDir(dir) < 0;   // already open => just switch
-    SEMWindow::AddImport(scene, src, dir, /*reload=*/true);
-    if (fresh) W.Active().LoadSessionStages(scene);
-    scene.workspaceOpen  = true;
-    scene.activeTab      = 1;
-    scene.sceneTreeOnly  = true;
-    scene.workspaceLabel = stem;
-}
-
-// topInset: height of the tab strip drawn above this menu.
-inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
+inline Launch Draw(const std::vector<Scenario>& catalog, bool& light, float topInset) {
+    Launch launch;
     const ImGuiViewport* vp = ImGui::GetMainViewport();
     ImGui::SetNextWindowPos ({ vp->WorkPos.x, vp->WorkPos.y + topInset });
     ImGui::SetNextWindowSize({ vp->WorkSize.x, vp->WorkSize.y - topInset });
@@ -149,7 +125,7 @@ inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
         ImGuiWindowFlags_NoBringToFrontOnFocus | ImGuiWindowFlags_NoNavFocus |
         ImGuiWindowFlags_NoSavedSettings   | ImGuiWindowFlags_NoDocking;
 
-    const ImU32 bg = scene.lightTheme ? IM_COL32(232, 234, 238, 255)
+    const ImU32 bg = light ? IM_COL32(232, 234, 238, 255)
                                       : IM_COL32(28, 30, 34, 255);
     ImGui::PushStyleColor(ImGuiCol_WindowBg, bg);
     ImGui::PushStyleVar(ImGuiStyleVar_WindowRounding,   0.f);
@@ -157,20 +133,13 @@ inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
     ImGui::Begin("##mainmenu", nullptr, flags);
     ImGui::PopStyleVar(2);
 
-    // page: 0 = root (SEM / Scenes), 1 = SEM entry, 2 = Scenes entry.
-    static int page = 0;
+    static const Scenario* browser = nullptr;
+    if (ImGui::IsWindowAppearing()) browser = nullptr;
     static int selStem = -1;                 // source whose sessions are shown
     static std::vector<StemGroup> groups;
     static std::set<int> stemSel, sessSel;   // multi-select highlight per list
     static int stemLast = -1, sessLast = -1; // shift-anchor per list
     static int focusedList = -1;             // 0 = stems, 1 = sessions (for Delete)
-    static bool parallelError = false;
-
-    // Opening a second workspace is not supported yet — surface an error instead.
-    auto guardOpen = [&]() -> bool {
-        if (scene.workspaceOpen) { parallelError = true; return false; }
-        return true;
-    };
     auto refresh = [&](const std::string& keepStem) {
         groups = EnumerateSessions();
         stemSel.clear(); sessSel.clear();
@@ -204,15 +173,32 @@ inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
         return ImGui::Button(id, {btnSz, btnSz});
     };
 
-    if (page == 0) {
-        auto pos = layoutRow({btnSz, btnSz}, btnSz);
-        if (squareBtn("SEM", pos[0], btnSz)) {
-            page = 1; refresh("");
+    if (!browser) {
+        float width = std::min(640.f, ImGui::GetContentRegionAvail().x);
+        float left = (ImGui::GetWindowWidth() - width) / 2;
+        ImGui::SetCursorPos({left, std::max(16.f, (ImGui::GetWindowHeight() - 440.f) * .4f)});
+        ImGui::AlignTextToFramePadding();
+        ImGui::TextUnformatted("VIZ    /    NEW WORKSPACE");
+        ImGui::SameLine(left+width-115);
+        bool dark=!light;
+        if(ImGui::Checkbox("Dark theme",&dark))light=!dark;
+        ImGui::Spacing();
+        for (const auto& mode : catalog) {
+            ImGui::SetCursorPosX(left);
+            auto pos = ImGui::GetCursorScreenPos();
+            if (ImGui::Button((std::string("##") + mode.title).c_str(), {width, 50})) {
+                if (mode.sem) { browser = &mode; refresh(""); }
+                else launch.mode = &mode;
+            }
+            auto dl = ImGui::GetWindowDrawList();
+            dl->AddRectFilled(pos, {pos.x+4,pos.y+50}, IM_COL32(48,142,220,255));
+            dl->AddText({pos.x+16,pos.y+8}, ImGui::GetColorU32(ImGuiCol_Text), mode.title);
+            dl->AddText({pos.x+16,pos.y+27}, ImGui::GetColorU32(ImGuiCol_Text), mode.description);
         }
-        if (squareBtn("Scenes", pos[1], btnSz)) {
-            page = 2;
-        }
-    } else if (page == 1) {
+    } else {
+        if (ImGui::Button("< All workspaces")) browser = nullptr;
+        ImGui::SameLine();
+        if (ImGui::Button("Empty SEM workspace")) launch.mode = browser;
         const bool showSessions = (selStem >= 0 && selStem < (int)groups.size());
         std::vector<float> widths = { btnSz, listW };
         if (showSessions) widths.push_back(listW);
@@ -221,14 +207,10 @@ inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
         // "Import CSV3D..." — same behaviour as the SEM window button; the SEM
         // window (shown once the workspace tab opens) drives any existing-session
         // choice modal.
-        if (squareBtn("Import\nCSV3D...", pos[0], listH) && guardOpen()) {
+        if (squareBtn("Import\nCSV3D...", pos[0], listH)) {
             std::string p = SEMWindow::BrowseCsv3dFile();
             if (!p.empty()) {
-                scene.workspaceOpen  = true;
-                scene.activeTab      = 1;
-                scene.sceneTreeOnly  = true;
-                scene.workspaceLabel = PrimitivesWindow::FileStem(p);
-                SEMWindow::BeginSourceImport(scene, p);
+                launch = {browser, p};
             }
         }
 
@@ -267,13 +249,19 @@ inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
                 const bool usable = i < (int)groups[selStem].usable.size() && groups[selStem].usable[i];
                 const bool old = !legacy.empty() && dirs[i].rfind(legacy, 0) == 0;
                 std::string label = BaseName(dirs[i]);
+                if (SemSessionNS::OwnerOf(dirs[i])) label += "  (open)";
                 if (!usable) label += "  (files deleted)";
                 else if (old) label += "  (in %TEMP%)";
                 if (!usable) ImGui::PushStyleColor(ImGuiCol_Text, ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
                 if (ImGui::Selectable((label + "##" + std::to_string(i)).c_str(), sessSel.count(i) > 0,
                                       ImGuiSelectableFlags_AllowDoubleClick)) {
                     if (ImGui::IsMouseDoubleClicked(0)) {
-                        if (usable && guardOpen()) { OpenSemSession(scene, groups[selStem].stem, dirs[i]); page = 0; }
+                        if (usable) {
+                            auto stem = groups[selStem].stem;
+                            auto src = (std::filesystem::path(dirs[i]) / (stem + ".csv3d")).string();
+                            if (!std::filesystem::exists(src)) src = ResolveSourcePath(stem);
+                            if (!src.empty()) launch = {browser, src, dirs[i]};
+                        }
                     } else {
                         SelectClick(sessSel, sessLast, i);
                     }
@@ -307,60 +295,10 @@ inline void Draw(Scene& scene, LuaUpdaterEditor& lua, float topInset) {
                 refresh(keep);
             }
         }
-    } else { // page == 2: Scenes
-        auto pos = layoutRow({ btnSz, listW }, listH);
-
-        if (squareBtn("+", pos[0], listH)) {
-            if (guardOpen()) {
-                PrimitivesWindow::ClearAndLoad(scene, lua, [&] { scene.ClearScene(); });
-                scene.workspaceOpen  = true;
-                scene.activeTab      = 1;
-                scene.sceneTreeOnly  = false;
-                scene.workspaceLabel = "Scene";
-                page = 0;
-            }
-        }
-
-        ImGui::SetCursorPos(pos[1]);
-        ImGui::BeginChild("##demos", {listW, listH}, true);
-        ImGui::TextDisabled("Demo scenes");
-        ImGui::Separator();
-        static const char* demoNames[] = { "Newton", "PH Demo", "GR Demo", "Ideal Gas" };
-        for (int i = 0; i < 4; ++i) {
-            if (ImGui::Selectable(demoNames[i], false,
-                                  ImGuiSelectableFlags_AllowDoubleClick)) {
-                if (ImGui::IsMouseDoubleClicked(0) && guardOpen()) {
-                    PrimitivesWindow::ClearAndLoad(scene, lua, [&] {
-                        if (i == 0)      scene.LoadNewtonDemo();
-                        else if (i == 1) scene.LoadPersistentHomologyScene();
-                        else if (i == 2) scene.LoadGRScene();
-                        else             scene.LoadIdealGasScene();
-                        lua.ReApplyAll(scene.primitives);
-                    });
-                    scene.workspaceOpen  = true;
-                    scene.activeTab      = 1;
-                    scene.sceneTreeOnly  = false;
-                    scene.workspaceLabel = demoNames[i];
-                    page = 0;
-                }
-            }
-        }
-        ImGui::EndChild();
     }
-
-    // Parallel-workspace error modal.
-    if (parallelError) { ImGui::OpenPopup("Not supported##mm"); parallelError = false; }
-    if (ImGui::BeginPopupModal("Not supported##mm", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::TextWrapped("A workspace is already open.\n"
-                           "Parallel workspaces are not implemented yet — close the current\n"
-                           "one first (not yet supported).");
-        ImGui::Spacing();
-        if (ImGui::Button("OK", {120, 0})) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-
+    if (launch.mode) browser = nullptr;
     ImGui::End();
     ImGui::PopStyleColor();
+    return launch;
 }
-
 }

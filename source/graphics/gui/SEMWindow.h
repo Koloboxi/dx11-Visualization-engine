@@ -51,8 +51,9 @@ struct ImportChoice {
     int                      sel      = 0;      // 0..n-1 = session, n = "[New session]"
 };
 inline ImportChoice& PendingImport() {
-    static ImportChoice ic;
-    return ic;
+    auto& choice = SemSessionNS::Workspace().importChoice;
+    if (!choice) choice = std::make_shared<ImportChoice>();
+    return *choice;
 }
 
 // Workspace-tab label for a source: the file name without directory or extension.
@@ -118,6 +119,10 @@ inline void DrawImportSessionModal(Scene& scene) {
     }
 
     ImGui::Spacing();
+    auto owner = ic.sel >= 0 && ic.sel < newIdx ? SemSessionNS::OwnerOf(ic.sessions[ic.sel]) : nullptr;
+    bool locked = owner && owner != &SemSessionNS::Workspace();
+    if (locked) ImGui::TextDisabled("Open in another tab. Select New session for a separate copy.");
+    ImGui::BeginDisabled(locked);
     if (ImGui::Button("Load", {120, 0})) {
         if (ic.sel >= 0 && ic.sel < newIdx) {
             SemSessionNS::SemWorkspace& W = SemSessionNS::Workspace();
@@ -131,6 +136,7 @@ inline void DrawImportSessionModal(Scene& scene) {
         }
         ImGui::CloseCurrentPopup();
     }
+    ImGui::EndDisabled();
     ImGui::SameLine();
     if (ImGui::Button("Cancel", {120, 0})) ImGui::CloseCurrentPopup();
     ImGui::EndPopup();
@@ -146,7 +152,7 @@ inline void DrawSetupTabs(Scene& scene) {
     SemWorkspace& W = Workspace();
     if (W.Count() == 0) return;
 
-    static int s_shownActive = -1;
+    int& s_shownActive = W.shownActive;
     const int  active  = W.ActiveIndex();
     const bool refocus = (active != s_shownActive);
     s_shownActive = active;

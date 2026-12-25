@@ -147,8 +147,7 @@ void Camera::AdjustRotation(const XMMATRIX& rotMatrix)
 }
 
 void Camera::UpdateViewMatrix() {
-	XMVECTOR camTarget = XMVector3TransformCoord(this->DEFAULT_FORWARD_VECTOR, this->rotMatrix);
-	camTarget += this->posVector;
+
 
 	this->vec_upward  = XMVector3TransformCoord(this->DEFAULT_UP_VECTOR,       this->rotMatrix);
 	this->vec_left    = XMVector3TransformCoord(this->DEFAULT_LEFT_VECTOR,     this->rotMatrix);
@@ -156,5 +155,20 @@ void Camera::UpdateViewMatrix() {
 	this->vec_forward = XMVector3TransformCoord(this->DEFAULT_FORWARD_VECTOR,  this->rotMatrix);
 	this->vec_backward= XMVector3TransformCoord(this->DEFAULT_BACKWARD_VECTOR, this->rotMatrix);
 
-	this->viewMatrix = XMMatrixLookAtRH(this->posVector, camTarget, this->vec_upward);
+	this->viewMatrix = XMMatrixLookToRH(this->posVector, this->vec_forward, this->vec_upward);
+}
+
+Camera::Frame Camera::Snapshot(WorldVector eye) const {
+    auto cv=[](XMVECTOR x) {return WorldVector{XMVectorGetX(x),XMVectorGetY(x),XMVectorGetZ(x)};};
+    return {eye,cv(vec_right),cv(vec_upward),cv(vec_forward)};
+}
+void Camera::Orient(WorldVector r,WorldVector u,WorldVector f) {
+    auto vec=[](WorldVector v){return XMVectorSet(float(v.x),float(v.y),float(v.z),0);};
+    SetRotation(XMMATRIX(-vec(r),-vec(f),vec(u),XMVectorSet(0,0,0,1)));
+}
+void Camera::RotatePixels(float dx,float dy) {
+    AdjustRotation(XMMatrixRotationAxis(vec_upward,-.003f*dx)*XMMatrixRotationAxis(vec_right,.003f*dy));
+}
+void Camera::PanPixels(float dx,float dy,float gain) {
+    AdjustPosition((vec_left*(-dx)+vec_upward*dy)*GetScale()*gain);
 }

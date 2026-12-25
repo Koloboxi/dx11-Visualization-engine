@@ -1,0 +1,513 @@
+﻿#include "../source/graphics/gui/MathSandbox.h"
+#include "../source/graphics/gui/TabStripWindow.h"
+#include <cassert>
+#include "../source/graphics/imgui/imgui_internal.h"
+
+struct Tab {
+    int id;
+    std::string title = "Math sandbox";
+    bool Busy() const { return false; }
+};
+
+void testTabs() {
+    std::vector<std::unique_ptr<Tab>> tabs;
+    Tab* active = nullptr;
+    Tab* closed=nullptr;
+    auto frame = [&](bool focus=false) {
+        ImGui::NewFrame();
+        auto action = TabStripWindow::Draw(tabs,active,focus);
+        ImGui::Render();
+        closed=action.close;
+        active = action.select;
+    };
+    frame(true);
+    for (int i=1;i<=16;++i) {
+        tabs.push_back(std::make_unique<Tab>(i));
+        active = tabs.back().get();
+        frame(true);
+        frame();
+        frame();
+        assert(active==tabs.back().get());
+    }
+    auto& io=ImGui::GetIO();
+    io.AddKeyEvent(ImGuiMod_Ctrl,true);
+    io.AddKeyEvent(ImGuiKey_N,true);
+    frame();
+    assert(!active);
+    io.AddKeyEvent(ImGuiKey_N,false);
+    io.AddKeyEvent(ImGuiMod_Ctrl,false);
+    frame(true);
+    frame();
+    assert(!active);
+    active=tabs[3].get();
+    frame(true);
+    frame();
+    io.AddKeyEvent(ImGuiMod_Ctrl,true);
+    io.AddKeyEvent(ImGuiKey_W,true);
+    frame();
+    io.AddKeyEvent(ImGuiKey_W,false);
+    io.AddKeyEvent(ImGuiMod_Ctrl,false);
+    frame();
+    assert(!closed && GImGui->OpenPopupStack.Size==1);
+    auto popup=GImGui->OpenPopupStack[0].Window;
+    io.AddMousePosEvent(popup->Pos.x+58,popup->Pos.y+popup->Size.y-17);
+    frame();
+    io.AddMouseButtonEvent(0,true);
+    frame();
+    io.AddMouseButtonEvent(0,false);
+    frame();
+    assert(closed==tabs[3].get());
+}
+
+struct SandboxTest {
+    static void checkDraw(const MathSandbox& s){
+        auto* draw=ImGui::GetDrawData();
+        assert(draw->Valid&&draw->CmdListsCount>0&&draw->TotalVtxCount>0);
+        // A newly inserted node precedes its tree row by a frame.
+        // Empty diagrams still render the pane toolbar and construction header.
+        assert(draw->TotalVtxCount>(s.w.objects.size()<2?250:900));
+    }
+    static void ribbons(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        using namespace RibbonVisual;
+        auto& io=ImGui::GetIO();
+        auto mouse=[&](float x,float y){io.AddMousePosEvent(x,y);frame(s);};
+        auto button=[&](bool down){io.AddMouseButtonEvent(0,down);frame(s);};
+        s.layout=0;s.views[0]={MathDocument::Ribbons};
+        frame(s);frame(s);
+        mouse(754,339);button(true);button(false);button(true);
+        assert(s.views[0].binding==1);
+        mouse(934,554);button(false);frame(s);
+        assert(s.views[0].binding==0&&s.w.arrows.at(1).image[1]==2);
+        int k=s.w.add(Group{Kind::Cyclic,6,1});
+        int g=s.w.link(2,k,{0,2,4}),h=s.w.combine(1,g);
+        auto flows=[&](){
+            std::vector<Flow> result;
+            for(auto& [key,f]:s.w.arrows){
+                Strip a,b;
+                a.cells=elements(s.w.objects.at(f.from));b.cells=elements(s.w.objects.at(f.to));
+                result.push_back(connect(s.w,key,a,b));
+            }
+            return result;
+        };
+        auto lit=trace(s.w,flows(),{1,1});
+        assert(lit.intensity.at({2,2})==2&&lit.intensity.at({3,4})==1);
+        assert(!lit.intensity.contains({1,4})&&lit.beams.at({h,1})==1);
+        lit=trace(s.w,flows(),{3,4});
+        assert(lit.intensity.at({1,1})==1&&lit.intensity.at({1,4})==1&&lit.intensity.at({2,2})==2);
+        assert(!s.rebind(g,0,{1}));
+        s.toggleEnds(1);
+        s.updateMap(1,*s.rebind(1,0,{0}));
+        assert(s.w.arrows.at(h).image==Map(6,0));
+        assert(s.w.junction(s.ends.at(1).kernel,1).exact());
+        assert(s.w.junction(1,s.ends.at(1).cokernel).exact());
+        s.views[0].whole=true;
+        frame(s);
+        Group z{Kind::Abstract,1,1};z.rank=2;z.base="Z";z.structure=Structure::Module;
+        int m=s.w.add(z);
+        s.w.objects.at(m).x=.5f;s.w.objects.at(m).y=.5f;
+        mouse(808,422);io.AddMouseWheelEvent(0,-2);frame(s);
+        assert((s.views[0].scroll.at({m,0}).offset>0&&s.views[0].zoom==1));
+        s.w.objects.at(m).rank=-1;
+        io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(s);
+        io.AddMouseWheelEvent(0,-2);frame(s);
+        assert((s.views[0].scroll.at({m,-1}).offset>0));
+        io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
+    }
+    static void gestures(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        auto& io=ImGui::GetIO();
+        auto click=[&](float x,float y,int button=0){
+            io.AddMousePosEvent(x,y);frame(s);
+            io.AddMouseButtonEvent(button,true);frame(s);
+            io.AddMouseButtonEvent(button,false);frame(s);
+        };
+        s.layout=0;s.views[0]={MathDocument::Diagram};
+        int k=s.w.add(Group{Kind::Cyclic,6,1});
+        s.w.link(2,k,{0,2,4});
+        for(auto& [i,g]:s.w.objects){g.x=.22f+.28f*(i-1);g.y=.5f;}
+        frame(s);frame(s);
+        click(660,449);
+        io.AddKeyEvent(ImGuiMod_Shift,true);frame(s);click(958,449);
+        io.AddKeyEvent(ImGuiMod_Shift,false);frame(s);
+        assert(s.edges.size()==2);
+        click(958,449,1);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1);
+        auto popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+30,popup->Pos.y+14);frame(s);
+        assert(s.w.arrows.size()==3&&s.w.arrows.at(3).first==1&&s.w.arrows.at(3).second==2);
+        click(660,449);click(660,449,1);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1);
+        popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+45,popup->Pos.y+46);frame(s);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1&&s.views[0].editing==1);
+        assert(s.columns.size()==1&&s.columns[0][0]==1);
+        s.columns[0][0]=2;
+        popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+35,popup->Pos.y+popup->Size.y-16);frame(s);
+        assert(s.w.arrows.size()==3&&s.w.arrows.at(1).image[1]==2&&s.w.arrows.at(3).image[1]==4);
+        click(405,270,1);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1);
+        popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+15,popup->Pos.y+14);frame(s);
+        assert(!s.computed);
+        s.w=Workspace{};s.nodes.clear();s.edges.clear();s.edgeTex.clear();
+        Group z{Kind::Abstract,1,1};z.rank=1;z.base="Z";z.structure=Structure::Ring;z.tex="\\mathbb{Z}";
+        s.w.add(z);z.rank=2;z.structure=Structure::Module;z.tex="\\mathbb{Z}^2";s.w.add(z);
+        s.object=1;s.target=2;s.arrow=0;s.cachedPair={};s.names[1]="Source";s.names[2]="Target";
+        s.w.objects.at(1).x=.25f;s.w.objects.at(2).x=.75f;
+        s.w.objects.at(1).y=s.w.objects.at(2).y=.5f;
+        frame(s);frame(s);
+        click(541,449);click(541,449);
+        assert(s.views[0].source==1);
+        click(1075,449);frame(s);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1&&s.columns.size()==1&&s.columns[0].size()==2);
+        s.columns[0]={2,3};
+        popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+35,popup->Pos.y+popup->Size.y-16);frame(s);
+        assert(s.views[0].mode==MathDocument::Diagram&&s.w.arrows.size()==1);
+        assert((s.w.evaluate(1,{3})==Map{6,9}));
+        auto saved=s.w.arrows.at(1);
+        s.updateMap(1,*s.rebind(1,0,{5,3}));
+        assert((s.w.evaluate(1,{3})==Map{15,9}));
+        s.updateMap(1,saved);
+        s.computed=true;s.toggleEnds(1);
+        int ker=s.w.arrows.at(s.ends[1].kernel).from,coker=s.w.arrows.at(s.ends[1].cokernel).to;
+        assert(s.notation(ker)=="0"&&s.notation(coker)=="\\mathbb{Z}");
+        s.computed=false;
+        assert(s.notation(ker).starts_with("\\ker")&&s.notation(coker).starts_with("\\coker"));
+        s.views[0]={MathDocument::Ribbons};frame(s);
+        io.AddMousePosEvent(850,480);frame(s);
+        io.AddMouseWheelEvent(0,-4);for(int i=0;i<15;i++)frame(s);
+        auto& scroll=s.views[0].scroll;
+        assert((scroll[{-2,0}].offset>3.9f&&scroll[{-2,1}].offset==0));
+        io.AddMousePosEvent(850,350);frame(s);
+        assert((scroll[{-2,0}].offset>0));
+        for(int i=0;i<22;i++)frame(s);
+        assert((scroll[{-2,0}].offset==0&&s.views[0].zoom==1));
+        s.w.objects.at(2).rank=-1;
+        io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(s);
+        io.AddMouseWheelEvent(0,-2);frame(s);
+        assert((scroll[{-2,-1}].offset>0));
+        io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
+        s.w.objects.at(2).rank=2;
+        Group pt{Kind::Cyclic,1,1};pt.structure=Structure::Set;
+        int p=s.w.add(pt);
+        s.select(p);s.target=1;
+        frame(s);
+        assert(s.mapKind==int(Morph::Function)&&s.columns.size()==1);
+        s.finishMap(s.w.byRule(p,1,Morph::Function,{{42}}),false);
+        frame(s);
+        assert(s.views[0].mode==MathDocument::Ribbons&&s.w.evaluate(s.arrow,{0})==Map{42});
+        int c=s.w.add({Kind::Cyclic,6,1});
+        int f=s.w.byRule(1,c,Morph::Group,{{2}});
+        s.selectArrow(f);s.computed=true;s.toggleEnds(f);frame(s);
+        assert(s.notation(s.w.arrows.at(s.ends[f].kernel).from)=="3\\mathbb{Z}");
+        assert(s.notation(s.w.arrows.at(s.ends[f].cokernel).to)=="C_{2}");
+        Group even=s.w.objects.at(1);even.integerStep=2;
+        int twoZ=s.w.add(even);
+        auto ends=s.latticeEnds(s.w.byRule(twoZ,1,Morph::Group,{{2}}));
+        assert(ends&&ends->first=="0"&&ends->second=="C_{2}");
+        ends=s.latticeEnds(s.w.byRule(1,twoZ,Morph::Group,{{2}}));
+        assert(ends&&ends->first=="0"&&ends->second=="0");
+        int t=s.w.add(permutations(4,false));s.select(t);s.target=t;
+        frame(s);
+        assert(s.maps.size()&&s.columns.size()==2);
+        Group real{Kind::Abstract,1,1};real.base="R";real.rank=1;real.structure=Structure::Set;
+        int line=s.w.add(real),square=s.w.byRule(line,line,Morph::Function,{});
+        s.w.arrows.at(square).polynomial={0,0,1,0};
+        s.selectArrow(square);frame(s);frame(s);
+        assert(s.w.evaluateReal(square,-3.)==9.);
+        assert(s.w.evaluateReal(s.w.combine(square,square),-2.)==16.);
+        s.w.arrows.at(square).formula=RealMath::Formula("sin(3x)");
+        s.selectArrow(square);s.views[0]={MathDocument::Ribbons};
+        io.AddMousePosEvent(850,599);frame(s);frame(s);
+        auto& probe=s.views[0].probe;
+        assert(probe.side==2&&probe.roots.size()>=5);
+        io.AddMousePosEvent(850,238);frame(s);frame(s);
+        assert(probe.side==1&&std::abs(std::sin(3*probe.x)-probe.y)<1e-8);
+        s.views[0].whole=true;frame(s);
+        auto all=s.ribbonSlice(s.views[0]);
+        assert(all.objects.size()==s.w.objects.size()&&all.arrows.size()==s.w.arrows.size());
+        s.views[0].whole=false;
+        for(int rank:{1,2,3,4,7,12}){
+            Group free{Kind::Abstract,1,1};free.freeWord=true;free.rank=rank;
+            int k=s.w.add(free);
+            s.selectArrow(s.w.byRule(k,c,Morph::Group,std::vector<Map>(rank,{2})));
+            for(int mode:{MathDocument::Cayley,MathDocument::Ribbons}){
+                s.views[0]={mode};frame(s);
+                assert(s.views[0].prefixes.contains(k));
+            }
+        }
+        Group free{Kind::Abstract,1,1};free.freeWord=true;free.rank=2;
+        int source=s.w.add(free),dest=s.w.add(free);
+        s.selectArrow(s.w.byRule(source,dest,Morph::Group,{{1,1},{1,2,-1}}));
+        frame(s);frame(s);
+        assert(s.views[0].prefixes.contains(-dest));
+        s.views[0]={MathDocument::Diagram};
+        s.nodes.clear();s.edges.clear();
+        for(auto& [key,ob]:s.w.objects)s.nodes.insert(key);
+        s.eraseSelection();
+        assert(s.w.objects.empty()&&!s.arrow);
+        frame(s);io.AddMousePosEvent(630,334);frame(s);
+        io.AddKeyEvent(ImGuiMod_Shift,true);io.AddKeyEvent(ImGuiKey_A,true);frame(s);
+        io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Shift,false);frame(s);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1);
+        popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+28,popup->Pos.y+33);
+        frame(s);frame(s);
+        assert(GImGui->OpenPopupStack.Size==2);
+        popup=GImGui->OpenPopupStack[1].Window;
+        click(popup->Pos.x+28,popup->Pos.y+14+4*17);frame(s);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1&&s.family==12);
+        popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+30,popup->Pos.y+popup->Size.y-17);frame(s);
+        assert(s.w.objects.at(s.object).freeWord&&s.w.objects.at(s.object).rank==s.rank);
+        assert(std::abs(s.w.objects.at(s.object).x-.33f)<.02f);
+        assert(FreeCayley::build(1).size()==11&&FreeCayley::build(2).size()==485&&FreeCayley::build(3).size()==4687);
+    }
+    static void editing(MathSandbox& s,auto& frame){
+        auto& io=ImGui::GetIO();
+        s.layout=0;s.views[0]={MathDocument::Diagram};
+        s.w.objects.at(1).x=.25f;s.w.objects.at(2).x=.75f;
+        s.w.objects.at(1).y=s.w.objects.at(2).y=.5f;
+        frame(s);frame(s);
+        auto drag=[&](float x,float y,float a,float b){
+            io.AddMousePosEvent(x,y);frame(s);
+            io.AddMouseButtonEvent(0,true);frame(s);
+            io.AddMousePosEvent(a,b);frame(s);
+            io.AddMouseButtonEvent(0,false);frame(s);
+        };
+        drag(510,410,580,495);
+        assert(s.nodes.size()==1&&s.edges.empty());
+        drag(495,410,1120,495);
+        assert(s.nodes.size()==2&&s.edges.size()==1);
+        drag(890,472,760,425);
+        assert(s.nodes.empty()&&s.edges.size()==1);
+        io.AddKeyEvent(ImGuiKey_LeftCtrl,true);io.AddKeyEvent(ImGuiMod_Ctrl,true);frame(s);
+        assert(std::abs(s.w.objects.at(2).x-.75f)<.001f);
+        io.AddKeyEvent(ImGuiMod_Alt,true);io.AddKeyEvent(ImGuiKey_LeftAlt,true);frame(s);
+        assert(std::abs((s.w.objects.at(2).x-s.w.objects.at(1).x)*1068-160)<2);
+        io.AddMouseWheelEvent(0,1);frame(s);
+        assert(std::abs((s.w.objects.at(2).x-s.w.objects.at(1).x)*1068-180)<2);
+        io.AddMouseWheelEvent(0,-1);frame(s);
+        io.AddKeyEvent(ImGuiKey_LeftCtrl,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
+        s.w.objects.at(2).x=.75f;
+        drag(541,449,678,454);
+        assert(std::abs(s.w.objects.at(1).y-s.w.objects.at(2).y)<.001f);
+        drag(678,449,1072,550);
+        assert(std::abs(s.w.objects.at(1).x-s.w.objects.at(2).x)<.001f);
+        s.w.objects.at(1).x=.25f;s.w.objects.at(1).y=.5f;frame(s);
+        io.AddKeyEvent(ImGuiMod_Shift,true);io.AddKeyEvent(ImGuiMod_Ctrl,true);
+        drag(541,449,681,515);
+        io.AddKeyEvent(ImGuiMod_Shift,false);io.AddKeyEvent(ImGuiMod_Ctrl,false);
+        frame(s);
+        io.AddKeyEvent(ImGuiMod_Alt,false);io.AddKeyEvent(ImGuiKey_LeftAlt,false);frame(s);
+        auto& a=s.w.objects.at(1);auto& b=s.w.objects.at(2);
+        assert(std::abs(a.y-b.y)<.001f&&std::abs((b.x-a.x)*1068-160)<2);
+        io.AddKeyEvent(ImGuiKey_Delete,true);frame(s);
+        io.AddKeyEvent(ImGuiKey_Delete,false);frame(s);
+        assert(s.w.objects.size()==1&&s.w.arrows.empty());
+        for(int i=0;i<19;i++){
+            s.family=i;frame(s);
+        }
+        s.family=0;
+        using namespace Algebra;
+        Group g{Kind::Cyclic,6,1};
+        for(auto kind:{Structure::Set,Structure::Ring,Structure::Module}){
+            g.structure=kind;g.scalars=6;
+            int k=s.w.add(g);
+            int i=s.w.link(k,k,{},true);
+            s.selectArrow(i);
+            s.layout=3;
+            for(int j=0;j<4;j++)s.views[j]={j};
+            frame(s);
+            if(kind!=Structure::Set){
+                s.toggleEnds(i);frame(s);
+                s.toggleEnds(i);frame(s);
+            }
+        }
+        s.layout=0;
+        s.views[0]={MathDocument::Proof};s.statement="Claim $x$";
+        s.draft[0].tex="x=y";frame(s);
+        s.views[0].reading=StudyAtlas::Formulae;frame(s);
+        for(int mode=0;mode<4;mode++){
+            s.views[0]={mode};frame(s);
+        }
+    }
+    static void run(MathSandbox& s,auto& frame) {
+        auto& atlas=s.atlas;
+        assert(atlas.open && s.layout==3 && !s.active.empty());
+        assert(s.views[1].mode==MathDocument::Proof && s.views[3].mode==MathDocument::Proof&&s.views[3].reading==StudyAtlas::Formulae&&s.views[0].mode==MathDocument::Ribbons&&s.views[2].mode==MathDocument::Diagram);
+        assert(atlas.cards.size()==122);
+        assert(atlas.dictionary.size()>=97);
+        for(auto& d:atlas.dictionary){
+            assert(!d.name.empty()&&!d.body.empty()&&!d.first.empty());
+            size_t i=0;
+            while((i=d.body.find('$',i))!=std::string::npos){
+                size_t end=d.body.find('$',++i);
+                assert(end!=std::string::npos);
+                assert(MathNotation::formulae.contains(d.body.substr(i,end-i)));
+                i=end+1;
+            }
+        }
+        s.views[1].reading=StudyAtlas::Lean;frame(s);s.views[1].reading=StudyAtlas::Proof;
+        s.views[0].whole=true;s.views[2].decorated=false;s.views[2].length=200;
+        atlas.current=1;frame(s);
+        assert(s.views[0].whole&&!s.views[2].decorated&&s.views[2].length==200);
+        s.views[0].whole=false;s.views[2].decorated=true;
+        atlas.current=0;frame(s);
+        assert(!s.views[0].whole&&s.views[2].decorated);
+        s.nodeTex[1]="S_1";
+        for(int i=0;i<int(atlas.cards.size());i++) {
+            atlas.current=i;
+            auto& card=atlas.cards[i];
+            assert(card.steps.size()==card.frames.size());
+            assert(!card.definitions.empty());
+            if(card.id=="III.7.3")assert(atlas.matchesDefinition(card,atlas.fold("нормальное замыкание")));
+            assert(card.details.size()==card.steps.size());
+            atlas.expanded=true;
+            for(auto& detail:card.details){
+                assert(!detail.lines.empty());
+                for(auto& line:detail.lines)assert(MathNotation::formulae.contains(line));
+            }
+            for(auto& text:card.labels)assert(MathNotation::formulae.contains(text));
+            for(int j=0;j<int(card.steps.size());++j) {
+                card.step=j;
+                frame(s);
+                assert(MathNotation::formulae.contains(card.frames[j]));
+                assert(s.lastStep==j && s.active==card.id);
+                assert(s.w.objects.contains(s.object));
+                if(s.arrow)assert(s.w.arrows.contains(s.arrow));
+            }
+            auto& view=s.views[0];
+            view.whole=true;frame(s);
+            auto scope=s.ribbonSlice(view);
+            for(auto& [key,ob]:s.w.objects)assert(s.hidden(key)||scope.objects.contains(key));
+            for(auto& [key,map]:s.w.arrows)assert(s.hidden(map.from)||s.hidden(map.to)||scope.arrows.contains(key));
+            view.whole=false;
+            if(card.id=="A.2.6")assert(card.steps.size()==6&&card.code.find("cauchyWithCluster")!=std::string::npos);
+            if(card.section=="I.3"||card.section=="I.4")
+                for(auto& [key,ob]:s.w.objects)assert(RibbonVisual::elements(ob).empty());
+            if(card.id=="A.1.5"){
+                auto stack=s.ribbonSlice(view);
+                assert(stack.chain&&stack.objects.size()==5&&stack.arrows.size()==4);
+                view.expandInclusions=false;assert(s.ribbonSlice(view).objects.size()==2);view.expandInclusions=true;
+                s.w.remove(0,2);frame(s);assert(s.ribbonSlice(view).objects.size()==3);
+            }
+            if(card.id=="II.8.2"){
+                auto& q=s.w.arrows.at(2);
+                assert(q.relation==Algebra::Relation::Projection&&s.w.objects.at(q.to).form==Algebra::Form::Cosets);
+                s.nodes={q.to};s.edges.clear();s.select(q.to);frame(s);
+                auto only=s.ribbonSlice(view);
+                assert(!s.arrow&&only.arrows.empty()&&only.objects.size()==1);
+                assert(RibbonVisual::elements(s.w.objects.at(q.to)).front()=="H");
+            }
+            if(card.id=="II.6.4")assert(!s.w.arrows.at(1).representatives.empty());
+            if(card.id=="II.4.2")assert(s.w.objects.at(2).form==Algebra::Form::Cyclic);
+            atlas.expanded=false;
+            if(card.id=="I.4.4"){
+                assert(s.morphism(1)==MathDocument::Iso);
+                s.toggleEnds(1);
+                auto e=s.ends.at(1);
+                assert(s.notation(s.w.arrows.at(e.kernel).from)=="0");
+                assert(s.notation(s.w.arrows.at(e.cokernel).to)=="0");
+                frame(s);
+            }
+            if(card.preset=="snake")assert(s.snakeLink && s.w.objects.size()==18 && s.ends.size()==3);
+            if(card.preset=="snake"){
+                s.toggleEnds(6);assert(s.hidden(9)&&s.hidden(10));
+                s.toggleEnds(6);assert(!s.hidden(9)&&!s.hidden(10));
+            }
+            if(!StudyAtlas::hasExample(card))continue;
+            card.example=true;frame(s);
+            s.views[0].whole=true;frame(s);s.views[0].whole=false;
+            assert(s.views[2].mode==MathDocument::Diagram);
+            if(card.id=="A.3.4")assert(s.w.evaluateReal(3,-2.)==5.);
+            if(card.id=="II.5.1")assert(s.w.objects.at(1).freeWord);
+            if(card.model=="action"){
+                auto& action=s.w.arrows.at(1);
+                assert(action.relation==Algebra::Relation::Action&&!action.image.empty());
+                int k=s.curry(1);
+                auto& rho=s.w.arrows.at(k);
+                assert(s.curry(1)==k&&Algebra::preserves(s.w.objects.at(rho.from),s.w.objects.at(rho.to),rho.image));
+                auto initial=rho;
+                auto table=action.image;
+                s.updateMap(k,*s.rebind(k,0,{0}));
+                for(int j=0;j<int(action.image.size());j++)assert(action.image[j]==j%3);
+                s.updateMap(k,initial);
+                assert(action.image==table);
+                frame(s);
+            }
+            if(card.preset=="map"){
+                card.multiplier=2;s.applyParameter();
+                assert(s.w.arrows.at(s.arrow).image[1]==2);
+            }
+            card.example=false;frame(s);
+        }
+        atlas.current=0;frame(s);
+        assert(s.nodeTex.at(1)=="S_1");
+        atlas.open=false;frame(s);
+        assert(s.active.empty() && s.w.objects.size()==2 && s.windows.size()==1);
+        s.toggleEnds(1);
+        auto ends=s.ends.at(1);
+        assert(s.morphism(1)==MathDocument::Epi);
+        assert(s.morphism(ends.kernel)==MathDocument::Mono);
+        assert(s.notation(s.w.arrows.at(ends.cokernel).to)=="0");
+        assert(s.notation(s.w.arrows.at(ends.kernel).from)!="0");
+        assert(s.w.junction(ends.kernel,1).exact());
+        assert(s.w.junction(1,ends.cokernel).exact());
+        s.toggleEnds(1);s.toggleEnds(1);
+        assert(s.w.objects.size()==4);
+        frame(s);
+        atlas.open=true;frame(s);
+        assert(s.nodeTex.at(1)=="S_1");
+    }
+};
+
+int main() {
+    ImGui::CreateContext();
+    auto& io=ImGui::GetIO();
+    io.IniFilename=nullptr;
+    io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;
+    io.DisplaySize={1350,800};
+    MathNotation::fonts();
+    assert(MathNotation::formulae.size()>=600);
+    testTabs();
+    MathSandbox first, second;
+    auto frame=[&](MathSandbox& s){
+        ImGui::NewFrame();
+        s.Draw(28);
+        ImGui::Render();
+        SandboxTest::checkDraw(s);
+        return ImGui::GetDrawData()->TotalVtxCount;
+    };
+    frame(first);
+    int baseline=frame(first);
+    auto click=[&](float x,float y) {
+        io.AddMousePosEvent(x,y);
+        frame(first);
+        io.AddMouseButtonEvent(0,true);
+        frame(first);
+        io.AddMouseButtonEvent(0,false);
+        frame(first);
+    };
+    click(380,45); // layout menu
+    frame(first);
+    click(330,120); // Four views
+    int count=frame(first);
+    assert(count>baseline);
+    baseline=frame(first);
+    click(470,45);
+    count=frame(first);
+    assert(count>baseline);
+    click(550,45);
+    frame(first);
+    SandboxTest::run(first,frame);
+    frame(second);SandboxTest::editing(second,frame);
+    MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);
+    MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
+    io.DisplaySize={800,500};
+    frame(first);
+    ImGui::DestroyContext();
+}

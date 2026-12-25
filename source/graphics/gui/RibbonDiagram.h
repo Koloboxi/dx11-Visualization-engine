@@ -1,0 +1,651 @@
+﻿#pragma once
+#include "../Algebra.h"
+#include "StudyVisual.h"
+#include <set>
+
+namespace RibbonVisual {
+using namespace Algebra;
+struct Slice {
+    std::set<int> objects,arrows;
+    bool chain=false;
+    void include(const Workspace& w,int i){
+        const auto& f=w.arrows.at(i);
+        objects.insert(f.from);objects.insert(f.to);arrows.insert(i);
+    }
+};
+// No duplicate construction is kept in the view. Grouped inclusions
+// follow the actual diagram, so deletion also breaks the displayed chain.
+inline Slice scope(const Workspace& w,int object,int arrow,const std::set<int>& nodes,
+                   const std::set<int>& edges,bool whole,bool expand,auto hidden){
+    Slice s;
+    auto visible=[&](const Arrow& f){return !hidden(f.from)&&!hidden(f.to);};
+    if(whole){
+        for(auto& [i,g]:w.objects)if(!hidden(i))s.objects.insert(i);
+    }else if(nodes.size()+edges.size()>1){
+        for(int i:nodes)if(w.objects.contains(i)&&!hidden(i))s.objects.insert(i);
+        for(int i:edges)if(w.arrows.contains(i)&&visible(w.arrows.at(i)))s.include(w,i);
+        if(nodes.empty()&&!s.arrows.empty())return s;
+    }else{
+        if(w.objects.contains(object)&&!hidden(object))s.objects.insert(object);
+        if(arrow&&visible(w.arrows.at(arrow)))s.include(w,arrow);
+        if(!expand||(arrow&&w.arrows.at(arrow).relation!=Relation::Inclusion))return s;
+        size_t n;
+        do{
+            n=s.objects.size();
+            for(auto& [i,f]:w.arrows)if(f.relation==Relation::Inclusion&&visible(f)&&
+                (s.objects.contains(f.from)||s.objects.contains(f.to)))s.include(w,i);
+        }while(n<s.objects.size());
+        s.chain=!s.arrows.empty();
+        return s;
+    }
+    for(auto& [i,f]:w.arrows)if(s.objects.contains(f.from)&&s.objects.contains(f.to))s.arrows.insert(i);
+    return s;
+}
+
+inline std::vector<S> elements(const Group& g){
+    if(!g.abstract()){
+        std::vector<S> out;
+        for(int i=0;i<g.size();++i)out.push_back(g.label(i));
+        return out;
+    }
+    S d=g.divisor.empty()?"N":g.divisor;
+    switch(g.form){
+    case Form::Category:return {};
+    case Form::Zero:return {"0"};
+    case Form::Interval:return {decimal(g.lo),"\\cdots","x","\\cdots",decimal(g.hi)};
+    case Form::Cyclic:return {"e","a","a^2","a^3","\\cdots","a^{n-1}"};
+    case Form::Quotient:case Form::Cosets:
+        if(g.set()&&g.divisor.empty())return {"[x]","[y]","\\cdots","[z]"};
+        if(g.module()||g.ring())return {d,"x+"+d,"\\cdots","y+"+d};
+        return {d,"g"+d,"\\cdots","h"+d};
+    case Form::Group:return {"e","g","g^{-1}","\\cdots","h"};
+    case Form::Module:return {"0","u","v","\\cdots","u+v"};
+    case Form::Ring:return {"0","1","a","\\cdots","b"};
+    case Form::Product:return {"(x,y)","(u,v)","\\cdots","(s,t)"};
+    default:break;
+    }
+    if(g.freeWord){
+        std::vector<S> out{"e"};
+        for(int i=0;i<g.rank;i++)out.emplace_back(1,char('a'+i));
+        out.push_back("\\cdots");return out;
+    }
+    if(g.base=="R")return {"\\cdots","-1","0","1","\\cdots"};
+    if(g.base=="N")return {"1","2","3","\\cdots","n"};
+    if(g.strips())return {"\\cdots","-2","-1","0","1","2","\\cdots"};
+    if(g.ring())return {"0","1","x","\\cdots","y"};
+    if(g.module())return {"0","u","\\cdots","v"};
+    return {"x_1","x_2","\\cdots","x_n"};
+}
+
+// Topological layers for chains. Break cycles once at the leftmost
+// remaining object. Within a layer preserve the diagram's horizontal order.
+inline std::vector<Map> layers(const Workspace& w,const Slice& s){
+    std::set<int> left=s.objects;
+    std::vector<Map> result;
+    auto less=[&](int a,int b){
+        auto& x=w.objects.at(a);auto& y=w.objects.at(b);
+        return x.x!=y.x?x.x<y.x:x.y<y.y;
+    };
+    while(!left.empty()){
+        auto ready=left;
+        for(int i:s.arrows){
+            auto& f=w.arrows.at(i);
+            if(f.from!=f.to&&left.contains(f.from))ready.erase(f.to);
+        }
+        if(ready.empty())ready.insert(*std::min_element(left.begin(),left.end(),less));
+        Map row(ready.begin(),ready.end());
+        std::sort(row.begin(),row.end(),less);
+        for(int id:row)left.erase(id);
+        result.push_back(std::move(row));
+    }
+    return result;
+}
+
+inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto edge){
+    double lo=INFINITY,hi=-INFINITY;
+    Map order;
+    for(int id:s.objects){
+        auto& g=w.objects.at(id);lo=std::min(lo,g.lo);hi=std::max(hi,g.hi);
+        order.push_back(id);
+    }
+    std::stable_sort(order.begin(),order.end(),[&](int a,int b){
+        auto& x=w.objects.at(a);auto& y=w.objects.at(b);
+        return x.hi-x.lo>y.hi-y.lo;
+    });
+    float width=c.width-188,step=std::min(69.f,(c.height-46)/order.size());
+    auto at=[&](double x){return 20+width*float((x-lo)/std::max(1e-14,hi-lo)-.5);};
+    bool hot=c.hit(20,0,width/2,step*order.size()*.5f);
+    double probe=lo+(hi-lo)*((c.mouse.x-20)/width+.5);
+    if(hot)c.dl->AddLine(c.at(c.mouse.x,-step*order.size()/2),c.at(c.mouse.x,step*order.size()/2),gold,1.3f);
+    for(int j=0;j<int(order.size());j++){
+        auto id=order[j];auto& g=w.objects.at(id);
+        float y=(j-(order.size()-1)*.5f)*step,a=at(g.lo),b=at(g.hi);
+        C col=hot&&probe>=g.lo&&probe<=g.hi?gold:j%2?mint:blue;
+        c.formula(47-c.width/2,y,name(id),white,16);
+        c.dl->AddLine(c.at(at(lo),y),c.at(at(hi),y),fade(muted,75));
+        c.dl->AddLine(c.at(a,y),c.at(b,y),col,4*c.z);
+        for(float x:{a,b})c.dl->AddCircleFilled(c.at(x,y),4*c.z,col);
+        c.formula((a+b)*.5f,y-15,"["+decimal(g.lo)+","+decimal(g.hi)+"]",col,15);
+        for(int k:s.arrows){
+            auto& f=w.arrows.at(k);
+            if(f.from!=id)continue;
+            int dest=int(std::find(order.begin(),order.end(),f.to)-order.begin());
+            float x=c.width*.5f-42,t=y+(dest-j)*step;
+            c.dl->AddLine(c.at(x,y),c.at(x,t+8),muted);
+            c.tip(x,t+8,0,-1,muted);
+            c.formula(x-15,(t+y)*.5f,edge(k),muted,15);
+        }
+    }
+    if(hot)c.formula(c.mouse.x,step*order.size()*.5f+10,decimal(probe),gold,16);
+}
+struct Strip {
+    std::vector<S> cells;
+    std::vector<double> samples;
+    struct Position {float x,y,alpha;};
+    std::vector<Position> positions;
+    std::vector<Map> values;
+    Map coordinates;
+    std::vector<std::pair<float,int>> rows;
+    float x=0,y=0,pitch=0,half=0;
+    Position pos(int i)const{return positions.empty()?Position{at(i),y,1}:positions.at(i);}
+    float at(int i)const{return x+pitch*(i-(int(cells.size())-1)*.5f);}
+};
+struct Pair {int from,to;C color;bool projected=false;};
+struct Flow {
+    int id;
+    std::vector<Pair> paths;
+    explicit Flow(int i):id(i){}
+};
+inline bool symbolicProjection(const Workspace& w,const Arrow& f){
+    return w.objects.at(f.from).abstract()&&f.relation==Relation::Projection&&
+        (w.objects.at(f.to).form==Form::Quotient||w.objects.at(f.to).form==Form::Cosets);
+}
+inline void fibers(Strip& a,const Group& h){
+    if(h.set()&&h.divisor.empty())a.cells={"x","x'","\\cdots","y","y'","\\cdots","z"};
+    else if(h.ring()||h.module())a.cells={"0","n","\\cdots","x","x+n","\\cdots","y"};
+    else a.cells={"e","n","\\cdots","g","gn","\\cdots","h"};
+}
+inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
+    auto& f=w.arrows.at(i);
+    Flow flow(i);
+    auto link=[&](int x,int y,C color){
+        if(x>=0&&y>=0&&x<int(a.cells.size())&&y<int(b.cells.size()))flow.paths.push_back({x,y,color});
+    };
+    if(!f.image.empty()){
+        for(int k=0;k<int(f.image.size());k++)link(k,f.image[k],f.image[k]==0&&f.type!=Morph::Function?gold:mint);
+    }else if(w.objects.at(f.from).form==Form::Zero&&f.type!=Morph::Function){
+        if(b.values.empty())link(0,0,gold);
+        else for(int j=0;j<int(b.values.size());j++)
+            if(std::all_of(b.values[j].begin(),b.values[j].end(),[](int n){return !n;}))link(0,j,gold);
+    }else if(w.objects.at(f.to).form==Form::Zero&&f.type!=Morph::Function){
+        for(int j=0;j<int(a.cells.size());j++)if(a.cells[j]!="\\cdots")link(j,0,gold);
+    }else if((!a.values.empty()||!b.values.empty())&&f.representatives.empty()){
+        for(int k=0;k<int(a.cells.size());++k){
+            if(w.objects.at(f.from).abstract()&&a.values.empty())break;
+            auto y=w.evaluate(i,a.values.empty()?Map{k}:a.values[k]);
+            if(!y)continue;
+            C color=f.type!=Morph::Function&&std::all_of(y->begin(),y->end(),[](int v){return !v;})?gold:mint;
+            if(b.values.empty()){
+                if(!w.objects.at(f.to).abstract()&&y->size()==1)link(k,y->front(),color);
+            }else{
+                for(int j=0;j<int(b.values.size());++j){
+                    if(b.values[j]==*y){link(k,j,color);continue;}
+                    // Coordinate strips show the individual components of
+                    // a vector. They must not become separate vector inputs.
+                    if(!b.coordinates.empty()&&w.objects.at(f.to).rank>1){
+                        int dim=b.coordinates[j];
+                        if(dim<int(y->size())&&(*y)[dim]==b.values[j][dim])
+                            flow.paths.push_back({k,j,color,true});
+                    }
+                }
+            }
+        }
+    }else if(!f.representatives.empty()){
+        for(auto& [x,y]:f.representatives){
+            int src=int(std::find(a.cells.begin(),a.cells.end(),x)-a.cells.begin());
+            int dst=int(std::find(b.cells.begin(),b.cells.end(),y)-b.cells.begin());
+            link(src,dst,y=="e"||y=="0"?gold:mint);
+        }
+    }else if(f.projection&&w.arrows.contains(f.projection)){
+        auto& projection=w.arrows.at(f.projection);
+        if(f.from==projection.from){
+            link(0,0,gold);link(1,0,gold);link(3,1,mint);link(4,1,mint);link(6,3,blue);
+        }else{link(0,0,gold);link(1,1,mint);link(3,3,blue);}
+    }else if(symbolicProjection(w,f)&&a.cells.size()==7){
+        link(0,0,gold);link(1,0,gold);link(3,1,mint);link(4,1,mint);link(6,3,blue);
+    }else if(f.relation==Relation::Inclusion){
+        for(int k=0;k<int(a.cells.size());++k)if(a.cells[k]!="\\cdots"){
+            auto j=std::find(b.cells.begin(),b.cells.end(),a.cells[k]);
+            if(j!=b.cells.end())link(k,int(j-b.cells.begin()),mint);
+        }
+    }else if(w.realMap(i)&&w.objects.at(f.from).realLine()){
+        for(int k=0;k<int(a.samples.size());++k){
+            auto y=w.evaluateReal(i,a.samples[k]);
+            if(!y)continue;
+            auto at=std::find(b.samples.begin(),b.samples.end(),*y);
+            if(at!=b.samples.end())link(k,int(at-b.samples.begin()),mint);
+        }
+    }else if(w.objects.at(f.from).abstract()&&w.objects.at(f.to).abstract()){
+        bool hom=f.type==Morph::Group||f.type==Morph::Module||f.type==Morph::Ring;
+        if(hom)link(0,0,gold);
+        if(f.path.empty())for(int k=hom?1:0;k<int(a.cells.size());++k)if(a.cells[k]!="\\cdots")link(k,k,mint);
+    }
+    return flow;
+}
+
+using Cell=std::pair<int,int>;
+struct Trace {
+    std::map<Cell,int> intensity;
+    std::map<std::pair<int,int>,int> beams;
+};
+// Trace in each direction separately. Reversing direction at intermediate
+// vertices would erroneously light siblings in the same fibre.
+inline Trace trace(const Workspace& w,const std::vector<Flow>& flows,Cell seed,bool loop=false){
+    Trace out;
+    if(seed.second<0)return out;
+    out.intensity[seed]=2;
+    for(bool reverse:{false,true}){
+        struct Hop {Cell end;int id,index;bool projected;};
+        std::map<Cell,std::vector<Hop>> next;
+        for(auto& flow:flows){
+            auto& f=w.arrows.at(flow.id);
+            for(int j=0;j<int(flow.paths.size());j++){
+                auto p=flow.paths[j];
+                Cell a{f.from,p.from},b{loop?0:f.to,p.to};
+                if(reverse)std::swap(a,b);
+                next[a].push_back({b,flow.id,j,p.projected});
+            }
+        }
+        std::vector<Cell> todo{seed};
+        std::set<Cell> seen{seed};
+        for(size_t n=0;n<todo.size();n++){
+            for(auto& hop:next[todo[n]]){
+                int strength=n||w.arrows.at(hop.id).first?1:2;
+                auto& beam=out.beams[{hop.id,hop.index}];beam=std::max(beam,strength);
+                auto& cell=out.intensity[hop.end];cell=std::max(cell,strength);
+                if((reverse||!hop.projected)&&seen.insert(hop.end).second)todo.push_back(hop.end);
+            }
+        }
+    }
+    return out;
+}
+inline void scroll(auto& state,bool hold,bool wheel){
+    auto& io=ImGui::GetIO();
+    if(!hold)state.goal=0;
+    else if(wheel&&io.MouseWheel)state.goal=std::clamp(state.goal-io.MouseWheel,-100000.f,100000.f);
+    state.offset+=(state.goal-state.offset)*(1-std::exp(-26*io.DeltaTime));
+    if(std::abs(state.goal-state.offset)<.002f)state.offset=state.goal;
+}
+inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float width,float hh){
+    const int count=g.rank<0?5:std::max(g.rank,1);
+    float dy=hh*2+4;
+    a.half=(count-1)*dy/2+hh;
+    a.pitch=std::min(40.f,width/(count>1?8:7));
+    bool over=c.hit(a.x,a.y,width/2,a.half);
+    bool vertical=g.rank<0&&ImGui::GetIO().KeyCtrl;
+    auto& first=v.scroll[{id,-1}];
+    scroll(first,over&&vertical,over&&vertical);
+    first.goal=std::max(first.goal,0.f);first.offset=std::max(first.offset,0.f);
+    v.rowHover|=over;
+    a.cells.clear();
+    for(int row=int(first.offset);row<int(first.offset)+count+(g.rank<0);row++){
+        float y=a.y+(row-first.offset-(count-1)*.5f)*dy;
+        float alpha=g.rank<0?std::clamp((3.f-std::abs(y-a.y)/dy)*.56f,0.f,1.f):1;
+        if(alpha<.01f)continue;
+        if(count>1)a.rows.emplace_back(y,row+1);
+        auto& offset=v.scroll[{id,row}];
+        bool here=over&&std::abs(c.mouse.y-y)<dy*.5f;
+        scroll(offset,here,here&&!vertical);
+        for(int k=int(offset.offset)-4;k<=int(offset.offset)+4;k++){
+            if((!g.integerStep&&k)||(g.base=="N"&&k<0))continue;
+            float dx=k-offset.offset;
+            float opacity=alpha*std::clamp((3.9f-std::abs(dx))*.62f,0.f,1.f);
+            if(opacity<.02f)continue;
+            a.positions.push_back({a.x+(dx+(count>1?.5f:0))*a.pitch,y,opacity});
+            a.cells.push_back(std::to_string(k*g.integerStep));
+            Map value(g.rank<0?2:g.rank,0);
+            if(g.rank<0)value[1]=row; // Only a window onto a countable basis.
+            value[g.rank<0?0:row]=k*g.integerStep;
+            a.values.push_back(std::move(value));a.coordinates.push_back(row);
+        }
+    }
+}
+inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int selectedMap,
+                    auto name,auto edge,auto tint,auto choose,auto& view,auto interact,auto pickMap){
+    bool whole=view.whole;
+    if(s.objects.empty())return;
+    if(!whole&&std::all_of(s.objects.begin(),s.objects.end(),[&](int i){return w.objects.at(i).form==Form::Interval;})&&
+       std::all_of(s.arrows.begin(),s.arrows.end(),[&](int i){return w.arrows.at(i).relation==Relation::Inclusion;})){
+        intervals(c,w,s,name,edge);return;
+    }
+    auto levels=layers(w,s);
+    std::map<int,Strip> strips;
+    for(int id:s.objects){
+        auto& g=w.objects.at(id);
+        strips[id].cells=elements(g);
+        if(g.form==Form::Cosets&&g.subgroup&&w.objects.contains(g.subgroup)){
+            auto d=name(g.subgroup);
+            if(g.abstract())strips[id].cells={d,"g"+d,"\\cdots","h"+d};
+        }
+    }
+    // Propagate witnesses through inclusion arrows. Shared witnesses
+    // retain their names through both sides of an intersection square.
+    std::set<int> included;
+    for(int i:s.arrows){
+        auto& f=w.arrows.at(i);
+        if(f.relation==Relation::Inclusion&&w.objects.at(f.from).form==Form::Set&&
+           w.objects.at(f.to).form==Form::Set){
+            included.insert(f.from);included.insert(f.to);
+        }
+    }
+    for(auto& row:levels)for(int id:row)if(included.contains(id)){
+        auto& cells=strips[id].cells;cells.clear();
+        for(int i:s.arrows){
+            auto& inc=w.arrows.at(i);
+            if(inc.relation!=Relation::Inclusion||inc.to!=id||inc.from==id||!included.contains(inc.from))continue;
+            for(auto& x:strips[inc.from].cells)if(x!="\\cdots"&&std::find(cells.begin(),cells.end(),x)==cells.end())cells.push_back(x);
+        }
+        if(!w.objects.at(id).unionSet||cells.empty())cells.push_back("x_{"+std::to_string(id)+"}");
+        cells.push_back("\\cdots");
+    }
+    std::set<int> prepared;
+    for(int i:s.arrows){
+        auto& f=w.arrows.at(i);
+        if(f.relation==Relation::Inclusion&&!w.objects.at(f.from).abstract()&&!f.image.empty()){
+            for(size_t j=0;j<f.image.size();j++)if(j<strips[f.from].cells.size())
+                strips[f.from].cells[j]=strips[f.to].cells[f.image[j]];
+        }
+        if(!f.representatives.empty()){
+            auto& a=strips[f.from].cells;auto& b=strips[f.to].cells;
+            if(prepared.insert(f.from).second)a.clear();
+            if(prepared.insert(f.to).second)b.clear();
+            for(auto& [x,y]:f.representatives){
+                if(std::find(a.begin(),a.end(),x)==a.end())a.push_back(x);
+                if(std::find(b.begin(),b.end(),y)==b.end())b.push_back(y);
+            }
+
+        }
+        const Arrow* q=symbolicProjection(w,f)?&f:f.projection&&w.arrows.contains(f.projection)?&w.arrows.at(f.projection):nullptr;
+        if(!q)continue;
+        const auto& quotient=w.objects.at(q->to);
+        bool additive=quotient.module()||quotient.ring();
+        if(strips.contains(q->from)){
+            if(w.objects.at(q->from).form==Form::Quotient){
+                auto& d=w.objects.at(q->from).divisor;
+                strips[q->from].cells={d,"h"+d,"\\cdots","g"+d,"gh"+d,"\\cdots","k"+d};
+                if(strips.contains(q->to))strips[q->to].cells={quotient.divisor,"g"+d+quotient.divisor,"\\cdots","k"+d+quotient.divisor};
+            }else fibers(strips[q->from],quotient);
+        }
+        if(quotient.subgroup&&strips.contains(quotient.subgroup)){
+            strips[quotient.subgroup].cells={additive?"0":"e","n","\\cdots"};
+        }
+        if(f.projection)strips[f.to].cells={additive?"0":"e",additive?"f(x)":"f(g)","\\cdots",additive?"f(y)":"f(h)"};
+    }
+    // Display samples of real-valued arrows in the whole diagram, with
+    // matching sample coordinates on a shared intermediate object.
+    for(auto& row:levels)for(int id:row)if(w.objects.at(id).realLine()){
+        for(int i:s.arrows){
+            auto& f=w.arrows.at(i);
+            if(f.from!=id||!w.realMap(i)||!w.objects.at(f.to).realLine())continue;
+            auto& a=strips[id];auto& b=strips[f.to];
+            if(a.samples.empty())a.samples={-1,-.5,0,.5,1};
+            auto inputs=a.samples;
+            for(double x:inputs){
+                auto y=w.evaluateReal(i,x);
+                if(y&&b.samples.size()<12&&std::find(b.samples.begin(),b.samples.end(),*y)==b.samples.end())b.samples.push_back(*y);
+            }
+        }
+    }
+    for(auto& [key,strip]:strips)if(!strip.samples.empty()){
+        std::sort(strip.samples.begin(),strip.samples.end());
+        strip.cells.clear();
+        for(double x:strip.samples)strip.cells.push_back(decimal(x));
+    }
+    // For an abstract chain carry the actual symbol through the next
+    // arrow. No inverse or injectivity is inferred from sample names.
+    std::map<int,Flow> symbolic;
+    std::set<int> generated;
+    std::set<int> usedSources;
+    for(auto& row:levels)for(int id:row)for(int k:s.arrows){
+        auto& f=w.arrows.at(k);
+        if(f.from!=id||f.from==f.to||!f.representatives.empty()||f.projection||
+           f.relation!=Relation::Map||f.type==Morph::Formal||f.path.empty()||
+           (f.first&&s.arrows.contains(f.first)&&s.arrows.contains(f.second)))continue;
+        auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
+        auto simple=[](const Group& g){
+            return g.abstract()&&!g.rank&&(g.form==Form::Set||g.form==Form::Group||
+                g.form==Form::Ring||g.form==Form::Module||g.form==Form::Zero);
+        };
+        if(!simple(a)||!simple(b)||prepared.contains(f.to)||a.form==Form::Zero||b.form==Form::Zero)continue;
+        auto& src=strips.at(id).cells;auto& dst=strips.at(f.to).cells;
+        usedSources.insert(id);
+        if(generated.insert(f.to).second&&!usedSources.contains(f.to)){
+            if(b.form==Form::Set)dst.clear();
+            else dst.resize(1);
+        }
+        auto& flow=symbolic.emplace(k,Flow(k)).first->second;
+        for(int j=0;j<int(src.size());j++){
+            auto& x=src[j];
+            if(x=="\\cdots")continue;
+            bool zero=!dst.empty()&&f.type!=Morph::Function&&(x=="e"||x=="0");
+            S y=zero?dst.front():edge(k)+"("+x+")";
+            auto it=std::find(dst.begin(),dst.end(),y);
+            int index=int(it-dst.begin());
+            if(it==dst.end()){
+                if(dst.size()>=12)continue;
+                dst.push_back(y);
+            }
+            flow.paths.push_back({j,index,zero?gold:mint});
+        }
+    }
+    for(int id:generated)if(w.objects.at(id).form!=Form::Zero)strips[id].cells.push_back("\\cdots");
+    for(int id:prepared){
+        auto& row=strips[id].cells;
+        if(w.objects.at(id).form==Form::Cyclic&&!row.empty())row.insert(row.end()-1,"\\cdots");
+        else row.push_back("\\cdots");
+    }
+    // A selected endomorphism needs distinct source and target bands.
+    bool loop=!whole&&s.arrows.size()==1&&s.objects.size()==1;
+    if(loop){
+        strips[0]=strips.at(*s.objects.begin());
+        levels.push_back({0});
+    }
+    auto key=[&](int i){return i?i:*s.objects.begin();};
+    bool single=!whole&&levels.size()<=2&&s.objects.size()<=2;
+    float dy=std::min(single?215.f:148.f,(c.height-20)/levels.size());
+    const float hh=single?18.f:whole?12.f:14.f;
+    float left=single?54.f:0.f;
+    int hover=-1,index=-1;
+    for(int j=0;j<int(levels.size());j++){
+        auto& row=levels[j];
+        float space=(c.width-left*2-30)/row.size();
+        for(int k=0;k<int(row.size());k++){
+            int id=row[k];
+            auto& a=strips[id];
+            a.y=dy*(j-(levels.size()-1)*.5f)+8;
+            a.x=left+(k-(row.size()-1)*.5f)*space;
+            auto& g=w.objects.at(key(id));
+            a.half=hh;
+            if(whole){
+                a.x=(g.x-.5f)*c.width;a.y=(g.y-.5f)*c.height;
+                space=std::max(94.f,c.width-2*std::abs(a.x));
+                for(int other:s.objects)if(other!=id){
+                    auto& h=w.objects.at(other);
+                    float dx=std::abs(g.x-h.x)*c.width;
+                    auto height=[](const Group& group){return !group.strips()?1:group.rank<0?5:group.rank;};
+                    if(dx>1&&std::abs(g.y-h.y)*c.height<45+14*(height(g)+height(h)))space=std::min(space,dx);
+                }
+            }
+            float width=std::max(48.f,space-(whole?14:24));
+            a.pitch=std::min(single?72.f:48.f,width/std::max<size_t>(1,a.cells.size()));
+            if(g.form==Form::Category){a.cells.clear();a.half=17;continue;}
+            if((whole||!single)&&g.strips()&&g.form!=Form::Interval&&(!g.realLine()||g.module())&&a.samples.empty()&&!prepared.contains(id)){
+                moduleRows(c,view,a,id,g,width,hh);
+            }else if(g.freeWord){
+                a.values.push_back({});
+                for(int i=1;i<=g.rank;i++)a.values.push_back({i});
+                a.cells.resize(a.values.size());
+            }
+            for(int i=0;i<int(a.cells.size());i++){
+                auto p=a.pos(i);
+                if(!c.hit(p.x,p.y,a.pitch*.5f,hh)||a.cells[i]=="\\cdots")continue;
+                hover=id;index=i;
+                bool taken=false;
+                if(!g.abstract()||!a.values.empty())
+                    taken=interact(key(id),a.values.empty()?Map{i}:a.values.at(i),p.x,p.y,loop?(id?1:2):0,a.coordinates.empty()?-1:a.coordinates[i]);
+                if(!taken&&ImGui::IsMouseClicked(0))choose(key(id));
+            }
+        }
+    }
+    auto text=[&](float x,float y,const S& value,float width,C color,float px){
+        float size=MathNotation::label(nullptr,{},px,color,value);
+        c.formula(x,y,value,color,px*std::min(1.f,width/std::max(1.f,size)));
+    };
+    std::vector<Flow> flows;
+    std::map<Cell,Map> groups;
+    for(int id:s.arrows){
+        auto& f=w.arrows.at(id);
+        groups[{f.from,f.to}].push_back(id);
+        Flow next=symbolic.contains(id)?symbolic.at(id):connect(w,id,strips.at(f.from),strips.at(loop?0:f.to));
+        if(f.first&&s.arrows.contains(f.first)&&s.arrows.contains(f.second)&&f.image.empty()&&!w.realMap(id)&&strips.at(f.from).values.empty()&&strips.at(f.to).values.empty()){
+            const Flow *leftFlow=nullptr,*rightFlow=nullptr;
+            for(auto& flow:flows){
+                if(flow.id==f.first)leftFlow=&flow;
+                if(flow.id==f.second)rightFlow=&flow;
+            }
+            if(leftFlow&&rightFlow&&!leftFlow->paths.empty()&&!rightFlow->paths.empty()){
+                next.paths.clear();
+                for(auto& p:leftFlow->paths)for(auto& q:rightFlow->paths)
+                    if(!p.projected&&p.to==q.from)next.paths.push_back({p.from,q.to,q.color,q.projected});
+            }
+        }
+        flows.push_back(std::move(next));
+    }
+    auto lit=trace(w,flows,{hover,index},loop);
+    std::map<Cell,C> colors;
+    struct Label {float x,y;int id;bool hom;};
+    std::vector<Label> labels;
+    for(auto& flow:flows){
+        int i=flow.id;
+        auto& f=w.arrows.at(i);
+        int src=f.from,dst=loop?0:f.to;
+        auto& a=strips.at(src);auto& b=strips.at(dst);
+        auto& bundle=groups.at({f.from,f.to});
+        bool hom=w.objects.at(f.from).form==Form::Category||w.objects.at(f.to).form==Form::Category;
+        if(hom&&i!=bundle.front())continue;
+        float lane=hom?0:float(std::find(bundle.begin(),bundle.end(),i)-bundle.begin())-(bundle.size()-1)*.5f;
+        bool projection=symbolicProjection(w,f)||f.projection;
+        bool adjacent=b.y>a.y&&b.y-a.y<dy*1.1f;
+        bool arch=src==dst||std::abs(a.y-b.y)<a.half+b.half+36||(!whole&&!adjacent);
+        float side=a.x<b.x?1.f:-1.f;
+        float bend=(a.y+b.y<0?-1.f:1.f);
+        float margin=c.height*.5f-std::abs(a.y+b.y)*.5f;
+        float reserve=hom?50.f:30.f;
+        if(margin<reserve+42) {bend=-bend;margin=c.height-margin;}
+        if(src!=dst&&groups.contains({f.to,f.from}))bend=side;
+        if(arch&&lane<0)bend=-bend;
+        float lift=bend*std::min((hom?126.f:96.f)+std::abs(lane)*66,
+                                  std::max(52.f,(margin-reserve)/.75f));
+        float dir=arch?bend:b.y>a.y?1.f:-1.f;
+        float x=(a.x+b.x)*.5f,y=(a.y+b.y)*.5f;
+        if(arch)y+=lift*.75f+dir*hh;
+        else x+=lane*56;
+        C col=i==selectedMap?gold:muted;
+        if(flow.paths.empty()){
+            float u=a.x+lane*45,v=b.x+lane*45;
+            if(src==dst){u-=17;v+=17;}
+            float p=a.y+dir*a.half,q=b.y+(arch?dir:-dir)*b.half;
+            if(arch){
+                float dx=src==dst?65.f:0;
+                c.dl->AddBezierCubic(c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),col,1.5f*c.z);
+                c.tip(v,q,-dx,-lift,col);
+            }else{
+                c.dl->AddLine(c.at(u,p),c.at(v,q),col,1.5f*c.z);
+                c.tip(v,q,v-u,q-p,col);
+            }
+        }
+        for(int j=0;j<int(flow.paths.size());j++){
+            auto path=flow.paths[j];
+            Cell u{src,path.from},v{dst,path.to};
+            int strength=lit.beams[{i,j}];
+            if(projection||path.color==gold)colors[u]=path.color;
+            colors[v]=projection?path.color:mint;
+            float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
+            auto p=a.pos(path.from),q=b.pos(path.to);
+            p.x+=lane*width*2;q.x+=lane*width*2;
+            p.y+=dir*hh;q.y+=(arch?dir:-dir)*hh;
+            auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
+            if(arch){
+                float dx=src==dst?32.f:0;
+                c.dl->AddBezierCubic(c.at(p.x,p.y),c.at(p.x-dx,p.y+lift),c.at(q.x+dx,q.y+lift),c.at(q.x,q.y),
+                    color,std::max(1.f,std::min(10.f,width)*c.z));
+            }else c.beam(p.x,p.y,q.x,q.y,width,1,color);
+            if(whole&&(strength||flow.paths.size()<12))c.tip(q.x,q.y,arch&&src==dst?-32.f:0.f,arch?-lift:dir*32,color);
+        }
+        if(single&&!hom&&bundle.size()==1){
+            x=52-c.width*.5f;
+            static const char* types[]={"Grp","Set","Ring","Mod",""};
+            c.text(x,y+21,types[int(f.type)],muted,13);
+            if(flow.paths.empty()&&f.relation!=Relation::Inclusion){
+                S term=f.rules.empty()?edge(i)+"(x)":f.rules.front();
+                text(left+56,y,"x\\mapsto "+term,c.width*.4f,white,19);
+            }
+        }
+        labels.push_back({x,y,i,hom});
+    }
+    for(auto [x,y,i,hom]:labels){
+        auto& f=w.arrows.at(i);
+        if(hom){
+            auto& ids=groups.at({f.from,f.to});
+            float width=std::min(c.width*.72f,std::max(116.f,48.f*(ids.size()+1)));
+            c.box(x,y,width/2,31,IM_COL32(23,34,51,255),fade(blue,130));
+            text(x,y-14,"\\mathrm{Hom}("+name(f.from)+","+name(f.to)+")",width-6,white,18);
+            float pitch=(width-8)/(ids.size()+1);
+            for(int j=0;j<int(ids.size());j++){
+                float u=x+(j-ids.size()*.5f)*pitch;
+                bool hot=c.hit(u,y+13,pitch/2,13);
+                C col=hot||ids[j]==selectedMap?gold:mint;
+                c.box(u,y+13,pitch*.45f,12,fade(col,36),fade(col,120));
+                text(u,y+13,edge(ids[j]),pitch*.85f,col,17);
+                if(hot&&ImGui::IsMouseClicked(0))pickMap(ids[j]);
+            }
+            text(x+pitch*ids.size()*.5f,y+13,"\\cdots",pitch,muted,17);
+        }else{
+            C col=i==selectedMap?gold:muted;
+            if(!single||x>0)c.box(x,y,24,11,IM_COL32(19,24,36,246),fade(col,62));
+            text(x,y,edge(i),single?94.f:46.f,col,single?21.f:16.f);
+            if(c.hit(x,y,24,11)&&ImGui::IsMouseClicked(0))pickMap(i);
+        }
+    }
+    for(auto& [id,a]:strips){
+        int real=key(id);
+        C head=real==selected?blue:white;
+        if(a.cells.empty()){
+            float width=std::max(48.f,MathNotation::label(nullptr,{},22,head,name(real))+18);
+            c.box(a.x,a.y,width/2,17,IM_COL32(22,33,49,255),fade(head,128));
+            text(a.x,a.y,name(real),width,head,22);
+            if(c.hit(a.x,a.y,width/2,17)&&ImGui::IsMouseClicked(0))choose(real);
+            continue;
+        }
+        if(single)text(52-c.width*.5f,a.y,name(real),90,head,21);
+        else{
+            float labelWidth=std::min(std::max(a.pitch*a.cells.size(),60.f),MathNotation::label(nullptr,{},17,head,name(real))+14);
+            c.box(a.x,a.y-a.half-14,labelWidth/2,11,IM_COL32(19,24,36,247),fade(head,0));
+            text(a.x,a.y-a.half-14,name(real),labelWidth,head,17);
+        }
+        for(auto [y,j]:a.rows)text(a.x-3.5f*a.pitch,y,"e_{"+std::to_string(j)+"}",a.pitch,muted,15);
+        for(int i=0;i<int(a.cells.size());++i){
+            Cell cell{id,i};
+            int strength=lit.intensity[cell];
+            C col=strength?gold:colors.contains(cell)?colors.at(cell):tint(real);
+            auto p=a.pos(i);
+            c.box(p.x,p.y,a.pitch*.47f,hh,fade(col,int((strength?80*strength:42)*p.alpha)),
+                fade(col,int((strength?127*strength:190)*p.alpha)));
+            text(p.x,p.y,a.cells[i],a.pitch*.87f,fade(white,int(p.alpha*255)),single?18.f:15.f);
+        }
+        if(w.objects.at(real).form==Form::Interval){
+            c.dl->AddLine(c.at(a.at(0),a.y+hh+3),c.at(a.at(int(a.cells.size())-1),a.y+hh+3),head);
+        }
+    }
+}
+}

@@ -1,0 +1,122 @@
+I.1.1	inclusion	x\in S;S\subseteq T\implies x\in T
+I.1.2	sets	x\in A\cap B;x\in A\cup B
+I.1.3	factor	x\sim y;[x]=[y]
+I.1.4	sum	a\mapsto(0,a);b\mapsto(1,b);(0,a)\ne(1,b)
+I.2.1	compose	x\mapsto g(f(x));h\circ(g\circ f)=(h\circ g)\circ f
+I.2.2	inverse	f(x)=f(y);g(f(x))=g(f(y))\implies x=y
+I.2.3	inverse	x=g(y);f(g(y))=y
+I.2.4	parallel	f\circ u=f\circ v\Rightarrow u=v;u,v:\{*\}\to A
+I.2.5	factor	A\to\mathrm{im}\,f;\mathrm{im}\,f\hookrightarrow B;f=i\circ p
+I.2.6	inverse	g(y)\in f^{-1}(y);g\circ f=1_A;f\circ g=1_B
+I.2.7	epi	g\circ f=h\circ f;g=\chi_{\mathrm{im}\,f};g=1
+I.3.1	compose	f:A\to B;g:B\to C;g\circ f:A\to C
+I.3.2	opposite	f:A\to B;f^{op}:B\to A;(gf)^{op}=f^{op}g^{op}
+I.4.1	inverse	g=g1_B;g=g(fh)=(gf)h;g=1_Ah=h
+I.4.2	parallel	fu=fv\Rightarrow u=v;uf=vf\Rightarrow u=v
+I.4.3	compose	(gf)u=(gf)v;fu=fv\Rightarrow u=v
+I.4.4	inverse	f^{-1}f=1_A;ff^{-1}=1_B;fu=fv\Rightarrow u=v
+I.5.1	inverse	I\to J;J\to I;I\cong J
+I.5.2	product	f:T\to A,\ g:T\to B;u(t)=(f(t),g(t));\pi_1u=f,\ \pi_2u=g
+I.5.3	sum	A\hookrightarrow A\sqcup B\hookleftarrow B;u=[f,g]
+I.5.4	factor	g([x])=f(x);x\sim y\Rightarrow f(x)=f(y);g\circ q=f
+II.1.1	cyclic	(ab)c=a(bc);ae=ea=a;aa^{-1}=a^{-1}a=e
+II.1.2	cyclic	ue=e;u=ue=e
+II.1.3	cyclic	ax=ay;a^{-1}(ax)=a^{-1}(ay);x=y
+II.1.4	cyclic	xy=xx^{-1};y=x^{-1}
+II.1.5	cyclic	e,x,x^2,\ldots;\mathrm{ord}(x)=\min\{n>0:x^n=e\}
+II.1.6	dihedral	(ab)(b^{-1}a^{-1});a(bb^{-1})a^{-1}=e;(ab)^{-1}=b^{-1}a^{-1}
+II.1.7	cyclic	n=dq+r;x^n=x^r;r=0\Rightarrow d\mid n
+II.2.1	dihedral	\sigma:X\to X;\sigma\circ\sigma^{-1}=1_X
+II.2.2	cyclic	a\equiv b\pmod n;[a]+[b]=[a+b]
+II.2.3	dihedral	r(i)=i+1;s(i)=-i;srs=r^{-1}
+II.3.1	map	f(xy)=f(x)f(y);(gf)(xy)=gf(x)gf(y)
+II.3.2	map	f(e)=e;f(x)f(x^{-1})=e;f(x^{-1})=f(x)^{-1}
+II.3.3	zero	0\to G;G\to0;0\to G\to0
+II.3.4	product	\pi_1:G\times H\to G;\pi_2:G\times H\to H;u(x)=(f(x),g(x))
+II.4.1	map	f(x^0)=e;f(x^{n+1})=f(x^n)f(x);f(x^n)=f(x)^n
+II.4.2	cyclic	x\in G;x^k,\ k\in\mathbb Z;G=\langle x\rangle
+II.4.3	iso	f(g(xy))=xy;f(g(x)g(y))=xy;g(xy)=g(x)g(y)
+II.4.4	map	x^d=e;f(x)^d=e;\mathrm{ord}(f(x))\mid d
+II.5.1	free	j:A\to F(A);u:A\to H;h\circ j=u
+II.5.2	dihedral	axx^{-1}b;aeb;ab
+II.5.3	free	j:A\to F;\sum n_i a_i;\sum n_i u(a_i)
+II.5.4	free	f\circ j=g\circ j;u=f\circ j;f=g
+II.6.1	subgroup	e\in H\cap K;x,y\in H\cap K\Rightarrow xy^{-1}\in H\cap K
+II.6.2	map	f(e)=e;f(xy^{-1})=f(x)f(y)^{-1}
+II.6.3	exact	K=\ker f;K\hookrightarrow G;G\to\mathrm{im}\, f
+II.6.4	subgroup	xx^{-1}=e;ey^{-1}=y^{-1};x(y^{-1})^{-1}=xy
+II.6.5	map	f^{-1}(e)=\{e\};f(x^{-1}y)=e;x^{-1}y=e\Rightarrow x=y
+II.6.6	cyclic	S\subseteq G;\langle S\rangle=\bigcap_{S\subseteq H}H;S\subseteq H\Rightarrow\langle S\rangle\subseteq H
+II.7.1	exact	n\in\ker f;f(gng^{-1})=f(g)ef(g)^{-1};gng^{-1}\in\ker f
+II.7.2	map	[x]\mapsto f(x);x^{-1}y\in N\Rightarrow f(x)=f(y);f=\bar f\circ q
+II.7.3	map	f(x^{-1}y)=f(x)^{-1}f(y);f(x)=f(y)\Rightarrow x^{-1}y\in K;xK=yK
+II.7.4	map	xN,yN;x'\in xN,\ y'\in yN;(xN)(yN)=xyN
+II.8.1	exact	[x]\mapsto f(x);f(x)=f(y)\Rightarrow[x]=[y];G/\ker f\cong\mathrm{im}\,f
+II.8.2	subgroup	H\to gH;x\mapsto gx;\lvert G\rvert=[G:H]\lvert H\rvert
+II.8.3	exact	p^{-1}(K)\supseteq N;p(p^{-1}(K))=K;p^{-1}(p(H))=H
+II.8.4	exact	\ker(p|_H)=H\cap N;hnN=hN;H/(H\cap N)\cong HN/N
+II.8.5	exact	N\subseteq H;G/N\to G/H;(G/N)/(H/N)\cong G/H
+II.9.1	cyclic	x\in X;Gx=\{gx:g\in G\};G_x=\{g:gx=x\}
+II.9.2	cyclic	L_g(x)=gx;L_{g^{-1}}=L_g^{-1};L_g(e)=g
+II.9.3	subgroup	gx=hx;h^{-1}g\in G_x;G/G_x\cong Gx
+II.10.1	compose	G^3\to G^2;G^2\to G;m(m\times1)=m(1\times m)
+III.1.1	ring	(R,+,0);a(b+c)=ab+ac
+III.1.2	ring	a(0+0);a0+a0=a0+0;a0=0
+III.1.3	field	1\ne0;ab=ba;ab=0\Rightarrow a=0\vee b=0
+III.1.4	field	ab=0,\ a\ne0;a^{-1}(ab)=a^{-1}0;b=0
+III.1.5	polynomial	p_0=0;p_{k+1}=a_k+xp_k;p(x)=a_0+x(a_1+\cdots)
+III.1.6	ring	au=bv=1;(ab)(vu)=a(bv)u;(ab)^{-1}=vu
+III.2.1	map	f(a+b)=f(a)+f(b);f(ab)=f(a)f(b)
+III.2.2	ring	L_a(x+y)=ax+ay;L_a(1)=a;L_{ab}=L_a\circ L_b
+III.2.3	ring	ab=ba=1;f(a)f(b)=1;f(a)^{-1}=f(b)
+III.2.4	polynomial	f(0)=0;f(a+xp)=f(a)+f(x)f(p);f(p(x))=p^f(f(x))
+III.3.1	exact	I=\ker f;f(ax)=f(xa)=0
+III.3.2	exact	R\to R/I;[x]\mapsto f(x);R/I\cong\mathrm{im}\,f
+III.3.3	ring	x\in I\cap J;ax,xa\in I;ax,xa\in I\cap J
+III.4.1	ring	I=(a);x\in I\iff\exists r,\ x=ra
+III.4.2	ring	1\notin I;ab\in I\Rightarrow a\in I\vee b\in I;I\subseteq J\subsetneq R\Rightarrow J=I
+III.4.3	exact	R/I\ne0;[a][b]=0;[a]=0\vee[b]=0
+III.4.4	exact	f(1)=1;f(b)=f(a)^{-1};1-ba\in\ker f\Rightarrow1\in J
+III.5.1	ring	r(x+y)=rx+ry;(rs)x=r(sx)
+III.5.2	map	f(rx)=rf(x);f(x)=0;rx\in\ker f
+III.5.3	exact	[x]\mapsto f(x);M/\ker f\cong\mathrm{im}\,f
+III.5.4	compose	g(f(x+y))=gf(x)+gf(y);g(f(rx))=rg(f(x))
+III.6.1	sum	(x,y)=(x,0)+(0,y);u(x,y)=u(x,0)+u(0,y);u(x,y)=f(x)+g(y)
+III.6.2	compose	M_1\subseteq M_2\subseteq\cdots;n\ge N\Rightarrow M_n=M_N
+III.6.3	free	e_i\mapsto v_i;\sum r_i e_i\mapsto\sum r_i v_i;f(e_i)=v_i
+III.6.4	subgroup	S=\{v_1,\ldots,v_n\};\langle S\rangle=M
+III.7.1	exact	gf=0;\mathrm{im}\,f=\ker g
+III.7.2	exact	0\to K\hookrightarrow G;\mathrm{im}\,i=\ker p;G\to\mathrm{im}\,f\to0
+III.7.3	cokernel	qf=0;h=kq;Q=B/\mathrm{im}\,f
+III.7.4	homology	d_nd_{n+1}=0;B_n\subseteq Z_n;H_n=Z_n/B_n
+III.7.5	snake	p(b)=c;qv(b)=w(c)=0;j(a')=v(b)
+III.7.6	split	(a,c)\mapsto i(a)+s(c);b-s(p(b))\in\ker p;B\cong A\oplus C
+III.7.7	snake	b'-b=i(a);j(d'-d)=j(u(a));[d']=[d]
+III.7.8	snake	v(b)=0\Rightarrow\delta(c)=0;v(b)=v(i(a));b-i(a)\in\ker v
+A.1.1	number	x\le y\Rightarrow x+a\le y+a;d(x,y)=\lvert x-y\rvert
+A.1.2	number	x\in S\Rightarrow x\le M;s=\sup S;s\le M
+A.1.3	number	a\le b;b\le a;a=b
+A.1.4	number	b<s;x\le b\quad(x\in S);s\le b<s
+A.1.5	nested	a_i\le b_j;s=\sup_n a_n;a_n\le s\le b_n
+A.1.6	number	s=\sup\mathbb N;n>s-1;n+1>s
+A.1.7	number	1/n<b-a;m=\lfloor na\rfloor+1;a<m/n<b
+A.2.1	sequence	\varepsilon>0;N\in\mathbb N;n\ge N\Rightarrow\lvert x_n-L\rvert<\varepsilon
+A.2.2	sequence	U\cap V=\varnothing;x_n\in U;x_n\in U\cap V
+A.2.3	sequence	u_n\to L,\ v_n\to L;u_n\le x_n\le v_n;x_n\to L
+A.2.4	monotone	L=\sup_n x_n;L-\varepsilon<x_N;x_N\le x_n\le L
+A.2.5	sequence	n\ge N;k(n)\ge n;x_{k(n)}\in U
+A.2.6	sequence	\varepsilon/2;\lvert x_n-L\rvert<\varepsilon/2;\lvert x_n-x_m\rvert<\varepsilon;\lvert x_n-x_m\rvert<1;x_{k(n)}\to a;\lvert x_m-a\rvert<\varepsilon
+A.2.7	nested	I_{n+1}\subseteq I_n;L\in\bigcap I_n;x_{k(n)}\to L
+A.2.9	sequence	(x,y)\mapsto x+y;x_n\to a,\ y_n\to b;x_n+y_n\to a+b
+A.3.1	function	\lvert f(x)-L\rvert<\varepsilon;0<\lvert x-a\rvert<\delta;x\ne a
+A.3.2	function	V\ni L;x_n\in U;x_n\ne a\Rightarrow f(x_n)\in V
+A.3.3	function	V\ni f(a);U\ni a;f(U)\subseteq V
+A.3.4	function	W\ni g(f(a));g(V)\subseteq W;gf(U)\subseteq W
+A.3.5	function	s=\sup\{x:f(x)\le y\};f(s)\ge y;f(s)=y
+A.4.1	open	x\in U;r>0;B(x,r)\subseteq U
+A.4.2	open	U\subseteq S;x\in\overline S;U\cap S\ne\varnothing
+A.4.3	sequence	x_n\in F;L\notin F;L\in F
+A.4.4	open	D\subseteq X;U\subseteq X;D\cap U
+A.4.5	cover	K\subseteq\bigcup_i U_i;x\in U_i;K\subseteq\bigcup_{j=1}^n U_{i_j}
+A.4.6	cover	f(K)\subseteq\bigcup_i U_i;K\subseteq\bigcup_i f^{-1}(U_i);f(K)\subseteq\bigcup_{j=1}^n U_{i_j}
+A.4.7	nested	I_{n+1}\subseteq I_n;x\in\bigcap I_n;I_n\subseteq U_i

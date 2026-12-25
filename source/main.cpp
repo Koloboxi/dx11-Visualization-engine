@@ -19,7 +19,7 @@ int APIENTRY wWinMain(_In_ HINSTANCE hInstance,
 		int width = workArea.right - workArea.left;
 		int height = workArea.bottom - workArea.top;
 
-		if (engine.Initialize(hInstance, "Title", "MyWindowClass", width, height)) {
+		if (engine.Initialize(hInstance, "Viz", "MyWindowClass", width, height)) {
 			while (engine.ProcessMessages()) {
 				engine.Update();
 				engine.RenderFrame();

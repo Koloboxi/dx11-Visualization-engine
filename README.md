@@ -1,3 +1,253 @@
 # Visualization engine dx11
 
 A project to explore some things, based on https://github.com/Pindrought/DirectX-11-Engine-VS2017
+
+## Workspaces
+
+Dark theme is the default. Change it in **Main menu** for all tabs.
+Open a mode from **Main menu**. Click **+** or press Ctrl+N to return to the
+launcher, drag tabs to reorder them and use Ctrl+W to close the active tab.
+The drop-down at the left of the strip lists all tabs. 3D simulations pause
+offscreen. SEM workers continue, with one job at a time across the process.
+Reopening a live session from the launcher focuses its owner. Choose a new
+session on CSV3D import for an independent pipeline.
+
+## Solar system
+
+Open **Solar system** for the current UTC instant. **Set UTC** accepts a date
+and pauses the simulation. The speed selector runs forward or backward.
+**Now** returns to the computer clock. Each tab has its own time and camera.
+
+- **System** looks from ecliptic north toward the Sun. The heliocentric
+  J2000 ecliptic frame has +X toward the vernal equinox (screen right)
+  and +Z north. Use right drag to rotate, middle drag to pan and the wheel to zoom around the cursor. The scale bar applies
+  at the depth of the focused body. Middle drag uses the shared camera
+  with a pixel scale fixed at the grabbed surface or focus plane. Double-click a marker or type part
+  of a name in the body selector to focus a planet or moon.
+- **Earth** shows the illuminated hemisphere. **Site** tracks the entered
+  geographic location and displays the local axes. Right drag to disengage.
+  In **Earth observer** use signed decimal degrees, positive north/east.
+  The initial site is 55 degrees 45 minutes N, 37 degrees 37 minutes E.
+  The Earth axis, orbit, reference planes and local frame stay visible.
+  **UTC offset (h)** defaults to +3 and accepts fractional hours. It changes
+  the dial's civil date and time without changing the simulation instant.
+  The dial marks where the chosen meridian crosses the parallel at each
+  local hour. Silver denotes midnight and gold denotes noon. The violet
+  sphere shows the site and its local HH:MM. At the poles
+  the parallel collapses to a point.
+  In every view local X points east along the latitude circle, Z points
+  along Earth's rotation axis toward Earth N, and Y is Z cross X. The
+  local XY plane is parallel to the equatorial plane. The ecliptic and
+  equatorial overlays pass through Earth's centre.
+- **Fly to surface** puts the eye 1.8 m above the reference ellipsoid
+  looking along local +Y with +Z up. This direction points below the
+  horizon away from the poles. The ground becomes translucent near
+  landing to show the axes and sky through it. Camera input stays locked
+  during flight and on the ground. **Return to ecliptic north** fits
+  Earth's orbit with a margin.
+- On the time bar, **Enlarge** hides other bodies,
+  exaggerates the three radii and multiplies the Moon's geocentric distance
+  by 55 for readability. The independent **Earth radius vector** draws the heliocentric
+  angle in the ecliptic XY plane, increasing counterclockwise from +X.
+  Flight from this view restores physical sizes on approach and the
+  enlarged view on return. The ecliptic triad stays above the scale bar
+  at lower left and also appears centrally during flight and on the ground.
+- **Layers** controls point markers, labels, additional orbits, small
+  satellite markers and the focused pole. Distances and body radii use
+  the same kilometre scale. Labels and guides are screen annotations.
+  Small satellites without a published radius in the included table
+  are represented by optional markers only.
+
+### Solar data and accuracy
+
+All runtime data is local. Keep the **Data/Solar** folder next to the EXE.
+
+- [Astronomy Engine](https://github.com/cosinekitty/astronomy) by Don Cross
+  (MIT, vendored C source) provides planetary, lunar and Galilean positions,
+  planetary poles and spin, Earth orientation and observer coordinates.
+  UTC approximates UT1. Positions are geometric, without light-time,
+  atmospheric refraction or terrain.
+- [JPL satellite elements](https://ssd.jpl.nasa.gov/sats/elem/) and
+  [physical parameters](https://ssd.jpl.nasa.gov/sats/phys_par/) supply
+  456 moon records excluding Pluto. Other than the Moon and the four
+  Galilean moons, positions are illustrative two-body estimates from
+  fixed mean elements. Their phase can drift substantially. For these
+  satellites the orbital pole is used as a spin-axis approximation.
+  Use [Horizons](https://ssd.jpl.nasa.gov/horizons/) for precise ephemerides.
+- [D3-Celestial stars.6](https://github.com/ofrohn/d3-celestial/tree/master/data)
+  supplies 5,044 fixed J2000 star positions, magnitudes and colour indices.
+  Earth uses the [three.js Earth texture](https://github.com/mrdoob/three.js/blob/dev/examples/textures/planets/earth_atmos_2048.jpg).
+  Attributions are in Data/Solar. Planet shading, Saturn's rings and
+  the sky gradient are illustrative.
+
+## Math sandbox
+
+Each tab starts with the quotient map C6 -> C3. Choose **Four views** for
+Diagram, Map ribbons, Cayley graph and Cayley table together. Each pane
+has a view selector. Drag the divider, zoom with the wheel, pan with the
+middle button and reset with **Fit**.
+
+- Diagram supports directional selection boxes, multiple selection, alignment
+  guides, axis constraints and adjustable fixed arrow lengths. The map editor
+  is available both here and under Maps. Adding a map preserves every pane's
+  view mode. The selection menu offers composition for two consecutive arrows.
+  **Edit morphism** updates the arrow in place and recalculates dependent
+  compositions. **Edit factors** opens the constituent arrows of a composite.
+  In Ribbons, double-click a generator and drag to its new image, or click
+  the target next. The selected arrow takes precedence for parallel maps.
+  Invalid images leave the existing map unchanged.
+- The Diagram creation menu groups constructors by category and places
+  new objects at the chosen point. The group families include
+  cyclic and dihedral groups, products, S2 through S4, A3 and A4, the quaternion
+  group Q8, the Klein four-group, free groups and free abelian groups.
+  Free groups have 1–12 generators. Lowercase letters denote generators and
+  uppercase letters their inverses. Free modules and free abelian groups also
+  support a countable basis.
+- In Cayley graph and Map ribbons a free group has five levels of reduced
+  words. Up to three generators share a chart. The selected word in a chart
+  is the prefix of words in the next chart. A free source has one ribbon per
+  generator. Direct images receive the image color, while other elements in
+  the generated subgroup receive a half tint. Finite groups use subgroup
+  closure, integer rows display coordinate projections and free targets use
+  folded labelled graphs to test membership.
+- Sets, residue rings, prime fields and cyclic modules support concrete finite
+  calculations. A scalar ring Z/r acts on Cn when n divides r. The product of
+  two copies can act via either projection. Subgroups, ideals, submodules and
+  subsets appear as children with inclusion maps. Number bases are Z, Q, R and
+  C, plus N for sets. The polynomial calculator accepts integer coefficients up
+  to degree three. Integer subgroups and ideals are specified by a generator.
+- The construction tree displays TeX names, definitions and types. Names are
+  editable. Functions on finite sets have a value for each input, including
+  when their target is an integer lattice. Homomorphisms have generator images
+  with relation checks for finite groups and tests for unit preservation and
+  scalar actions where applicable. Other rules can be recorded in LaTeX and
+  are explicitly marked unchecked.
+- Map ribbons displays integer axes as independently scrollable rows with
+  fading ends. While the pointer is over a row its scroll takes precedence
+  over zoom and the row returns to its origin when the pointer leaves.
+  A countable basis scrolls vertically as a unit. Gold marks the kernel
+  and mint the image of finite group maps. Diagram labels minority map types
+  or all types in a tie.
+- For real functions the map editor accepts expressions in x, such as
+  `sin(3x)`, `exp(-x^2)`, `|x|`, `log(x,2)` and `if(x<0,-x,x^2)`.
+  Operators include +, -, *, /, %, powers and comparisons. The parser
+  supports pi, e, trigonometric and inverse trigonometric functions, logs,
+  roots, abs, min, max and rounding. Undefined values leave gaps.
+  **Range** sets the intervals on both number lines. Hovering over the source
+  traces an image. Hovering over the target traces the numerical preimage
+  inside the displayed source interval I. Sampling may miss very narrow
+  branches, rapid oscillations and isolated points. Finite maps use their
+  exact element tables.
+- Map ribbons and Diagram use the same objects and arrows. **Whole diagram**
+  keeps the diagram coordinates, including isolated objects. Hovering over
+  a displayed element traces images and preimages separately. Paths through
+  two or more arrows and explicit composites have half the highlight intensity.
+  Real lines in this overview use samples. Integer rows and countable bases
+  also scroll in the overview. Each module row shows one coordinate.
+  A multi-selection restricts the overview to its objects and arrows. **Chain**
+  groups connected inclusions. The Closed interval constructor supports a
+  nested family, and a single interval can be extended with subintervals.
+  A subgroup offers its left coset set with the canonical projection.
+- Category objects have no element cells. The arrows between each ordered pair
+  appear together in a Hom set. Select two abstract category objects to construct
+  a coproduct. Set coproducts appear as tagged disjoint unions.
+- **Curry action** creates the representation of a group action in the symmetric
+  group of its set. For finite examples, editing the permutation representation
+  also updates the original action table.
+- Hover over a legend entry to emphasize one right action in Cayley graph.
+  Click a table entry to choose operands. Residue rings also offer Multiply.
+- Open Proof in the regular workspace to edit a statement, reasons and
+  LaTeX formulas. Use dollar delimiters in prose and plain TeX in the
+  formula field. Object and arrow buttons insert notation and associate the
+  current step with a diagram selection. The Formula steps option follows this draft.
+  Live preview supports a subset of TeX. Copy LaTeX exports the source as an
+  amsthm proof. Drafts are held in memory until the tab is closed.
+- Abstract objects and formal arrows support free category diagrams.
+  Deleting an object also removes incident arrows and dependent compositions.
+- Sandbox data lives in the tab until it is closed.
+
+### Maps, sequences and study atlas
+
+- Select an arrow to see its kernel, image and cokernel. Each **+** makes
+  an object and its inclusion or projection. A group cokernel uses the
+  normal closure of the image. Ring exactness uses the additive groups.
+  Diagram can display computed isomorphism types or formal kernel and cokernel
+  labels. For maps between finite-rank integer lattices the types are computed
+  by Smith normal form. Unsupported calculations retain formal labels.
+- **Build short exact sequence** constructs 0 → ker f → G → G/ker f → 0.
+  In **Diagram**, right-click an arrow for **Show kernel + cokernel**
+  or a node to inspect exactness. Symbolic diagrams show formal objects.
+  The snake lemma includes both rows of kernels and cokernels.
+  Use **Chains** for sequence checks. **Start chain here** and **Append map** let you assemble a chain
+  one arrow at a time. Scroll the checks for witnesses, homology quotients
+  and sections of split short exact sequences. These calculations operate
+  on the concrete finite groups available in the editor.
+- Each **Diagram** pane has a **Decorated** toggle. A hook denotes a
+  monomorphism, two arrowheads an epimorphism and a wave an isomorphism.
+  Finite group maps are classified from their images. Right-click a
+  symbolic arrow to set **Property**. In a general category mono and epi
+  together do not imply iso. Where kernels and cokernels are defined,
+  a mono has zero kernel and an epi has zero cokernel. Symbolic diagrams
+  take these structures as assumptions.
+- In **Diagram** choose a node or arrow and edit its TeX label. The inline
+  renderer uses KaTeX fonts and a subset of TeX including scripts, Greek
+  letters and blackboard bold. **Copy tikz-cd** exports a sequence with
+  the original labels for a LaTeX document using the tikz-cd package.
+- **Study Atlas** opens prebuilt workspaces from Aluffi I–III and the
+  analysis notes. The scene list replaces the construction sidebar.
+  **Construction** exposes the current scene's editable objects and maps.
+  **My workspace** restores your previous construction. Each scene keeps
+  its own edits, selection, layout and step until the tab is closed.
+  Diagram and Ribbons viewing preferences carry over across scenes.
+- Atlas workspaces open with **Map ribbons**, **Diagram** and two **Proof**
+  panes showing the text and the formulas. Each Proof pane has a choice of
+  **Text**, **Formula steps** and **Lean 4**. The four panes share a proof step.
+  Selecting an arrow
+  in Diagram changes the displayed map in Map ribbons. Abstract constructions
+  use representative elements and ellipses. **Try example** opens a concrete
+  illustration where available. Diagrams contain the maps, inclusions and exact sequences.
+  **Lean 4** switches a Proof pane to the source corresponding to that card.
+  In a regular workspace the same switch opens a separate editable Lean draft.
+- **Proof** introduces terms before the steps. First appearances open
+  automatically. Expand earlier terms for a reminder or open **Словарь**
+  to search definitions across all chapters. Chapter search also checks
+  the definitions associated with each scene. Definitions.tsv has three
+  tab-separated fields per entry. List space-separated scene IDs with
+  the introducing scene first, then the term and its explanation. Enclose
+  inline TeX in dollar signs and rebuild Formulae.bin after editing.
+- **Развёрнуто** in **Proof** or **Formula steps** changes both readers
+  in this tab. Choose a formula to select its proof step. Details.tsv
+  contains the ID followed by a tab-separated field for each step.
+  Each field lists LaTeX lines separated by semicolons and an optional
+  plain-text explanation after a hash. Lean source is independent.
+- Data/Math/Models.tsv selects a visual model and LaTeX labels per ID.
+- Data/Math/Scenes.tsv associates each local ID with a preset and a
+  semicolon-separated LaTeX expression per step. Use a single scene ID for
+  both directions of an equivalence, with separate steps in the same proof.
+  In Atlas.lean the
+  Russian metadata uses dollar-delimited inline LaTeX. After editing the
+  source regenerate Formulae.bin with **python Data/Math/typeset.py**
+  from the project root (pdfLaTeX, pdftoppm and Pillow). The viewer uses
+  the bundled masks without requiring a TeX installation.
+- Keep Data/Math next to the executable. Atlas.lean contains the source
+  and the Russian metadata. Check with **lean Data/Math/Atlas.lean** using
+  Lean 4.8.0. No external Lean packages are required. Some entries formalize
+  a definition or a key implication under explicit hypotheses. The checker
+  verifies exactly the Lean statements. The viewer displays this source
+  and does not invoke Lean at runtime.
+
+## Development
+
+Register a mode in `Scenarios()` in `source/graphics/gui/gui.cpp`. Supply a
+Scene loader for the shared 3D editor or a factory accepting an ID3D11Device pointer and returning a fresh Panel
+for a custom UI. The shell owns the tab lifetime. Keep mutable state on
+the instance. The 3D editor also uses this registry for its demo selector.
+
+Build the x64 solution with MSBuild. Override PlatformToolset with v145
+on Visual Studio 2026 if v143 is unavailable. Run these standalone checks
+in an x64 Developer Command Prompt from the repository root.
+
+```bat
+cl /std:c++20 /EHsc tests\algebra.cpp /Fo:intermediate\algebra.obj /Fe:intermediate\algebra.exe && intermediate\algebra.exe
+cl /std:c++20 /EHsc /utf-8 /DNOMINMAX tests\math_ui.cpp source\graphics\imgui\imgui_stdlib.cpp source\graphics\imgui\imgui.cpp source\graphics\imgui\imgui_draw.cpp source\graphics\imgui\imgui_widgets.cpp source\graphics\imgui\imgui_tables.cpp /Fo:intermediate\ /Fe:intermediate\math_ui.exe && intermediate\math_ui.exe
+```

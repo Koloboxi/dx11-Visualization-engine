@@ -10,6 +10,46 @@
 #include "navcube\NavCube.h"
 #include "..\scripting\LuaUpdaterEditor.h"
 
+#include "../SEM/SemWorkspace.h"
+#include "gui/Panel.h"
+
+struct Viewport {
+    Scene scene;
+    LuaUpdaterEditor lua;
+    SemSessionNS::SemWorkspace sem;
+    ~Viewport() {
+        for (int i = 0; i < sem.Count(); ++i) {
+            auto s = sem.At(i);
+            s->Validate(scene);
+            s->Release();
+        }
+        scene.ClearScene();
+    }
+};
+
+struct Scenario {
+    const char* title;
+    const char* description;
+    void (Scene::*load)() = nullptr;
+    bool sem = false;
+    std::unique_ptr<Panel> (*create)(ID3D11Device*) = nullptr;
+};
+
+const std::vector<Scenario>& Scenarios();
+
+struct Launch {
+    const Scenario* mode = nullptr;
+    std::string source, directory;
+};
+
+struct Document {
+    int id;
+    std::string title;
+    std::unique_ptr<Viewport> view;
+    std::unique_ptr<Panel> panel;
+    bool Busy() const { return view && view->sem.Busy(); }
+};
+
 class Graphics
 {
 public:
@@ -21,10 +61,18 @@ public:
 	int GetClientWindowHeight();
 	XMFLOAT2 ScreenCoords2NDC(int x, int y);
 
-	LuaUpdaterEditor luaEditor;
-	Scene scene;
+    Viewport* ActiveView() { return active ? active->view.get() : nullptr; }
 
 private:
+    std::vector<std::unique_ptr<Document>> tabs;
+    Document* active = nullptr;
+    int nextId = 1;
+    bool focusTab = true;
+    bool light = false;
+    void Switch(Document* doc);
+    void Open(const Launch& launch);
+    void DrawViewport(float inset, const char* fps);
+
 	bool InitializeDirectX(HWND hwnd);
 	void ResetResources();
 	void InitializeResources();

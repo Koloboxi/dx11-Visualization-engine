@@ -1,4 +1,5 @@
 #include "graphics.h"
+#include "gui/MathNotation.h"
 
 bool Graphics::Initialize(HWND hwnd, int width, int height) {
 	this->hwnd = hwnd;
@@ -11,27 +12,15 @@ bool Graphics::Initialize(HWND hwnd, int width, int height) {
 	if (!InitializeShaders())
 		return false;
 
-	if (!this->scene.Initialize(this->device.Get(), this->deviceContext.Get(), this->shadersPath, this->depthStencilView.Get(), this->depthStencilViewNoMSAA.Get(), this->renderTargetView.Get(), &this->vertexshader, this->windowWidth, this->windowHeight))
-		return false;
-
-	// Let the scene push per-primitive line widths into the (already-bound) GS
-	// thickness buffer during Draw.
-	this->scene.gsThicknessCB = &this->cb_gs_geometryshader;
-
-	luaEditor.sceneFloatMap = &this->scene.sceneFloats;
-	luaEditor.BindToScene(this->scene);
-	
-	ID3D11RenderTargetView* rtvs[] = { this->renderTargetView.Get(), this->scene.GetMaskRTV() };
-	this->deviceContext->OMSetRenderTargets(2, rtvs, this->depthStencilView.Get());
-
 	IMGUI_CHECKVERSION();
 	ImGui::CreateContext();
+    MathNotation::fonts();
 	ImPlot::CreateContext();
 	ImGuiIO& io = ImGui::GetIO();
 	io.ConfigFlags |= ImGuiConfigFlags_DockingEnable;
 	ImGui_ImplWin32_Init(hwnd);
 	ImGui_ImplDX11_Init(this->device.Get(), this->deviceContext.Get());
-	if (this->scene.lightTheme) ImGui::StyleColorsLight();
+	if (light) ImGui::StyleColorsLight();
 	else                        ImGui::StyleColorsDark();
 
 	return true;
@@ -63,7 +52,7 @@ void Graphics::OnResize(int newWidth, int newHeight)
 		this->cb_gs_geometryshader.ApplyChanges();
 		this->deviceContext->GSSetConstantBuffers(0, 1, this->cb_gs_geometryshader.GetAddressOf());
 
-		this->scene.OnResize(this->depthStencilView.Get(), this->depthStencilViewNoMSAA.Get(), this->renderTargetView.Get(), this->windowWidth, this->windowHeight);
+		if (auto v = ActiveView()) v->scene.OnResize(this->depthStencilView.Get(), this->depthStencilViewNoMSAA.Get(), this->renderTargetView.Get(), this->windowWidth, this->windowHeight);
 	}
 	catch (COMException& exception) {
 		ErrorLogger::Log(exception);
@@ -75,7 +64,7 @@ void Graphics::RenderFrame()
 	static float bgDark[]  = { 0.117647f, 0.117647f, 0.117647f, 0.117647f };
 	// Soft, warm off-white for the light theme — not a harsh pure white.
 	static float bgLight[] = { 0.925f, 0.918f, 0.898f, 1.0f };
-	const float* bgcolor = this->scene.lightTheme ? bgLight : bgDark;
+	const float* bgcolor = light ? bgLight : bgDark;
 	this->deviceContext->ClearRenderTargetView(this->renderTargetView.Get(), bgcolor);
 	this->deviceContext->ClearDepthStencilView(this->depthStencilView.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
 	this->deviceContext->ClearDepthStencilView(this->depthStencilViewNoMSAA.Get(), D3D11_CLEAR_DEPTH | D3D11_CLEAR_STENCIL, 1.0f, 0);
@@ -85,13 +74,13 @@ void Graphics::RenderFrame()
 
 	this->deviceContext->OMSetBlendState(this->blendState.Get(), NULL, 0xFFFFFFFF);
 
-	// Seed the GS constant buffer (already bound on GS slot b0) with the default
-	// line-style width. Scene::Draw overrides Thickness per line primitive from its
-	// chosen style; this baseline covers the grid, drawn before that loop.
-	this->cb_gs_geometryshader.data.Thickness = this->scene.LineStyleThickness(LINESTYLE_DEFAULT);
-	this->cb_gs_geometryshader.ApplyChanges();
-
-	this->scene.Draw();
+    deviceContext->OMSetRenderTargets(1, renderTargetView.GetAddressOf(), depthStencilView.Get());
+    if (auto v = ActiveView()) {
+        cb_gs_geometryshader.data.Thickness = v->scene.LineStyleThickness(LINESTYLE_DEFAULT);
+        cb_gs_geometryshader.ApplyChanges();
+        v->scene.Draw();
+    }
+    deviceContext->OMSetRenderTargets(1, renderTargetView.GetAddressOf(), depthStencilView.Get());
 	this->Gui();
 
 	// Throttle hard when the window is neither focused nor visible: minimized
@@ -252,10 +241,11 @@ void Graphics::InitializeResources()
 
 bool Graphics::InitializeShaders()
 {
-	wchar_t buff[256];
-	_wgetcwd(buff, 256);
-
-	this->shadersPath = std::wstring(buff) + L"\\";
+    wchar_t path[MAX_PATH]{};
+    DWORD len = GetModuleFileNameW(nullptr, path, MAX_PATH);
+    if (!len || len >= MAX_PATH) return false;
+    shadersPath = std::wstring(path, len);
+    shadersPath.resize(shadersPath.find_last_of(L"\\/") + 1);
 
 	D3D11_INPUT_ELEMENT_DESC layout[] = {
 		{ "POSITION", 0, DXGI_FORMAT_R32G32B32_FLOAT,    0, 0,   D3D11_INPUT_PER_VERTEX_DATA, 0 },

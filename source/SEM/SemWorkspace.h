@@ -4,6 +4,7 @@
 #include <string>
 #include <vector>
 
+namespace SEMWindow { struct ImportChoice; }
 namespace SemSessionNS {
 
 // Several SEM setups open at once. A "setup" is one source surface/contour plus
@@ -22,6 +23,13 @@ namespace SemSessionNS {
 // leaves the active setup alone, so the SEM window never loses its state.
 class SemWorkspace {
 public:
+    SemWorkspace();
+    ~SemWorkspace();
+    SemWorkspace(const SemWorkspace&) = delete;
+    SemWorkspace& operator=(const SemWorkspace&) = delete;
+    bool Busy() const;
+    std::shared_ptr<SEMWindow::ImportChoice> importChoice;
+    int shownActive = -1;
     int  Count() const { return (int)m_sessions.size(); }
     int  ActiveIndex() const { return m_active; }
 
@@ -82,5 +90,7 @@ private:
 };
 
 SemWorkspace& Workspace();
+void BindWorkspace(SemWorkspace* workspace);
+SemWorkspace* OwnerOf(const std::string& dir);
 
 }

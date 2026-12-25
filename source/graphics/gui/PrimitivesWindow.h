@@ -1,5 +1,6 @@
 #pragma once
 #include "GuiIcons.h"
+#include "../graphics.h"
 #include "../scene/scene.h"
 #include "../../scripting/LuaUpdaterEditor.h"
 #include "../../external/sem_exports.h"
@@ -57,6 +58,7 @@ inline void AddPointsEditor(int& count, float pts[][3], int maxPts, const char* 
 
 inline void ClearAndLoad(Scene& scene, LuaUpdaterEditor& lua, std::function<void()> loader) {
     for (Primitive* p : scene.primitives) lua.OnPrimitiveRemoved(p);
+    scene.treeState.reset();
     loader();
     lua.sceneSliders = &scene.sceneSliders;
 }
@@ -102,27 +104,26 @@ inline std::string BrowseForMeshFile(const char* filter, const char* title) {
 // as the body of the "Scene" collapsible section in the merged Scene window —
 // no window Begin/End of its own.
 inline void DrawSceneManagementBody(Scene& scene, LuaUpdaterEditor& lua) {
-    static int s_savedSelIdx = 0;
-    static int s_demoSelIdx  = 0;
+    int& s_savedSelIdx = scene.savedIndex;
 
     if (ImGui::Button("Save"))
         scene.SaveScene(scene.sceneName.empty() ? "scene.json" : scene.sceneName + ".json");
     ImGui::SameLine();
     if (ImGui::Button("Clear"))
-        ClearAndLoad(scene, lua, [&]{ scene.ClearScene(); });
+        ClearAndLoad(scene, lua, [&]{ scene.ClearScene(); scene.workspaceLabel = "3D scene"; });
 
-    static const char* demoNames[] = { "Newton", "PH Demo", "GR Demo", "Ideal Gas" };
-    if (ImGui::BeginCombo("Demo scenes", demoNames[s_demoSelIdx])) {
-        for (int i = 0; i < 4; ++i) {
-            bool sel = (s_demoSelIdx == i);
-            if (ImGui::Selectable(demoNames[i], sel)) {
-                s_demoSelIdx = i;
-                if (i == 0)      ClearAndLoad(scene, lua, [&]{ scene.LoadNewtonDemo();              lua.ReApplyAll(scene.primitives); });
-                else if (i == 1) ClearAndLoad(scene, lua, [&]{ scene.LoadPersistentHomologyScene(); lua.ReApplyAll(scene.primitives); });
-                else if (i == 2) ClearAndLoad(scene, lua, [&]{ scene.LoadGRScene();                 lua.ReApplyAll(scene.primitives); });
-                else             ClearAndLoad(scene, lua, [&]{ scene.LoadIdealGasScene();           lua.ReApplyAll(scene.primitives); });
+    if (ImGui::BeginCombo("Demo scenes", scene.workspaceLabel.c_str())) {
+        for (auto& mode : Scenarios()) {
+            if (!mode.load) continue;
+            bool selected = scene.workspaceLabel == mode.title;
+            if (ImGui::Selectable(mode.title, selected)) {
+                ClearAndLoad(scene, lua, [&] {
+                    (scene.*mode.load)();
+                    lua.ReApplyAll(scene.primitives);
+                });
+                scene.workspaceLabel = mode.title;
             }
-            if (sel) ImGui::SetItemDefaultFocus();
+            if (selected) ImGui::SetItemDefaultFocus();
         }
         ImGui::EndCombo();
     }
@@ -135,7 +136,7 @@ inline void DrawSceneManagementBody(Scene& scene, LuaUpdaterEditor& lua) {
                 bool isSel = (s_savedSelIdx == i);
                 if (ImGui::Selectable(saved[i].c_str(), isSel)) {
                     s_savedSelIdx = i;
-                    ClearAndLoad(scene, lua, [&]{ scene.LoadScene(saved[i]); lua.ReApplyAll(scene.primitives); });
+                    ClearAndLoad(scene, lua, [&]{ scene.workspaceLabel = saved[i]; scene.LoadScene(scene.workspaceLabel); lua.ReApplyAll(scene.primitives); });
                 }
                 if (isSel) ImGui::SetItemDefaultFocus();
             }
@@ -146,17 +147,24 @@ inline void DrawSceneManagementBody(Scene& scene, LuaUpdaterEditor& lua) {
     }
 }
 
+struct TreeState {
+    AddPrimState s_add;
+    std::unordered_set<const SceneNode*> s_expanded;
+    int          s_lastClickedIdx = -1;
+    SceneNode*   s_lastClickedNode = nullptr;
+    SceneNode*   s_renameNode     = nullptr;
+    bool         s_renameFocus    = false;
+    char         s_renameBuffer[256] = {};
+
+    std::unordered_set<const SceneNode*> s_known;
+};
+
 // The add/delete controls and the primitive tree. Rendered as the body of the
 // "Primitives" collapsible section in the merged Scene window (no Begin/End).
 inline void DrawTreeBody(Scene& scene, LuaUpdaterEditor& lua,
                          bool& blockMousePick, bool& blockMouseWheel) {
-    static AddPrimState s_add;
-    static std::unordered_set<const SceneNode*> s_expanded;
-    static int          s_lastClickedIdx = -1;
-    static SceneNode*   s_lastClickedNode = nullptr;
-    static SceneNode*   s_renameNode     = nullptr;
-    static bool         s_renameFocus    = false;
-    static char         s_renameBuffer[256] = {};
+    if (!scene.treeState) scene.treeState = std::make_shared<TreeState>();
+    auto& [s_add, s_expanded, s_lastClickedIdx, s_lastClickedNode, s_renameNode, s_renameFocus, s_renameBuffer, s_known] = *scene.treeState;
 
     auto isRenamable = [](SceneNode* n) { return n && !n->IsController(); };
     auto beginRename = [&](SceneNode* n) {
@@ -263,7 +271,7 @@ inline void DrawTreeBody(Scene& scene, LuaUpdaterEditor& lua,
         // freshly created offsets shell set does not flood the tree with rows —
         // the user can expand it manually. Once a node is known, the user's
         // manual collapse/expand sticks.
-        static std::unordered_set<const SceneNode*> s_known;
+
         std::function<void(SceneNode*)> seedExpand = [&](SceneNode* n) {
             if (!s_known.count(n)) {
                 s_known.insert(n);

@@ -1,0 +1,122 @@
+I.1.1	nest	S;T;U;x
+I.1.2	overlap	A;B;A\cap B;x
+I.1.3	fibers	S;S/{\sim};[x];[y];[z]
+I.1.4	join	A;B;A\sqcup B;(0,a);(1,b)
+I.2.1	layers	A;B;C;x;f(x);g(f(x))
+I.2.2	pairs	A;B;x;y;f(x);f(y)
+I.2.3	fibers	A;B;g(y);f^{-1}(y);y
+I.2.4	pairs	T;A;t;u(t);v(t);fu(t)=fv(t)
+I.2.5	fibers	A;B;f^{-1}(b);b;\mathrm{im}\,f
+I.2.6	pairs	A;B;x;g(y);f(x);y
+I.2.7	nest	\mathrm{im}\,f;B;B;y
+I.3.1	layers	A;B;C;f;g;g\circ f
+I.3.2	word	C;f;g;(gf)^{op};g^{op};f^{op}
+I.4.1	word	g;1_B;g;f;h;h
+I.4.2	pairs	T;A;u;v;fu;fv
+I.4.3	word	gf;u;gf;v;u;v
+I.4.4	word	f^{-1};f;1_A;f;f^{-1};1_B
+I.5.1	pairs	I;J;1_I;gf;fg;1_J
+I.5.2	grid	A;B;A\times B;a_i;b_j;(a_i,b_j)
+I.5.3	join	A;B;A\sqcup B;f(a);g(b)
+I.5.4	fibers	A;A/{\sim};[x];[y];g([x])
+II.1.1	word	e;x;x^{-1};a;b;c
+II.1.2	word	u;e;ue;u=e
+II.1.3	cancel	a;x;=;a;y;x=y
+II.1.4	cancel	x;y;=;x;x^{-1};y=x^{-1}
+II.1.5	powers	e;x;x^2;\cdots;x^{n-1};e
+II.1.6	cancel	a;b;b^{-1};a^{-1};e
+II.1.7	blocks	d;d;\cdots;d;r;n=dq+r
+II.2.1	pairs	X;X;x_i;x_j;\sigma(x_i);\sigma(x_j)
+II.2.2	fibers	\mathbb Z;\mathbb Z/n\mathbb Z;[0];[1];[a]
+II.2.3	polygon	r;s;srs;r^{-1}
+II.3.1	layers	G;H;K;xy;f(x)f(y);gf(x)gf(y)
+II.3.2	pairs	G;H;e_G;x^{-1};e_H;f(x)^{-1}
+II.3.3	zero	G;0;e_G;0
+II.3.4	grid	G;H;G\times H;g_i;h_j;(g_i,h_j)
+II.4.1	powers	e;x;x^2;\cdots;x^n;f(x)^n
+II.4.2	powers	\cdots;x^{-1};e;x;x^2;\cdots
+II.4.3	pairs	G;H;g(x);g(y);x;y
+II.4.4	blocks	k;k;\cdots;k;d;\mathrm{ord}(f(x))
+II.5.1	word	a_i;a_j^{-1};\cdots;a_k;F(A)
+II.5.2	cancel	a;x;x^{-1};b;ab
+II.5.3	basis	a_1;a_2;\cdots;a_n;\sum_i n_i a_i
+II.5.4	pairs	A;H;a_i;a_j;f(a_i)=g(a_i);f(a_j)=g(a_j)
+II.6.1	overlap	H;K;H\cap K;e
+II.6.2	fibers	G;H;f^{-1}(K);K;f(x)
+II.6.3	fibers	G;H;\ker f;\mathrm{im}\,f;e_H
+II.6.4	cancel	x;y^{-1};e;y;xy
+II.6.5	fibers	G;H;\ker f=\{e\};f(x);f(y)
+II.6.6	nest	S;\langle S\rangle;G;s
+II.7.1	nest	N;G;G;gng^{-1}
+II.7.2	fibers	G;G/N;N;xN;yN
+II.7.3	fibers	G;G/K;K;xK;yK
+II.7.4	grid	G/N;G/N;G/N;xN;yN;xyN
+II.8.1	fibers	G;\mathrm{im}\,f;K;xK;f(x)
+II.8.2	cosets	H;g_1H;\cdots;g_kH;G
+II.8.3	nest	N;p^{-1}(K);G;n
+II.8.4	overlap	H;N;H\cap N;e
+II.8.5	nest	N;H;G;g
+II.9.1	action	X;Gx;Gy;Gz;G_x
+II.9.2	action	G;G;e;g;L_g
+II.9.3	action	X;Gx;Gy;Gz;G/G_x
+II.10.1	word	G^3;(ab);c;a;(bc);G
+III.1.1	grid	R;R;R;a;b;ab
+III.1.2	cancel	a0;a0;=;a0;0;a0=0
+III.1.3	grid	R;R;R;a;b;ab=0
+III.1.4	cancel	a^{-1};a;b;0;b=0
+III.1.5	basis	a_0;a_1x;\cdots;a_nx^n;p(x)
+III.1.6	cancel	a;b;v;u;1
+III.2.1	pairs	R;S;0_R;1_R;0_S;1_S
+III.2.2	pairs	R;R;1;x;a;ax
+III.2.3	word	a;b;1;f(a);f(b);1
+III.2.4	basis	f(a_0);f(a_1)y;\cdots;f(a_n)y^n;y=f(x)
+III.3.1	fibers	R;S;I=\ker f;0_S;f(x)
+III.3.2	fibers	R;R/I;I;x+I;y+I
+III.3.3	overlap	I;J;I\cap J;ax
+III.4.1	nest	(a);R;R;ra
+III.4.2	nest	I;J;R;1\notin I
+III.4.3	grid	R/I;R/I;R/I;[a];[b];[ab]=0
+III.4.4	nest	I;J;R;1
+III.5.1	grid	R;M;M;r;x;rx
+III.5.2	fibers	M;N;\ker f;0_N;f(rx)
+III.5.3	fibers	M;M/K;K;x+K;y+K
+III.5.4	layers	M;N;P;x;f(x);g(f(x))
+III.6.1	join	A;B;A\oplus B;(x,0);(0,y)
+III.6.2	nest	M_1;M_2;M_n;x
+III.6.3	basis	e_1;e_2;\cdots;e_n;\sum_i r_i e_i
+III.6.4	nest	S;\langle S\rangle;M;v_i
+III.7.1	nest	\mathrm{im}\,f;\ker g;B;f(a)
+III.7.2	fibers	G;\mathrm{im}\,f;K;0;f(x)
+III.7.3	fibers	B;\mathrm{coker}\,f;\mathrm{im}\,f;[b];0
+III.7.4	nest	B_n;Z_n;C_n;z
+III.7.5	chase	c;b;v(b);a';[a']
+III.7.6	grid	A;C;B;a;c;i(a)+s(c)
+III.7.7	chase	b;b';b'-b;i(a);[d]=[d']
+III.7.8	chase	b;v(b);i(a);b-i(a);\ker v
+A.1.1	distance	x;y;|x-y|
+A.1.2	bounds	S;s;M
+A.1.3	bounds	S;a;b
+A.1.4	bounds	S;b;s
+A.1.5	nested	a_n;b_n;s
+A.1.6	bounds	\mathbb N;s-1;s
+A.1.7	rational	a;m/n;b
+A.2.1	tail	x_n;L;\varepsilon
+A.2.2	unique	U;V;x_n
+A.2.3	squeeze	u_n;x_n;v_n
+A.2.4	monotone	x_n;L;L-\varepsilon
+A.2.5	subseq	n;k(n);x_{k(n)}
+A.2.6	cauchy	x_m;L;x_n
+A.2.7	nested	I_n;x_{k(n)};L
+A.2.9	sumlimit	x_n;y_n;x_n+y_n
+A.3.1	puncture	a;L;\delta
+A.3.2	heine	x_n;f(x_n);a
+A.3.3	continuous	a;f(a);\delta
+A.3.4	layers	A;B;C;U;V;W
+A.3.5	ivt	a;s;b
+A.4.1	open	x;U;B(x,r)
+A.4.2	closure	S;\overline S;x
+A.4.3	closed	F;x_n;L
+A.4.4	overlap	D;U;D\cap U;x
+A.4.5	cover	K;U_i;U_j
+A.4.6	cover	f(K);U_i;f^{-1}(U_i)
+A.4.7	nested	I_n;U_i;x

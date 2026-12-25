@@ -262,6 +262,21 @@
     <ClInclude Include="source\graphics\gui\GuiIcons.h" />
     <ClInclude Include="source\graphics\gui\LuaGlobalsWindow.h" />
     <ClInclude Include="source\graphics\gui\MainMenuWindow.h" />
+    <ClInclude Include="source\graphics\Algebra.h" />
+    <ClInclude Include="source\graphics\gui\Panel.h" />
+    <ClInclude Include="source\graphics\gui\MathSandbox.h" />
+    <ClInclude Include="source\graphics\gui\RibbonDiagram.h" />
+    <ClInclude Include="source\graphics\RealFormula.h" />
+    <ClInclude Include="source\graphics\gui\FreeCayley.h" />
+    <ClInclude Include="source\graphics\gui\MathNotation.h" />
+    <ClInclude Include="source\graphics\gui\StudyAtlas.h" />
+    <ClInclude Include="source\graphics\gui\StudyVisual.h" />
+    <None Include="Data\Math\Atlas.lean" />
+    <None Include="Data\Math\Scenes.tsv" />
+    <None Include="Data\Math\Models.tsv" />
+    <None Include="Data\Math\Details.tsv" />
+    <None Include="Data\Math\Definitions.tsv" />
+    <None Include="Data\Math\Formulae.bin" />
     <ClInclude Include="source\graphics\gui\PrimitivesWindow.h" />
     <ClInclude Include="source\graphics\gui\SceneAreaWindow.h" />
     <ClInclude Include="source\graphics\gui\SceneWindow.h" />
@@ -324,7 +339,17 @@
     <ClInclude Include="source\loaders\STLLoader.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="source\graphics\gui\gui.cpp" />
+    <ClCompile Include="source\graphics\gui\gui.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="source\graphics\solar\SolarPanel.cpp" />
+    <ClCompile Include="source\external\astronomy\astronomy.c">
+      <LanguageStandard_C>stdc17</LanguageStandard_C>
+      <PreprocessorDefinitions>_CRT_SECURE_NO_WARNINGS;%(PreprocessorDefinitions)</PreprocessorDefinitions>
+    </ClCompile>
+    <ClInclude Include="source\external\astronomy\astronomy.h" />
+    <ClInclude Include="source\graphics\solar\SolarPanel.h" />
+    <ClInclude Include="source\graphics\solar\System.h" />
+    <ClInclude Include="source\graphics\solar\Renderer.h" />
+    <None Include="Data\Solar\Globe.hlsl" />
     <ClCompile Include="source\graphics\imgui\imgui_stdlib.cpp" />
     <FxCompile Include="source\graphics\shaders\pixelshaderwriteids.hlsl">
       <FileType>Document</FileType>
@@ -344,7 +369,7 @@
     <ClCompile Include="source\graphics\scene\primitives\primitiveConstructor.cpp" />
     <ClCompile Include="source\utils\adapterReader.cpp" />
     <ClCompile Include="source\graphics\camera\Camera.cpp" />
-    <ClCompile Include="source\graphics\graphics.cpp" />
+    <ClCompile Include="source\graphics\graphics.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
     <ClCompile Include="source\graphics\imgui\imgui.cpp" />
     <ClCompile Include="source\graphics\imgui\imgui_draw.cpp" />
     <ClCompile Include="source\graphics\imgui\imgui_impl_dx11.cpp" />
