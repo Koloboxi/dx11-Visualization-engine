@@ -69,6 +69,15 @@ int main() {
     frame();frame();frame(L"intermediate/overview.png");
     click(668,45);
     frame(L"intermediate/earth-view.png");
+    auto projection=[&](){
+        auto* bar=ImGui::FindWindowByName("##solar-time");
+        assert(bar);
+        click(18,68);
+        assert(GImGui->LastActiveId==bar->GetID("Orthographic"));
+    };
+    projection();
+    frame(L"intermediate/earth-orthographic.png");
+    projection();
     click(714,45);
     frame(L"intermediate/site.png");
     auto obs=ImGui::FindWindowByName("Earth observer");
@@ -86,10 +95,12 @@ int main() {
     };
     fly();
     frame(L"intermediate/return.png");
-    click(898,45);
+    click(213,68);
     frame(L"intermediate/radius.png");
-    click(818,45);
+    click(133,68);
     frame(L"intermediate/angle.png");
+    projection();
+    frame(L"intermediate/enlarged-orthographic.png");
     fly();
     frame(L"intermediate/enlarged-return.png");
     ImGui_ImplDX11_Shutdown();

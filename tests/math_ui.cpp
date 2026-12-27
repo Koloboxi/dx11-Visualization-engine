@@ -475,9 +475,106 @@ struct SandboxTest {
         frame(s);io.AddMousePosEvent(850,450);frame(s);io.AddKeyEvent(ImGuiMod_Ctrl,true);
         io.AddKeyEvent(ImGuiKey_A,true);frame(s);io.AddKeyEvent(ImGuiKey_A,false);frame(s);
         assert(s.nodes.size()==s.w.objects.size());
+        auto key=[&](ImGuiKey k){io.AddKeyEvent(k,true);frame(s);io.AddKeyEvent(k,false);frame(s);};
+        auto original=s.w;
+        key(ImGuiKey_C);key(ImGuiKey_V);
+        assert(s.w.objects.size()==original.objects.size()*2&&s.w.arrows.size()==original.arrows.size()*2);
+        for(int k:s.edges){
+            auto& f=s.w.arrows.at(k);
+            assert(s.nodes.contains(f.from)&&s.nodes.contains(f.to));
+        }
+        assert(MathSceneIO::decode(MathSceneIO::document(s.w)).sameState(s.w));
+        key(ImGuiKey_Z);assert(s.w.sameState(original));
+        s.nodes.clear();s.edges={square};s.selectArrow(square);
+        key(ImGuiKey_D);assert(s.w.objects==original.objects&&s.w.arrows.size()==original.arrows.size()+1);
+        assert(s.arrow!=square&&s.w.arrows.at(s.arrow).formula.source=="x^2");
+        key(ImGuiKey_Z);assert(s.w.sameState(original));
+        io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
+        s.nodes.clear();s.edges={square};s.selectArrow(square);
+        io.AddMousePosEvent(v.canvasMin.x+5,v.canvasMin.y+5);frame(s);
+        io.AddMouseButtonEvent(0,true);frame(s);io.AddMouseButtonEvent(0,false);frame(s);
+        assert(s.nodes.empty()&&s.edges.empty()&&!s.arrow);
+        key(ImGuiKey_Delete);assert(s.w.sameState(original));
+        s.selectNode(c);
         io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
         io.AddKeyEvent(ImGuiKey_Escape,true);frame(s);io.AddKeyEvent(ImGuiKey_Escape,false);frame(s);
         assert(s.nodes.empty()&&s.edges.empty()&&!s.arrow);
+    }
+    static void presentations(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        frame(s);s.w=Workspace{};s.nodes.clear();s.edges.clear();
+        s.layout=0;s.views[0]={MathDocument::Diagram};
+        Group basis{Kind::Cyclic,2,1};basis.structure=Structure::Set;basis.tex="S_2";
+        int a=s.w.add(basis),d=s.w.add({Kind::Dihedral,3,2});
+        s.generateFree(a);int free=s.object;
+        int u=s.w.link(a,d,{1,3},false,Morph::Function);
+        s.w.objects.at(a).x=.2f;s.w.objects.at(d).x=.8f;s.w.objects.at(free).x=.5f;
+        s.w.objects.at(a).y=s.w.objects.at(d).y=.24f;s.w.objects.at(free).y=.78f;
+        s.nodes={free};s.edges={u};s.selectArrow(u);
+        frame(s);frame(s);
+        auto& io=ImGui::GetIO();auto& v=s.views[0];
+        auto click=[&](float x,float y,int button){
+            io.AddMousePosEvent(x,y);frame(s);
+            io.AddMouseButtonEvent(button,true);frame(s);io.AddMouseButtonEvent(button,false);frame(s);frame(s);
+        };
+        click((v.canvasMin.x+v.canvasMax.x)*.5f,v.canvasMin.y+.78f*(v.canvasMax.y-v.canvasMin.y),1);
+        assert(GImGui->OpenPopupStack.Size==1&&s.edges.contains(u));
+        auto popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+40,popup->Pos.y+14,0);
+        assert(s.arrow&&s.w.arrows.at(s.arrow).from==free&&s.w.arrows.at(s.arrow).to==d);
+        assert(s.w.evaluate(s.arrow,{1,2})==Map{4});
+        int aut=s.createFamily(d,d,Morph::Group,GroupConstructions::Aut);
+        assert(s.w.objects.at(aut).size()==6);
+        int q=s.presentGroup(free,2,GroupConstructions::parseRelations("a^3,b^2,baba",2),{.5f,.5f});
+        assert(s.w.objects.at(q).size()==6);
+        s.target=d;frame(s);frame(s);assert(s.values.size()==2);
+        s.values={1,3};frame(s);s.values={3,1};frame(s);
+        Group z{Kind::Abstract,1,1};z.base="Z";z.rank=1;z.tex="(\\mathbb{Z},+)";
+        int k=s.w.add(z),l=s.w.add(z);frame(s);
+        assert(s.notation(k)=="\\mathbb{Z}"&&s.symbol(k)==s.symbol(l));
+        s.w.objects.at(l).fullDefinition=true;assert(s.notation(l)=="(\\mathbb{Z},+)");
+        assert(s.decodeScene(s.sceneJson()).doc.w.sameState(s.w));
+    }
+    static void countableDiagram(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        frame(s);s.w=Workspace{};s.nodes.clear();s.edges.clear();
+        s.layout=0;s.views[0]={MathDocument::Diagram};
+        Group g{Kind::Abstract,1,1};g.base="Z";g.rank=-1;g.structure=Structure::Module;
+        g.tex="\\mathbb{Z}^{\\oplus\\mathbb{N}}";
+        int a=s.w.add(g);
+        s.addBasis(a);s.selectNode(a);s.duplicateDiagram();int b=s.object;
+        assert(a!=b&&s.w.objects.at(a).freeBasis!=s.w.objects.at(b).freeBasis);
+        assert(s.hidden(s.w.objects.at(b).freeBasis));
+        auto sum=Categorical::construct(s.w,{a,b},Categorical::Coproduct);
+        int p=sum.object;
+        s.w.objects.at(a).x=.5f;s.w.objects.at(a).y=.17f;
+        s.w.objects.at(p).x=.25f;s.w.objects.at(p).y=.5f;
+        s.w.objects.at(b).x=.75f;s.w.objects.at(b).y=.5f;
+        auto& io=ImGui::GetIO();
+        auto click=[&](float x,float y){
+            io.AddMousePosEvent(x,y);frame(s);io.AddMouseButtonEvent(0,true);frame(s);
+            io.AddMouseButtonEvent(0,false);frame(s);
+        };
+        frame(s);frame(s);
+        auto& v=s.views[0];
+        auto point=[&](int i){
+            auto& g=s.w.objects.at(i);
+            click(v.canvasMin.x+g.x*(v.canvasMax.x-v.canvasMin.x),v.canvasMin.y+g.y*(v.canvasMax.y-v.canvasMin.y));
+        };
+        point(p);point(p);assert(v.source==p);point(b);frame(s);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1&&s.mapKind==int(Morph::Module)&&s.basisTerms.size()==2);
+        s.basisTerms[1].coefficient=-1;
+        auto* popup=GImGui->OpenPopupStack[0].Window;
+        click(popup->Pos.x+35,popup->Pos.y+popup->Size.y-16);frame(s);
+        int k=s.arrow;
+        assert(k&&s.w.evaluate(k,{4,0,1,1})==Map({3,0}));
+        int comp=s.w.combine(sum.arrows[1],k);assert(s.w.evaluate(comp,{2,7})==Map({-2,7}));
+        s.nodes={p,a,b};s.edges.clear();s.copyDiagram();
+        MathSandbox other;other.w=Workspace{};other.pasteDiagram();
+        assert(other.w.arrows.size()==s.w.arrows.size()&&other.w.objects.size()==s.w.objects.size());
+        assert(MathSceneIO::decode(MathSceneIO::document(other.w)).sameState(other.w));
+        s.views[0]={MathDocument::Ribbons};s.nodes.clear();s.edges={k};s.selectArrow(k);
+        frame(s);s.views[0].whole=true;frame(s);
     }
     static void ribbons(MathSandbox& s,auto& frame){
         using namespace Algebra;
@@ -771,6 +868,7 @@ struct SandboxTest {
                      "VIII.3.1","VIII.3.2","VIII.3.3a","VIII.3.3b","VIII.4.1","VIII.4.2a","VIII.4.2b","VIII.4.2c","VIII.4.3","VIII.4.4"})assert(ids.contains(id));
         const auto chapterIVIds=ChapterIVAtlas::ids();
         assert(chapterIVIds.size()>=22);
+        for(auto id:{"II.5.5","II.7.5","II.7.6","II.7.7"})assert(ids.contains(id));
         std::set<std::string> chapterIVSections;
         for(auto& id:chapterIVIds){
             assert(ids.contains(id));
@@ -784,7 +882,7 @@ struct SandboxTest {
                 assert(chapterIVSections.contains("IV."+std::to_string(section)+"."+std::to_string(subsection)));
         }
         assert(chapterIVSections.size()==22);
-        assert(atlas.cards.size()==size_t(legacyCards+26)+chapterIVIds.size());
+        assert(atlas.cards.size()==size_t(legacyCards+30)+chapterIVIds.size());
         auto chapter=[&](const std::string& id){auto it=std::find_if(atlas.cards.begin(),atlas.cards.end(),[&](auto& c){return c.id==id;});assert(it!=atlas.cards.end());return atlas.chapterOf(*it);};
         assert(chapter("I.1.1")==chapter("VIII.1.1")&&chapter("VIII.1.1")!=chapter("VIII.2.1"));
         assert(chapter("VIII.2.1")==chapter("VIII.3.1")&&chapter("VIII.3.1")==chapter("VIII.4.1"));
@@ -937,7 +1035,7 @@ struct SandboxTest {
         }
         atlas.current=0;frame(s);
         assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
-        assert(atlas.cards.size()==148+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==117+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
+        assert(atlas.cards.size()==152+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==121+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
         std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
         atlas.open=false;frame(s);
@@ -955,7 +1053,7 @@ struct SandboxTest {
         frame(s);
         atlas.open=true;frame(s);
         assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
-        assert(atlas.cards.size()==148+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==117+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
+        assert(atlas.cards.size()==152+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==121+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
         std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
     }
@@ -996,6 +1094,8 @@ int main() {
     MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
+    MathSandbox presentations;SandboxTest::presentations(presentations,frame);
+    MathSandbox countable;SandboxTest::countableDiagram(countable,frame);
     MathSandbox plots;SandboxTest::plotNavigation(plots,frame);
     MathSandbox spatial;SandboxTest::spatialNavigation(spatial,frame);
     MathSandbox sixth;SandboxTest::sceneDocuments(sixth,frame);

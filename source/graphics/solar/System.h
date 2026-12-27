@@ -16,6 +16,17 @@ constexpr double pi = std::numbers::pi, deg = pi/180, AU = KM_PER_AU, R = EARTH_
 constexpr int Sun=0, Earth=3, Jupiter=5, Saturn=6, Moon=9;
 using V=WorldVector;
 constexpr V X{1,0,0},Y{0,1,0},Z{0,0,1};
+// Screen offset in focal lengths is transverse position / divisor(depth).
+// The focus plane has the same scale throughout a change of projection.
+struct Projection {
+    double parallel=0,range=0;
+    double divisor(double depth) const {return (1-parallel)*depth+parallel*range;}
+    V rayStart(V point,V forward) const {
+        double depth=point.dot(forward);
+        double d=divisor(depth);
+        return d>0 ? (point-forward*depth)*(parallel*range/d) : V{};
+    }
+};
 inline V apply(const astro_rotation_t& r,V v) {
     auto col=[&](int i){return V{r.rot[i][0],r.rot[i][1],r.rot[i][2]};};
     return col(0)*v.x+col(1)*v.y+col(2)*v.z;

@@ -35,7 +35,7 @@ struct SandboxTest {
         s.views[0].stackedProducts=true;s.views[0].scroll[{r.object,-80}]={5,5};
         auto j=s.sceneJson();auto loaded=s.decodeScene(j);
         assert(loaded.doc.views[0].stackedProducts&&loaded.doc.views[0].scroll.at({r.object,-80}).goal==5);
-        auto saved=MathSandbox::saveView(s.views[0]);saved.erase("stackedProducts");assert(!MathSandbox::loadView(saved).stackedProducts);
+        auto saved=MathSandbox::saveView(s.views[0]);saved.erase("stackedProducts");assert(MathSandbox::loadView(saved).stackedProducts);
 
         auto& io=ImGui::GetIO();std::optional<ElementProbes::Value> pinned;
         MathDocument::View v{MathDocument::Ribbons};v.stackedProducts=true;v.scroll[{r.object,-80}]={5,5};
@@ -82,7 +82,11 @@ struct SandboxTest {
         assert(pinned&&pinned->coordinates==Map{7}); // click on second layer pins whole tuple, not just component 1
         auto tr=ElementProbes::trace(w,{r.object,0,*pinned});
         assert(tr.find(a,{{3},{}})&&tr.find(b,{{1},{}})); // other actual paths are allowed in the extended graph
-        io.AddMouseWheelEvent(0,-2);frame();assert(v.scroll.at({r.object,-80}).goal==7);
+        io.AddMouseWheelEvent(0,-2);frame();auto spin=v.scroll.at({r.object,-101});
+        assert(spin.goal==2&&spin.offset>0&&spin.offset<spin.goal);
+        assert(v.scroll.at({r.object,-100}).goal==0);
+        io.AddMousePosEvent(hit.x,350+8+29+12);frame();io.AddMouseWheelEvent(0,-2);frame();
+        auto shift=v.scroll.at({r.object,-80});assert(shift.goal==7&&shift.offset>5&&shift.offset<7);
         // Same renderer under actual whole/Hybrid product UI, save/load and
         // a symbolic product, preserving discrete and continuous semantics.
         s.w=w;s.selectNode(r.object);s.layout=0;s.views[0]={MathDocument::Ribbons};

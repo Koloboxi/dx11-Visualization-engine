@@ -43,13 +43,13 @@
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Debug|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>true</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
   <PropertyGroup Condition="'$(Configuration)|$(Platform)'=='Release|x64'" Label="Configuration">
     <ConfigurationType>Application</ConfigurationType>
     <UseDebugLibraries>false</UseDebugLibraries>
-    <PlatformToolset>v143</PlatformToolset>
+    <PlatformToolset>v145</PlatformToolset>
     <WholeProgramOptimization>true</WholeProgramOptimization>
     <CharacterSet>Unicode</CharacterSet>
   </PropertyGroup>
@@ -385,7 +385,9 @@
     <ClInclude Include="source\loaders\STLLoader.h" />
   </ItemGroup>
   <ItemGroup>
-    <ClCompile Include="source\graphics\gui\gui.cpp"><AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="source\graphics\gui\gui.cpp">
+      <AdditionalOptions>/utf-8 /bigobj %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="source\graphics\solar\SolarPanel.cpp" />
     <ClCompile Include="source\external\astronomy\astronomy.c">
       <LanguageStandard_C>stdc17</LanguageStandard_C>
@@ -415,7 +417,9 @@
     <ClCompile Include="source\graphics\scene\primitives\primitiveConstructor.cpp" />
     <ClCompile Include="source\utils\adapterReader.cpp" />
     <ClCompile Include="source\graphics\camera\Camera.cpp" />
-    <ClCompile Include="source\graphics\graphics.cpp"><AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions></ClCompile>
+    <ClCompile Include="source\graphics\graphics.cpp">
+      <AdditionalOptions>/utf-8 %(AdditionalOptions)</AdditionalOptions>
+    </ClCompile>
     <ClCompile Include="source\graphics\imgui\imgui.cpp" />
     <ClCompile Include="source\graphics\imgui\imgui_draw.cpp" />
     <ClCompile Include="source\graphics\imgui\imgui_impl_dx11.cpp" />

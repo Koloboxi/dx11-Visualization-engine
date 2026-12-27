@@ -114,6 +114,7 @@ class StudyAtlas {
             for(S s;getline(seq,s,'~');)c.steps.push_back(s);
             if(!c.steps.empty() && !c.id.empty())cards.push_back(c);
         }
+        loadSupplement("PresentationSupplement.tsv");
         loadSupplement("FoundationSupplement.tsv");
         loadSupplement("TensorSupplement.tsv");
         for(auto file:{"Group12Supplement.tsv","Group34Supplement.tsv","Group56Supplement.tsv"})loadSupplement(file);
@@ -133,7 +134,7 @@ class StudyAtlas {
             dictionary.push_back(std::move(entry));
         }
         };
-        for(auto file:{"Definitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv","Group12Definitions.tsv","Group34Definitions.tsv","Group56Definitions.tsv"})loadDefinitions(file);
+        for(auto file:{"Definitions.tsv","PresentationDefinitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv","Group12Definitions.tsv","Group34Definitions.tsv","Group56Definitions.tsv"})loadDefinitions(file);
         std::ifstream presets(MathNotation::data()/"Scenes.tsv");
         for(S row;getline(presets,row);){
             if(row.ends_with('\r'))row.pop_back();

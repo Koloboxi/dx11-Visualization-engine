@@ -124,9 +124,11 @@ inline Report object(const Workspace& w,int id){
             valid=g.constructionKind==FiniteDiagram::Graph?FiniteDiagram::validGraph(w,id):
                 g.constructionKind>=FiniteDiagram::Limit?FiniteDiagram::validDiagramConstruction(w,id):Categorical::validConstruction(w,id);
         }catch(const std::exception&){add(r,constructionName(g.constructionKind),Status::Unknown,"Construction validation could not finish within supported bounds.");return r;}
+        bool families=g.rank<0&&g.constructionCategory==int(Morph::Module)&&g.constructionKind<=2;
         add(r,constructionName(g.constructionKind),
-            !valid?Status::Refuted:g.constructionExact?Status::Exact:Status::Assumed,
+            !valid?Status::Refuted:g.constructionExact?Status::Exact:families?Status::Derived:Status::Assumed,
             !valid?"Construction or canonical leg data no longer matches the definition.":
+                families?"Verified the basis families and the coordinate rule of every canonical map.":
                 g.constructionExact?"Reconstructed the finite object and verified its canonical legs against the defining data.":"Symbolic construction recorded; existence/commutation is not computationally verified.");
     }
     if(g.abstract()){
@@ -409,8 +411,8 @@ inline Report arrow(const Workspace& w,int id,int flags=0){
     if(f.universalKind){
         try{
             bool valid=f.universalKind>=FiniteDiagram::LimitMediator?FiniteDiagram::validMediator(w,id):Categorical::validMediator(w,id);
-            add(r,"Unique mediator",!valid?Status::Refuted:finiteImage(a,b,f)?Status::Exact:Status::Assumed,
-                !valid?"Recorded mediator no longer matches its defining maps.":finiteImage(a,b,f)?"Rebuilt the finite factor map from its defining legs; agrees with the current table.":"Recorded symbolic universal rule; not a verified finite mediator.");
+            add(r,"Unique mediator",!valid?Status::Refuted:finiteImage(a,b,f)?Status::Exact:!f.basisRule.empty()?Status::Derived:Status::Assumed,
+                !valid?"Recorded mediator no longer matches its defining maps.":!f.basisRule.empty()?"Reconstructed the rule from the component maps.":finiteImage(a,b,f)?"Rebuilt the finite factor map from its defining legs; agrees with the current table.":"Recorded symbolic universal rule; not a verified finite mediator.");
         }catch(const std::exception&){add(r,"Unique mediator",Status::Unknown,"Unable to complete validation.");}
     }
     if(finiteImage(a,b,f)){
@@ -448,6 +450,9 @@ inline Report arrow(const Workspace& w,int id,int flags=0){
         }else add(r,"Categorical properties",Status::Unknown,"The map is not validated as a morphism of the declared category.");
     }else if(!a.abstract()&&!b.abstract()&&(!f.image.empty()||f.emptyMap)){
         add(r,"Total function",Status::Refuted,"The image table has missing or out-of-range entries.");
+    }else if(!f.basisRule.empty()&&validBasisRule(a,b,f.basisRule)){
+        add(r,"Preserves declared structure",Status::Derived,"Each basis vector has a finitely supported image. Extending by linearity defines the map on every finite sum.");
+        add(r,"Generator rule",Status::Exact,std::to_string(f.basisRule.size())+" terms with integer coefficients.");
     }else if(f.from==f.to&&f.path.empty()&&f.formula.source.empty()&&f.polynomial.empty()&&f.coordinateFormulas.empty()&&f.columns.empty()&&!f.first){
         add(r,"Identity",Status::Derived,"The workspace stores the identity on this object.");
         for(auto name:{"Monomorphism","Epimorphism","Isomorphism"})add(r,name,Status::Derived,"Identity morphisms have this property in every category.");

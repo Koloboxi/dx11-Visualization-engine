@@ -16,8 +16,9 @@ struct Renderer {
         F4(V v,double a):x(float(v.x)),y(float(v.y)),z(float(v.z)),w(float(a)) {}
     };
     struct Draw {
-        F4 right,up,front,center,light,color,zenith;
+        F4 right,up,front,center,light,color,zenith,projection;
     };
+    Projection projection;
     std::vector<Draw> batch;
     D3D11_RECT rect{};
     ComPtr<ID3D11DeviceContext> ctx;
@@ -70,19 +71,27 @@ struct Renderer {
         check(device->CreateSamplerState(&sd,&sampler));
     }
 
-    void queue(const Camera::Frame& cam,const Body& b,int index,double cx,double cy,double f) {
+    void queue(const Camera::Frame& cam,const Body& b,int index,double cx,double cy,double f,double extent=0) {
         V e=b.pole.cross(b.prime).unit();
         auto local=[&](V v){ return V{v.dot(b.prime),v.dot(e),v.dot(b.pole)}; };
-        V p=local(b.pos-cam.eye)*(1/b.radius);
+        V relative=b.pos-cam.eye;
+        // Move the parallel ray origin close to the object in double precision.
+        // Otherwise subtracting astronomical distances obscures small moons.
+        if(projection.parallel==1){
+            double gap=std::max(4*b.radius,2*extent);
+            relative=relative-cam.forward*std::max(0.,relative.dot(cam.forward)-gap);
+        }
+        V p=local(relative)*(1/b.radius);
         double k=b.radius/b.polar;
         double c=p.x*p.x+p.y*p.y+p.z*p.z*k*k-1;
         V zenith=V{-p.x,-p.y,-p.z*k*k}.unit();
-        double atmosphere=index==Earth?1-smooth(c*R/160):0;
+        double atmosphere=index==Earth&&projection.parallel==0?1-smooth(c*R/160):0;
         batch.push_back({{local(cam.right),cx},{local(cam.up),cy},{local(cam.forward),f},
-                         {p,k},{local(b.pos.unit()*(-1)),double(index)},{b.color,std::max(0.,c)},{zenith,atmosphere}});
+                         {p,k},{local(b.pos.unit()*(-1)),double(index)},{b.color,std::max(0.,c)},{zenith,atmosphere},
+                         {V{projection.parallel,projection.parallel*projection.range/b.radius,0},0}});
     }
     void plane(const Camera::Frame& cam,const Body& earth,V normal,V axis,double half,double cx,double cy,double f,int index) {
-        queue(cam,earth,index,cx,cy,f);
+        queue(cam,earth,index,cx,cy,f,half);
         auto local=[&](V v){return V{v.dot(earth.prime),v.dot(earth.pole.cross(earth.prime)),v.dot(earth.pole)};};
         batch.back().light={local(normal),double(index)};
         batch.back().zenith={local(axis),half/earth.radius};

@@ -106,6 +106,25 @@ inline Group cartesian(const Workspace& w,const Map& factors,Morph cat,int total
     }
     return out;
 }
+inline int countableBlocks(const Workspace& w,const Map& factors){
+    int total=0;
+    for(int id:factors){
+        auto& g=w.objects.at(id);
+        if(g.rank>=0||!basisEndpoints(g,g))return 0;
+        total+=g.basisBlocks;
+        if(total>256)return 0;
+    }
+    return total;
+}
+inline BasisRule basisLeg(const Workspace& w,const Group& p,size_t j){
+    int offset=0;
+    for(size_t k=0;k<j;k++)offset+=w.objects.at(p.constructionFactors[k]).basisBlocks;
+    BasisRule rule;
+    for(int i=1;i<=w.objects.at(p.constructionFactors[j]).basisBlocks;i++){
+        rule.push_back(p.constructionKind==Product?BasisTerm{i+offset,i}:BasisTerm{i,i+offset});
+    }
+    return rule;
+}
 inline std::vector<Map> coordinateLeg(const Workspace& w,const Group& result,size_t index){
     int offset=0;for(size_t j=0;j<index;j++)offset+=w.objects.at(result.constructionFactors[j]).rank;
     auto& factor=w.objects.at(result.constructionFactors[index]);std::vector<Map> columns;
@@ -145,6 +164,8 @@ inline Result construct(Workspace& w,Map factors,int construction,std::vector<S>
             if(all([](auto& g){return g.abstract()&&g.rank>0&&g.integerStep==1&&!g.freeWord;})){
                 int rank=0;for(int k:factors)rank+=w.objects.at(k).rank;
                 if(rank<=26){out.rank=rank;coordinate=true;}
+            }else if(int blocks=countableBlocks(w,factors)){
+                out.rank=-1;out.basisBlocks=blocks;coordinate=true;
             }
         }
     }
@@ -158,7 +179,7 @@ inline Result construct(Workspace& w,Map factors,int construction,std::vector<S>
         if(name.empty())name=w.objects.at(factors[i]).type();
         out.tex+="("+name+")";
     }
-    if(coordinate&&cop&&!out.base.empty())out.tex="\\mathbb{"+out.base+"}^{\\oplus "+std::to_string(out.rank)+"}";
+    if(coordinate&&out.rank>0&&cop&&!out.base.empty())out.tex="\\mathbb{"+out.base+"}^{\\oplus "+std::to_string(out.rank)+"}";
     out.alias=S(cop?*cat==Morph::Group?"Free product":*cat==Morph::Module?"Direct sum":"Coproduct":"Product")+
         " in "+categoryName(*cat)+(exact?" (finite)":coordinate?" (coordinate rule)":" (symbolic)");
     out.constructionKind=construction;out.constructionCategory=int(*cat);out.constructionFactors=factors;out.constructionExact=exact;
@@ -171,6 +192,7 @@ inline Result construct(Workspace& w,Map factors,int construction,std::vector<S>
         for(size_t i=0;i<factors.size();i++){
             int a=cop?factors[i]:node,b=cop?node:factors[i],key;
             if(exact)key=w.link(a,b,finiteLeg(w,result,i),false,*cat);
+            else if(coordinate&&result.rank<0)key=w.byBasis(a,b,*cat,basisLeg(w,result,i));
             else if(coordinate)key=w.byRule(a,b,*cat,coordinateLeg(w,result,i));
             else key=w.byRule(a,b,*cat,{}, {cop?"x\\mapsto i_{"+std::to_string(i+1)+"}(x)":"(x_j)\\mapsto x_{"+std::to_string(i+1)+"}"});
             w.arrows.at(key).relation=!cop?Relation::Projection:*cat==Morph::Ring?Relation::Map:Relation::Inclusion;
@@ -208,6 +230,9 @@ inline bool validConstruction(const Workspace& w,int id){
         if(f.type!=*cat||f.from!=(cop?p.constructionFactors[j]:id)||f.to!=(cop?id:p.constructionFactors[j]))return false;
         if(p.constructionExact&&f.image!=finiteLeg(w,p,j))return false;
         if(!p.constructionExact&&!f.image.empty())return false;
+        if(p.rank<0&&*cat==Morph::Module){
+            if(p.basisBlocks!=countableBlocks(w,p.constructionFactors)||f.basisRule!=basisLeg(w,p,j))return false;
+        }
         if(!p.constructionExact&&p.rank>0&&*cat==Morph::Module){
             if(w.objects.at(p.constructionFactors[j]).rank<=0||f.columns!=coordinateLeg(w,p,j))return false;
         }
@@ -304,10 +329,30 @@ inline std::vector<Mediation> mediations(const Workspace& w,const Map& selected)
         if(auto m=factorization(w,selected[i],selected[1-i],kind))out.push_back(*m);
     return out;
 }
+inline BasisRule mediatorBasis(const Workspace& w,const Mediation& m){
+    if(m.category!=Morph::Module||m.kind>2||w.objects.at(m.object).rank>=0)return {};
+    int offset=0;
+    BasisRule rule;
+    for(int k:m.legs){
+        auto& f=w.arrows.at(k);
+        auto terms=f.basisRule;
+        if(f.path.empty()&&f.from==f.to){
+            for(int j=1;j<=w.objects.at(f.from).families();++j)terms.push_back({j,j});
+        }
+        if(terms.empty())return {};
+        for(auto t:terms){
+            (m.kind==Product?t.target:t.source)+=offset;
+            rule.push_back(t);
+        }
+        offset+=w.objects.at(m.kind==Product?f.to:f.from).families();
+    }
+    return validBasisRule(w.objects.at(m.from),w.objects.at(m.to),rule)?rule:BasisRule{};
+}
 inline int addMediator(Workspace& w,const Mediation& m){
     for(auto& [id,f]:w.arrows)if(f.universalKind==m.kind&&f.universalObject==m.object&&f.universalLegs==m.legs)return id;
     int key;
     if(m.exact())key=w.link(m.from,m.to,m.image,false,m.category);
+    else if(auto rule=mediatorBasis(w,m);!rule.empty())key=w.byBasis(m.from,m.to,m.category,std::move(rule));
     else{
         std::vector<S> rules;
         for(size_t i=0;i<m.legs.size();i++)rules.push_back((m.kind==Product?"\\pi_{"+std::to_string(i+1)+"}\\circ u":"u\\circ i_{"+std::to_string(i+1)+"}")+"=f_{"+std::to_string(m.legs[i])+"}");
@@ -322,6 +367,6 @@ inline bool validMediator(const Workspace& w,int id){
     if(f.universalKind<=2)m=universal(w,f.universalObject,f.universalLegs);
     else if(f.universalLegs.size()==2)m=factorization(w,f.universalLegs[0],f.universalLegs[1],f.universalKind);
     return m&&m->kind==f.universalKind&&m->object==f.universalObject&&m->from==f.from&&m->to==f.to&&
-        m->category==f.type&&m->image==f.image&&m->legs==f.universalLegs;
+        m->category==f.type&&m->image==f.image&&m->legs==f.universalLegs&&(f.basisRule.empty()||mediatorBasis(w,*m)==f.basisRule);
 }
 }

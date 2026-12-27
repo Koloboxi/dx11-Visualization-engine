@@ -18,6 +18,9 @@ Open **Solar system** for the current UTC instant. **Set UTC** accepts a date
 and pauses the simulation. The speed selector runs forward or backward.
 **Now** returns to the computer clock. Each tab has its own time and camera.
 
+- **Orthographic** switches from the default perspective to parallel projection
+  while preserving scale at the focus plane. Surface flights transition to
+  perspective and restore the selected projection on return.
 - **System** looks from ecliptic north toward the Sun. The heliocentric
   J2000 ecliptic frame has +X toward the vernal equinox (screen right)
   and +Z north. Use right drag to rotate, middle drag to pan and the wheel to zoom around the cursor. The scale bar applies
@@ -437,14 +440,35 @@ The original Lean catalogue and prior formula masks are preserved. Run
 generate just the new Chapter IV masks. The new proof panels state when
 Lean has not been formalized.
 
-For explicit finite Cartesian products, enable **Stack products** in the
-Map Ribbons view to display ordered factor rows sharing the same tuple
-columns instead of flattened tuple labels. Wheel-scroll the synchronized
-window; selecting any factor cell selects the complete tuple. Canonical
-projections follow the corresponding factor rows. The view option is
-independent per ribbon view, is saved in scene JSON, and the original flat
-mode remains the default. Abstract products with explicit factors show
-schematic factor rows, not invented finite witnesses.
+Map Ribbons stacks the factors of explicit products automatically. Each
+column in a finite product is one tuple. Scroll a row to rotate that factor,
+or scroll the footer to move the column window. Click a column to trace its
+projections. Alt+click pins the complete tuple. Abstract products with known
+factors show their coordinate rows or schematic strips. Moving objects in
+Diagram preserves their size in Whole diagram.
+
+### Map families and group presentations
+
+- Right-click one or two selected objects and choose **Create Hom object**.
+  The menu lists compatible categories and both directions for a pair.
+  For one object it also includes End and Aut, plus Inn and Out for groups.
+  **Create arrow from member** instantiates a listed function. Out consists
+  of cosets, so its elements do not select individual automorphisms.
+  Enumeration is bounded. Larger families remain symbolic.
+- Select a free group and a function on its basis, then right-click either
+  and choose **Extend ... from generators**. Selecting the basis inclusion
+  and the function works too. The new arrow evaluates words by substitution.
+- **Groups → Group presentation** creates a free group and a quotient.
+  **Quotient by relations** starts with an existing free group. For example,
+  enter two generators and `a^3, b^2, bab=a^-1` to obtain the six-element
+  dihedral group. Uppercase letters also denote inverses. The editor tests
+  every relator against the generator images in a finite target.
+  Bounded coset enumeration materializes completed tables of order at
+  most 128. Otherwise the presentation retains its relations and the order
+  stays unknown.
+- Atlas II.5.5 and II.7.5–7.7 cover restriction to the basis, presentations,
+  descent through the quotient, and the dihedral example. Rebuild the new
+  masks with `python Data/Math/typeset.py --presentations-only`.
 
 ### Workspace interface
 

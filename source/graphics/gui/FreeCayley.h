@@ -157,6 +157,39 @@ template<class Canvas> struct Region {
     bool hit(float a,float b,float w,float h)const{return hover&&std::abs(mouse.x-a)<w&&std::abs(mouse.y-b)<h;}
     void formula(float a,float b,const std::string& s,C col,float size){parent.formula(x+a,y+b,s,col,size);}
 };
+// Arrowheads sit on both boundaries of a ribbon, with tips at the port.
+inline void chevrons(ImDrawList* dl,P tip,float half,float direction,C col){
+    if(half<.85f)return;
+    float arm=std::clamp(half*.56f,1.35f,4.4f);
+    for(float side:{-1.f,1.f}){
+        P end{tip.x+side*half,tip.y};
+        for(float sign:{-1.f,1.f})dl->AddLine(end,{end.x+sign*arm,end.y-direction*arm*1.35f},alpha(col,255),1.25f);
+    }
+}
+// Consecutive charts use the same breadth-first reduced-word tree. When
+// the last chart has fewer axes, collapse missing letters onto its parent.
+inline void bridges(auto& c,const Chart& left,const Chart& right){
+    if(!left.tree||!right.tree)return;
+    auto& a=*left.tree;auto& b=*right.tree;
+    bool reverse=b.size()>a.size();
+    auto& large=reverse?right:left;auto& smallChart=reverse?left:right;
+    auto& t=*large.tree;auto& u=*smallChart.tree;
+    std::vector<std::array<int,6>> child(u.size());
+    auto slot=[](int k){return 2*(std::abs(k)-1)+(k<0);};
+    for(size_t j=1;j<u.size();++j)child[u[j].parent][slot(u[j].letter)]=int(j);
+    std::vector<int> peer(t.size());
+    constexpr int opacity[]={85,108,38,12,4,2};
+    for(size_t j=0;j<t.size();++j){
+        auto& v=t[j];
+        if(j){
+            int p=peer[v.parent],next=child[p][slot(v.letter)];
+            peer[j]=next?next:p;
+        }
+        auto p=large.points[j],q=smallChart.points[peer[j]];
+        int strength=int(std::ceil(opacity[std::min(v.depth,5)]*left.opacity*right.opacity));
+        c.dl->AddLine(c.at(p.x,p.y),c.at(q.x,q.y),alpha(IM_COL32(114,164,218,255),strength),v.depth<2?1.12f:.55f);
+    }
+}
 inline void ribbon(auto& c,P a,P b,float half,C col){
     auto old=c.dl->Flags;
     c.dl->Flags&=~ImDrawListFlags_AntiAliasedFill;
@@ -169,6 +202,7 @@ inline void ribbon(auto& c,P a,P b,float half,C col){
         left=l;right=r;
     }
     c.dl->Flags=old;
+    chevrons(c.dl,c.at(b.x,b.y),half*c.z,b.y>a.y?1.f:-1.f,col);
 }
 inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
                  float top,float bottom,const std::vector<P>& strip={},float half=0,
@@ -195,8 +229,8 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
     // at the same endpoint and the positive basis ports follow their vertices.
     const float sn=-sinf(view.yaw),cs=-cosf(view.yaw),st=sinf(view.tilt),ct=cosf(view.tilt);
     Word prefix;
-    P anchor{};
     auto& chosen=view.prefixes[id];
+    Chart previous;
     for(int block=0;block<count;block++){
         int localBase=block*3,base=options.firstGenerator+localBase,dim=std::min(3,rank-localBase);
         const auto& tree=(options.depth<=3?shortTrees:options.depth==4?mediumTrees:trees)[dim-1];
@@ -220,6 +254,11 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
                 if(dist<best){best=dist;hover=i;}
             }
         }
+        if(block||count>1){
+            Chart current{base,dim,{},&tree,points};
+            if(block)bridges(c,previous,current);
+            previous=std::move(current);
+        }
         if(preview){
             preview->charts.push_back({base,dim,prefix,&tree,points});
             if(block==0)preview->anchors.push_back({{},points[0],"1",false});
@@ -230,26 +269,11 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
             }
             if(hover>=0){Word word=prefix;auto local=wordAt(tree,hover,base);word.insert(word.end(),local.begin(),local.end());preview->hover=Anchor{word,points[hover],displayWord(word,options),false};}
         }
-        if(hover>=0){
-            ImGui::SetMouseCursor(ImGuiMouseCursor_Hand);
-            if(ImGui::IsMouseClicked(0)){
-                chosen[block]=wordAt(tree,hover,base);
-                for(int j=block+1;j<count;j++)chosen[j].clear();
-            }
-        }
-        if(block){
-            if(!prefix.empty()){
-                for(int i=0;i<42;i+=2){
-                    auto at=[&](float t){return c.at(anchor.x+t*(center-anchor.x),anchor.y+t*(mid-anchor.y));};
-                    c.dl->AddLine(at(i/42.f),at((i+1)/42.f),alpha(ink,145),1.2f);
-                }
-            }
-            float x=center-w*.5f;
-            c.dl->AddLine(c.at(x,top+24),c.at(x,bottom-24),IM_COL32(113,144,192,50));
-        }
+        chosen[block].clear();
         for(int k=0;k<dim;k++){
             P source=points[2*k+1];
             if(localBase+k<int(strip.size()))ribbon(c,source,strip[localBase+k],half,alpha(colors[k],64));
+            if(!strip.empty())continue;
             float labelStep=std::min(38.f,w/std::max(1,dim));
             float x=center+(k-(dim-1)*.5f)*labelStep;
             c.dl->AddLine(c.at(x-9,top+8),c.at(x-2,top+8),colors[k],1.7f);
@@ -268,7 +292,6 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
             for(int i=focus+1;i<int(tree.size());i++)if(tree[i].parent==focus&&
                 tree[i].letter==(letter>0?letter-base:letter+base)){focus=i;break;}
         }
-        anchor=points[focus];
         std::vector<int> states;
         std::vector<bool> direct;
         if(images){
@@ -317,7 +340,7 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         auto local=wordAt(tree,path,base);
         display.insert(display.end(),local.begin(),local.end());
         auto label=displayWord(display,options);
-        c.formula(center,bottom-(options.compact?7.f:10.f),label,ink,std::clamp((w-10)/std::max(1.f,float(label.size())*.55f),options.compact?7.f:10.f,options.compact?14.f:18.f));
+        if(strip.empty()||hover>=0)c.formula(center,bottom-(options.compact?7.f:10.f),label,ink,std::clamp((w-10)/std::max(1.f,float(label.size())*.55f),options.compact?7.f:10.f,options.compact?14.f:18.f));
         auto selectedWord=wordAt(tree,focus,base);prefix.insert(prefix.end(),selectedWord.begin(),selectedWord.end());
     }
     if(options.continuation){
@@ -373,7 +396,7 @@ inline std::pair<float,float> railBounds(int total){
 }
 inline RailWindow railWindow(const RailSpec& spec,float offset,float width){
     auto [lo,hi]=railBounds(spec.total);
-    RailWindow out;out.offset=std::clamp(offset,lo,hi);out.pitch=std::max(3.f,std::min(62.f,width/14.f));
+    RailWindow out;out.offset=std::clamp(offset,lo,hi);out.pitch=std::max(3.f,std::min(62.f,width/(spec.total>0?std::min(14.f,spec.total+.65f):14.f)));
     int first=std::max(0,int(std::floor(out.offset-6.7f))),last=int(std::ceil(out.offset+6.7f));
     if(spec.total>=0)last=std::min(last,spec.total-1);
     for(int i=first;i<=last;i++){
@@ -448,7 +471,7 @@ inline void fadeVertices(ImDrawList* dl,int start,float opacity){
 }
 inline void rollingDraw(auto& region,auto& view,const Algebra::Workspace& w,int groupId,int chartId,
                         const RailSpec& spec,const RailWindow& rail,float top,float bottom,float railY,
-                        Preview& preview,const std::vector<std::optional<Word>>* images=nullptr){
+                        Preview& preview,const std::vector<std::optional<Word>>* images=nullptr,float portHalf=12.f){
     preview=Preview{};
     auto& g=w.objects.at(groupId);
     for(auto block:rail.blocks){
@@ -469,6 +492,7 @@ inline void rollingDraw(auto& region,auto& view,const Algebra::Workspace& w,int 
         // Unlike a prefix-rebased chart, its ports always represent literal
         // basis generators even after selecting a reduced word.
         chart.hover=chart.hover&&block.body>.22f;
+        for(auto& p:ports)p.y-=portHalf+1;
         draw(chart,local,g,0,top,bottom,ports,std::min(8.f,rail.pitch*.28f),images,&one,opt);
         selected=local.prefixes[0][0];fadeVertices(region.dl,start,block.body);
         one.translate(block.x,0);
@@ -482,6 +506,10 @@ inline void rollingDraw(auto& region,auto& view,const Algebra::Workspace& w,int 
             if(spec.total<0)region.formula(mid.x,mid.y,"\\cdots",alpha(ink,int(255*block.outline)),std::clamp(width*.22f,12.f,32.f));
         }
         if(block.body>.05f){
+            if(!preview.charts.empty()&&!one.charts.empty()){
+                one.charts.front().opacity=block.body;
+                bridges(region,preview.charts.back(),one.charts.front());
+            }
             for(auto& c:one.charts){c.opacity=block.body;preview.charts.push_back(std::move(c));}
             if(one.hover){one.hover->opacity=block.body;preview.hover=std::move(one.hover);}
             for(auto& a:one.anchors)if(!a.generator){a.opacity=block.body;preview.anchors.push_back(std::move(a));}

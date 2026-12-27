@@ -4,6 +4,19 @@
 #include <cstdio>
 using namespace Solar;
 int main() {
+    for(double blend:{0.,.25,.5,.75,1.}){
+        Projection projection{blend,100};
+        assert(projection.divisor(100)==100);
+        V slope{.2,-.4,0};
+        for(double depth:{1.,50.,500.}){
+            V point=Z*depth+slope*projection.divisor(depth);
+            V start=projection.rayStart(point,Z);
+            V ray=Z+slope*(1-blend);
+            assert((start+ray*depth-point).norm()<1e-10);
+            if(blend==1)assert(projection.divisor(depth)==100&&ray.z==1&&ray.x==0);
+            if(blend==0)assert(projection.divisor(depth)==depth&&start.norm()==0);
+        }
+    }
     for(float scale:{.01f,1.f,1e6f})for(float dx:{-8.f,8.f}) for(float dy:{-8.f,8.f}){
         Camera camera;
         camera.SetProjectionValues(1120,680,0,0);

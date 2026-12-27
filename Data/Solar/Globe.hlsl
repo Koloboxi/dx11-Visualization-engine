@@ -3,10 +3,11 @@ cbuffer Globe : register(b0) {
     float4 rayRight;  // w = optical center x
     float4 rayUp;     // w = optical center y
     float4 rayFront;  // w = focal length in pixels
-    float4 center;    // w = equatorial/polar radius
+    float4 bodyCenter; // w = equatorial/polar radius
     float4 lightDir;  // w = body index
     float4 albedo;    // w = squared ellipsoid distance minus one
     float4 zenith;    // w = atmospheric opacity at the camera
+    float4 projection; // x = parallel fraction, y = origin offset in radii per focal length
 };
 Texture2D earthMap : register(t0);
 SamplerState wrapMap : register(s0);
@@ -16,17 +17,20 @@ float4 VS(uint id : SV_VertexID) : SV_Position {
 }
 
 float4 PS(float4 screen : SV_Position) : SV_Target {
-    float3 ray=normalize(rayFront.xyz*rayFront.w + rayRight.xyz*(screen.x-rayRight.w)
-                         + rayUp.xyz*(rayUp.w-screen.y));
+    float3 pixel=(rayRight.xyz*(screen.x-rayRight.w)+rayUp.xyz*(rayUp.w-screen.y))/rayFront.w;
+    float3 ray=normalize(rayFront.xyz+(1-projection.x)*pixel);
+    float4 center=bodyCenter;
+    center.xyz-=projection.y*pixel;
     float3 stretch=float3(1,1,center.w);
     float3 d=normalize(ray*stretch);
     float3 p=center.xyz*stretch;
     float proj=dot(p,d);
     float3 impact=cross(p,d);
-    float disc=albedo.w<1 ? proj*proj-albedo.w : 1-dot(impact,impact);
+    float distanceTerm=projection.x==0 ? albedo.w : dot(p,p)-1;
+    float disc=distanceTerm<1 ? proj*proj-distanceTerm : 1-dot(impact,impact);
     float t=1e20;
     if (disc>=0 && proj>0)
-        t=albedo.w/(proj+sqrt(disc));
+        t=distanceTerm/(proj+sqrt(disc));
     float3 L=lightDir.xyz;
     int body=(int)lightDir.w;
 

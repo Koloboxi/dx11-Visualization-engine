@@ -22,9 +22,17 @@ struct Screen {
     Camera::Frame cam;
     double cx,cy,f;
     float w,h,top;
+    Projection projection;
+    V rayEye(V point) const {
+        return cam.eye+projection.rayStart(point-cam.eye,cam.forward);
+    }
+    double scaleDistance(V point) const {
+        return projection.divisor((cam.eye-point).norm());
+    }
     bool project(V v,ImVec2& p,float margin=0) const {
         double z=cam.forward.dot(v);
         if(z<=1e-12) return false;
+        z=projection.divisor(z);
         p={float(cx+f*cam.right.dot(v)/z),float(cy-f*cam.up.dot(v)/z)};
         return p.x>=-margin && p.y>=top-margin && p.x<w+margin && p.y<h+margin;
     }
@@ -36,13 +44,16 @@ struct Screen {
         if(da<nearZ) a=a+(b-a)*((nearZ-da)/(db-da));
         if(db<nearZ) b=b+(a-b)*((nearZ-db)/(da-db));
         // Clip in the camera frustum before projecting very long segments.
-        for(auto n:{cam.forward*cx+cam.right*f,cam.forward*cx-cam.right*f,
-                    cam.forward*(cy-top)+cam.up*f,cam.forward*(cy-top)-cam.up*f}) {
-            double u=n.dot(a),v=n.dot(b);
-            if(u<0 && v<0) return;
+        auto clip=[&](V axis,double half){
+            auto margin=[&](V p){return half*projection.divisor(cam.forward.dot(p))+f*axis.dot(p);};
+            double u=margin(a),v=margin(b);
+            if(u<0 && v<0) return false;
             if(u<0) a=a+(b-a)*(u/(u-v));
             if(v<0) b=b+(a-b)*(v/(v-u));
-        }
+            return true;
+        };
+        if(!clip(cam.right,cx)||!clip(cam.right*(-1),cx)||
+           !clip(cam.up,cy-top)||!clip(cam.up*(-1),cy-top))return;
         ImVec2 p,q;
         if(project(a,p,2)&&project(b,q,2)) dl->AddLine(p,q,col,thick);
     }
@@ -77,7 +88,7 @@ class SolarPanel final : public Panel {
     bool markers=true, minor=false,planetPaths=true,bodyAxis=false;
     Camera camera;
     Camera::Frame departure{};
-    bool ground=false,trackSite=false,enlarge=false,showAngle=false;
+    bool ground=false,trackSite=false,enlarge=false,showAngle=false,orthographic=false;
     double exaggeration=0;
     double moonScale() const { return 1+54*exaggeration; }
     double range=71*AU,progress=0,roll=0,fitRange=0;
@@ -94,7 +105,7 @@ class SolarPanel final : public Panel {
     double cachedYear=1e9;
     std::array<std::vector<V>,9> orbits;
     float top=0;
-    bool compact=false;
+    bool compact=false,wrapOptions=false;
     char search[48]{};
     double overview=71*AU;
     int hovered=-1;
@@ -170,7 +181,9 @@ class SolarPanel final : public Panel {
         };
         draw(X,red,"X"); draw(Y,green,"Y"); draw(Z,cyan,"Z");
     }
-    void stars(const Screen& s) {
+    void stars(Screen s) {
+        // Catalogue entries are sky directions rather than world positions.
+        s.projection={};
         for(auto& star:sys->stars) {
             ImVec2 p;
             if(!s.project(star.dir,p)) continue;
@@ -216,7 +229,7 @@ class SolarPanel final : public Panel {
         Body earth=display(Earth);
         auto o=earth.pos;
         auto stroke=[&](V a,V b,ImU32 color) {
-            auto hidden=[&](V p){return obscured(s.cam.eye,p,earth);};
+            auto hidden=[&](V p){return obscured(s.rayEye(p),p,earth);};
             bool ha=hidden(a),hb=hidden(b);
             ImU32 dim=(color&~IM_COL32_A_MASK)|IM_COL32(0,0,0,75);
             if(ha==hb) {s.path(a,b,ha?dim:color,1.65f);return;}
@@ -229,7 +242,7 @@ class SolarPanel final : public Panel {
             s.path(left,b,hb?dim:color,1.65f);
         };
         {
-            V arm=earth.pole*std::max(1.6*earth.radius,(s.cam.eye-o).norm()*65/s.f);
+            V arm=earth.pole*std::max(1.6*earth.radius,s.scaleDistance(o)*65/s.f);
             stroke(o-arm,o,gold);stroke(o,o+arm,gold);
             ImVec2 p;
             if(s.project(o+arm-s.cam.eye,p)) s.label(p,gold,"Earth N");
@@ -247,7 +260,7 @@ class SolarPanel final : public Panel {
                 }
             }
         }
-        if(enlarge || (s.cam.eye-o).norm()<AU*.08) {
+        if(enlarge || s.scaleDistance(o)<AU*.08) {
             V last=sys->bodies[Moon].pos;
             for(int j=1;j<=192;++j) {
                 auto p=o+position(Astronomy_GeoMoon(Astronomy_TimeFromDays(t.ut+27.32166*j/192)))*moonScale();
@@ -273,13 +286,13 @@ class SolarPanel final : public Panel {
         auto earth=display(Earth);
         auto center=earth.pos+dial.center*(earth.radius/R);
         double radius=dial.radius*(earth.radius/R);
-        double px=radius*s.f/std::max(.00001,(center-s.cam.eye).norm());
+        double px=radius*s.f/std::max(.00001,s.scaleDistance(center));
         if(px<.6)return;
         auto at=[&](V u,double factor=1.){return center+u*(radius*factor);};
         auto behind=[&](V u){
             V n=u*radius+earth.pole*(dial.center.dot(earth.pole)*earth.radius/R*
                 std::pow(earth.radius/earth.polar,2));
-            return n.dot(s.cam.eye-at(u))<0;
+            return n.dot(s.rayEye(at(u))-at(u))<0;
         };
         auto mint=IM_COL32(92,250,195,245);
         V last=at(dial.radial[0]);
@@ -362,7 +375,7 @@ class SolarPanel final : public Panel {
             return;
         }
         auto pole=[&](const Body& b,ImU32 color,const char* label) {
-            double len=std::max(1.42*b.radius,(s.cam.eye-b.pos).norm()*55/s.f);
+            double len=std::max(1.42*b.radius,s.scaleDistance(b.pos)*55/s.f);
             s.path(b.pos-b.pole*len,b.pos+b.pole*len,color);
             s.arrow(b.pos,b.pos+b.pole*len,color,label);
         };
@@ -373,7 +386,7 @@ class SolarPanel final : public Panel {
             double pixels=65;
             ImVec2 origin;
             if(s.project(p-s.cam.eye,origin)) pixels=std::clamp(std::min({double(origin.y-s.top),double(s.h-origin.y),double(origin.x),double(s.w-origin.x)})-15.,14.,65.);
-            double scale=std::max(.001,(s.cam.eye-p).norm()*pixels/s.f);
+            double scale=std::max(.001,s.scaleDistance(p)*pixels/s.f);
             ImVec2 v;
             if(s.project(p-s.cam.eye,v)) {
                 s.arrow(p,p+place.east*scale,red,"X East");
@@ -386,7 +399,7 @@ class SolarPanel final : public Panel {
                 float y=v.y+size.y+17<s.h?v.y+12:v.y-size.y-12;
                 s.dl->AddRectFilled({x-4,y-2},{x+size.x+4,y+size.y+2},IM_COL32(22,10,46,222),4);
                 s.label({x,y},IM_COL32(224,195,255,255),time);
-                float radiusPx=float(display(Earth).radius*s.f/(s.cam.eye-p).norm());
+                float radiusPx=float(display(Earth).radius*s.f/s.scaleDistance(p));
                 marker(s,v,std::clamp(radiusPx*.12f,2.f,6.5f),IM_COL32(164,74,255,255),255);
             }
         }
@@ -400,7 +413,7 @@ class SolarPanel final : public Panel {
             auto b=display(i);
             V v=b.pos-s.cam.eye;
             double distance=v.norm(),z=v.dot(s.cam.forward);
-            float r=float(b.radius*s.f/std::max(.00001,z));
+            float r=float(b.radius*s.f/std::max(.00001,s.projection.divisor(z)));
             ImVec2 p{};
             bool visible=s.project(v,p,4);
             bool nearby=distance<b.radius*3;
@@ -408,11 +421,12 @@ class SolarPanel final : public Panel {
             if(i>=firstSatellite && i!=focus && !minor && b.radius==0) continue;
 
             if(i>=firstSatellite && i!=focus && r<.4f &&
-                (b.pos-bodies[b.parent].pos).norm()*s.f/distance<6) continue;
-            targets.push_back({i,distance,r,p,visible});
+                (b.pos-bodies[b.parent].pos).norm()*s.f/s.scaleDistance(b.pos)<6) continue;
+            targets.push_back({i,std::lerp(distance,z,s.projection.parallel),r,p,visible});
         }
         std::sort(targets.begin(),targets.end(),[](auto& a,auto& b){return a.depth>b.depth;});
         gpu.batch.clear();
+        gpu.projection=s.projection;
         gpu.rect={0,LONG(top),LONG(s.w),LONG(s.h)};
         for(auto& t:targets) {
             auto b=display(t.id);
@@ -420,7 +434,7 @@ class SolarPanel final : public Panel {
         }
         if(progress<1) {
             auto b=display(Earth);
-            double half=std::max(1.65*b.radius,(s.cam.eye-b.pos).norm()*.34);
+            double half=std::max(1.65*b.radius,s.scaleDistance(b.pos)*.34);
             gpu.plane(s.cam,b,Z,X,half,s.cx,s.cy,s.f,100);
             gpu.plane(s.cam,b,b.pole,Z.cross(b.pole).unit(),half,s.cx,s.cy,s.f,101);
         }
@@ -434,13 +448,14 @@ class SolarPanel final : public Panel {
             auto [i,dist,r,p,visible]=*it;
             auto& b=bodies[i];
             if(!visible || (i==Earth && progress==1)) continue;
-            V ray=(b.pos-s.cam.eye).unit();
+            V origin=s.rayEye(b.pos);
+            V ray=(b.pos-origin).unit();
             bool blocked=false;
             for(auto& closer:targets) {
                 if(progress==1 && closer.id==Earth) continue;
                 if(closer.depth>=dist || closer.r<.35f) continue;
                 auto other=display(closer.id);
-                V v=other.pos-s.cam.eye;
+                V v=other.pos-origin;
                 if(v.dot(ray)>0 && v.cross(ray).norm()<other.polar) {blocked=true; break;}
             }
             if(blocked) continue;
@@ -561,7 +576,10 @@ class SolarPanel final : public Panel {
             ImGui::TextDisabled("Moon markers without a radius are symbolic.");
             ImGui::EndPopup();
         }
-        if(ImGui::GetContentRegionAvail().x>0 && ImGui::GetWindowWidth()> (compact?820:1350))ImGui::SameLine();
+        if(!wrapOptions)ImGui::SameLine();
+        ImGui::Checkbox("Orthographic",&orthographic);
+        ImGui::SetItemTooltip("Parallel projection in space. The surface view uses perspective.");
+        ImGui::SameLine();
         if(ImGui::Checkbox("Enlarge",&enlarge)){
             if(!progress){
                 trackSite=false;focus=Sun;reset();
@@ -639,7 +657,7 @@ class SolarPanel final : public Panel {
                 double nearRadius=display(focus).radius;
                 double disc=nearRadius*nearRadius*ray.dot(ray)-center.cross(ray).dot(center.cross(ray));
                 double depth=(center.dot(ray)-sqrt(std::max(0.,disc)))/ray.dot(ray);
-                panDepth=disc>=0 && depth>0 ? depth/range : 1;
+                panDepth=!orthographic && disc>=0 && depth>0 ? depth/range : 1;
             }
             drag(camera,d.x,d.y,rotating,ImGui::IsMouseDragging(2),panDepth);
             if(io.MouseWheel) {
@@ -661,7 +679,9 @@ class SolarPanel final : public Panel {
             auto& b=sys->bodies;
             b[Moon].pos=b[Earth].pos+(b[Moon].pos-b[Earth].pos)*moonScale();
         }
-        Screen s{dl,cam,w*.5,(h+top)*.5,f,w,h,top};
+        // Transition to angular vision before reaching the observer.
+        Projection projection{orthographic?1-smooth(progress/.22):0,range};
+        Screen s{dl,cam,w*.5,(h+top)*.5,f,w,h,top,projection};
         stars(s);
         tracks();
         if(progress<1) tracksBehind(s);
@@ -709,7 +729,8 @@ public:
         float width=ImGui::GetIO().DisplaySize.x;
         const auto& style=ImGui::GetStyle();
         const float row=ImGui::GetFrameHeight()+style.ItemSpacing.y;
-        int lines=compact?(width>820?2:3):width>1350?1:2;
+        wrapOptions=width<=(compact?950:1470);
+        int lines=1+int(compact)+int(wrapOptions);
         top=inset+lines*row+2*style.WindowPadding.y;
         double now=ImGui::GetTime();
         constexpr double rates[]={0,1,60,3600,86400,2592000,-86400};

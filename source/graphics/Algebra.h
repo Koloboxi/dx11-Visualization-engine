@@ -57,6 +57,13 @@ struct Group {
     bool emptySet=false; // finite empty carrier, n=m=1 sentinel (no elements)
     int graphOf=0; // original arrow for a graph object
     int detachedConstruction=0; // historical result; no current universal certificate
+    int basisBlocks=1; // countable families, interleaved by index
+    bool fullDefinition=false;
+    int presentationRank=0;
+    std::vector<Map> relators;
+    Map presentedGenerators;
+    int homSource=0,homTarget=0,homCategory=0,homKind=0;
+    int families()const{return rank<0?basisBlocks:rank;}
     int ringOne()const{return ringUnit<0?1%n:ringUnit;}
     int ringMul(int u,int v)const{return ringProducts.empty()?u*v%n:ringProducts.at(u*size()+v);}
     void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionEdges.clear();constructionExact=false;graphOf=0;}
@@ -77,6 +84,7 @@ struct Group {
     bool lattice()const{return abstract() && rank!=0 && !freeWord && base=="Z";}
     bool strips()const{return abstract() && rank!=0 && !freeWord;}
     int scalar(int r,int x)const{
+        if(scalars<=0)throw std::invalid_argument("Finite scalar action is undefined");
         int a=action==2?r/scalars:r%scalars;
         return power(x,a);
     }
@@ -255,6 +263,57 @@ inline bool allowsCoordinates(const Group& g,const std::vector<double>& x){
 inline bool coordinateFormulaEndpoints(const Group& g,const Group& h){
     return coordinateCarrier(g)&&coordinateCarrier(h)&&h.base=="R"&&(g.rank>1||h.rank>1);
 }
+// One summand of e_(source,i) -> coefficient * e_(target,stride*(i-1)+1+shift).
+// Family and basis indices are one-based. only=0 applies to the whole family.
+// Nonpositive output indices are discarded (left shift).
+struct BasisTerm {
+    int source=1,target=1,coefficient=1,stride=1,shift=0,only=0;
+    bool operator==(const BasisTerm&)const=default;
+};
+using BasisRule=std::vector<BasisTerm>;
+inline bool basisEndpoints(const Group& a,const Group& b){
+    return a.strips()&&b.strips()&&(a.rank<0||b.rank<0)&&a.base==b.base&&
+        a.integerStep==1&&b.integerStep==1&&!a.set()&&!b.set()&&
+        (a.base=="Z"||a.base=="Q"||a.base=="R"||a.base=="C");
+}
+inline bool validBasisRule(const Group& a,const Group& b,const BasisRule& rule){
+    return basisEndpoints(a,b)&&!rule.empty()&&rule.size()<=256&&
+        std::all_of(rule.begin(),rule.end(),[&](const BasisTerm& t){
+            return t.source>=1&&t.source<=a.families()&&t.target>=1&&t.target<=b.families()&&
+                t.coefficient>=-1000000&&t.coefficient<=1000000&&t.stride>=0&&t.stride<=1000000&&
+                t.shift>=-1000000&&t.shift<=1000000&&t.only>=0&&t.only<=1000000&&
+                (a.rank<0||!t.only)&&(b.rank<0||(!t.shift&&t.stride==1));
+        });
+}
+// Finite modules use dense coordinates. Countable ones use a finite list
+// of (coefficient, zero-based row) pairs, as in the rolling ribbon strips.
+inline std::optional<Map> applyBasis(const Group& a,const Group& b,const BasisRule& rule,const Map& x){
+    if(!validBasisRule(a,b,rule)||(a.rank<0?x.size()%2!=0:x.size()!=size_t(a.rank)))return {};
+    std::map<int,int> sum;
+    for(size_t j=0;j<x.size();j+=a.rank<0?2:1){
+        int row=a.rank<0?x[j+1]:int(j);
+        if(row<0)return {};
+        if(!x[j])continue;
+        int family=row%a.families()+1,index=row/a.families();
+        for(auto& t:rule){
+            if(t.source!=family||!t.coefficient||(t.only&&t.only-1!=index))continue;
+            long long i=b.rank<0?1LL*t.stride*index+t.shift:0;
+            if(i<0)continue;
+            if(i>(std::numeric_limits<int>::max()-t.target)/b.families())return {};
+            auto& cell=sum[int(i)*b.families()+t.target-1];
+            long long total=cell+1LL*x[j]*t.coefficient;
+            if(total<std::numeric_limits<int>::min()||total>std::numeric_limits<int>::max())return {};
+            cell=int(total);
+        }
+    }
+    Map result(std::max(0,b.rank),0);
+    for(auto [row,value]:sum)if(value){
+        if(b.rank<0)result.insert(result.end(),{value,row});
+        else result[row]=value;
+    }
+    if(result.empty())result={0,0};
+    return result;
+}
 struct Arrow {
     int from, to;
     Map image;
@@ -278,6 +337,7 @@ struct Arrow {
     bool emptyMap=false; // the unique finite function from the empty set
     int universalKind=0,universalObject=0;
     Map universalLegs;
+    BasisRule basisRule;
     void clearUniversal(){universalKind=universalObject=0;universalLegs.clear();}
     bool sameCoordinateFormulas(const Arrow& o)const{
         return coordinateFormulas.size()==o.coordinateFormulas.size()&&
@@ -285,7 +345,7 @@ struct Arrow {
                 [](auto& a,auto& b){return a.source==b.source;});
     }
     bool sameState(const Arrow& o)const{
-        return *this==o&&first==o.first&&second==o.second&&type==o.type&&columns==o.columns&&rules==o.rules&&
+        return *this==o&&first==o.first&&second==o.second&&type==o.type&&basisRule==o.basisRule&&columns==o.columns&&rules==o.rules&&
             polynomial==o.polynomial&&formula.source==o.formula.source&&sameCoordinateFormulas(o)&&relation==o.relation&&regular==o.regular&&
             representatives==o.representatives&&projection==o.projection&&generatorInclusion==o.generatorInclusion&&
             emptyMap==o.emptyMap&&universalKind==o.universalKind&&universalObject==o.universalObject&&universalLegs==o.universalLegs;
@@ -757,6 +817,7 @@ struct Workspace {
             return {};
         }
         if(f.path.empty())return x;
+        if(!f.basisRule.empty())return applyBasis(src,dst,f.basisRule,x);
         if(f.generatorInclusion&&src.base=="N"&&dst.module()&&dst.rank<0&&x.size()==1&&x[0]>=0)
             return Map{1,x[0]};
         if(f.columns.empty())return {};
@@ -788,7 +849,7 @@ struct Workspace {
             }
             return true;
         };
-        if(src.freeWord){
+        if(src.freeWord||src.presentationRank&&src.abstract()){
             for(int a:x)if(!apply(std::abs(a)-1,a<0?-1:1))return {};
         }else{
             if(x.size()!=f.columns.size())return {};
@@ -801,6 +862,11 @@ struct Workspace {
         Arrow a{u,v,{}, {nextArrow}};
         a.type=type;a.columns=std::move(columns);a.rules=std::move(rules);
         arrows.emplace(nextArrow,std::move(a));return nextArrow++;
+    }
+    int byBasis(int u,int v,Morph type,BasisRule rule){
+        if((type!=Morph::Module&&type!=Morph::Group)||!validBasisRule(objects.at(u),objects.at(v),rule))
+            throw std::invalid_argument("Invalid linear map on generators");
+        int k=byRule(u,v,type,{});arrows.at(k).basisRule=std::move(rule);return k;
     }
     Arrow composite(int f,int g,int id) const {
         auto a = compose(arrows.at(f),arrows.at(g));
@@ -954,6 +1020,7 @@ struct Workspace {
     void remove(int object, int arrow) {
         if (object){
             for(auto& [i,g]:objects){
+                if(g.homSource==object||g.homTarget==object)g.homSource=g.homTarget=g.homKind=0;
                 if(g.parent==object)g.parent=0;if(g.freeBasis==object)g.freeBasis=0;
                 if(g.ambient==object)g.ambient=0;if(g.subgroup==object)g.subgroup=0;
             }

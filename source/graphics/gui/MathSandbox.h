@@ -1,10 +1,12 @@
 ﻿#pragma once
+#include <memory>
 #include "../MathSceneIO.h"
 #include "UiTheme.h"
 #include "../AnalysisAtlas.h"
 #include "../FoundationAtlas.h"
 #include "../TensorAtlas.h"
 #include "../ChapterIVAtlas.h"
+#include "../PresentationAtlas.h"
 #include "CategoryPanel.h"
 #include "PropertiesPanel.h"
 #include "../FiniteDiagram.h"
@@ -46,7 +48,7 @@ struct MathDocument {
         bool decorated = true, product=false, whole=false;
         StudyAtlas::Reading reading=StudyAtlas::Proof;
         int binding=0, generator=0,editing=0;
-        bool editPending=false;
+        bool editPending=false,configurePresentation=false;
         std::optional<Algebra::Arrow> pending;
         Point wire{};
         Str error;
@@ -62,7 +64,7 @@ struct MathDocument {
         float rangeRadius=0,rangeCenter=0,epsilon=.24f;
         RibbonVisual::Probe probe;
         int plotMode=MapPlot::Bands;
-        bool stackedProducts=false;
+        bool stackedProducts=true;
         std::map<int,MapPlot::Options> plotOptions;
         int plottedArrows=0;
         int plottedPoints=0;
@@ -72,6 +74,8 @@ struct MathDocument {
         std::map<int,std::array<float,4>> plotRects;
         Point canvasMin{},canvasMax{}; // actual canvas geometry, not persisted
     };
+    // A snapshot keeps its document identity through undo and scene switches.
+    std::shared_ptr<const int> identity=std::make_shared<const int>(0);
     Algebra::Workspace w;
     CategoryDiagram::Records categories;
     std::vector<ElementProbes::Pin> elementPins;
@@ -313,10 +317,125 @@ class MathSandbox final : public Panel, private MathDocument {
         auto snapshot=std::move(src.back());src.pop_back();restoreDocument(std::move(snapshot));
         h.baseline=static_cast<const MathDocument&>(*this);h.gesture=false;return true;
     }
+    // Keep an immutable snapshot so deleting or editing the originals after Copy is safe.
+    inline static std::shared_ptr<const MathDocument> clipboard;
+    void copyDiagram(){
+        if(nodes.empty()&&edges.empty()&&!arrow)return;
+        auto clip=std::make_shared<MathDocument>(static_cast<const MathDocument&>(*this));
+        auto& d=*clip;
+        if(d.nodes.empty()&&d.edges.empty())d.edges.insert(arrow);
+        for(auto [b,owner]:ownedBasis)if(nodes.contains(owner))d.nodes.insert(b);
+        for(auto& [k,f]:w.arrows)if(d.nodes.contains(f.from)&&d.nodes.contains(f.to))d.edges.insert(k);
+        clipboard=std::move(clip);
+    }
+    void pasteDiagram(std::optional<Point> at={}){
+        if(!clipboard)return;
+        auto& d=*clipboard;
+        auto ns=d.nodes,es=d.edges;
+        // A copied arrow can reuse unselected endpoints. Bring along missing
+        // endpoints and the defining arrows of composites and constructions.
+        auto needNode=[&](int i){if(i&&d.w.objects.contains(i)&&(d.identity!=identity||!w.objects.contains(i)))ns.insert(i);};
+        auto needEdge=[&](int k){
+            if(!d.w.arrows.contains(k))return;
+            auto& f=d.w.arrows.at(k);
+            if(d.identity!=identity||ns.contains(f.from)||ns.contains(f.to)||!w.arrows.contains(k)||!w.arrows.at(k).sameState(f))es.insert(k);
+        };
+        size_t count;
+        do{
+            count=ns.size()+es.size();
+            for(int i:ns){
+                auto& g=d.w.objects.at(i);
+                for(int j:{g.parent,g.freeBasis,g.ambient,g.subgroup,g.homSource,g.homTarget})needNode(j);
+                for(int j:g.constructionFactors)needNode(j);
+                for(int k:g.constructionArrows)needEdge(k);
+                for(size_t j=2;j<g.constructionEdges.size();j+=3)needEdge(g.constructionEdges[j]);
+                needEdge(g.graphOf);
+            }
+            for(int k:es){
+                auto& f=d.w.arrows.at(k);needNode(f.from);needNode(f.to);
+                needEdge(f.first);needEdge(f.second);needEdge(f.projection);
+                for(int j:f.path)needEdge(j);
+            }
+            for(auto& [k,f]:d.w.arrows)if(f.generatorInclusion&&ns.contains(f.to))es.insert(k);
+        }while(count!=ns.size()+es.size());
+        std::map<int,int> nids,aids;
+        float x=0,y=0;
+        for(int i:ns){
+            nids[i]=w.nextObject++;
+            x+=d.w.objects.at(i).x;y+=d.w.objects.at(i).y;
+        }
+        for(int k:es)aids[k]=w.nextArrow++;
+        auto node=[&](int i){return nids.contains(i)?nids.at(i):i;};
+        auto edgeId=[&](int k){return aids.contains(k)?aids.at(k):k;};
+        float dx=.065f,dy=.085f;
+        if(at&&!ns.empty()){
+            dx=at->x-x/ns.size();dy=at->y-y/ns.size();
+            // Repeated pastes at the same cursor should not hide each other.
+            auto& first=d.w.objects.at(*ns.begin());
+            while(std::any_of(w.objects.begin(),w.objects.end(),[&](auto& p){
+                return std::abs(p.second.x-first.x-dx)<.002f&&std::abs(p.second.y-first.y-dy)<.002f;
+            })){dx+=.04f;dy+=.05f;}
+        }
+        nodes.clear();edges.clear();arrow=firstPick=0;cachedPair={};
+        for(auto [i,j]:nids){
+            auto g=d.w.objects.at(i);g.x+=dx;g.y+=dy;
+            g.parent=node(g.parent);g.freeBasis=node(g.freeBasis);
+            g.homSource=node(g.homSource);g.homTarget=node(g.homTarget);
+            g.ambient=node(g.ambient);g.subgroup=node(g.subgroup);g.graphOf=edgeId(g.graphOf);
+            for(int& a:g.constructionFactors)a=node(a);
+            for(int& a:g.constructionArrows)a=edgeId(a);
+            for(size_t t=2;t<g.constructionEdges.size();t+=3)g.constructionEdges[t]=edgeId(g.constructionEdges[t]);
+            w.objects.emplace(j,std::move(g));
+            if(d.names.contains(i)&&!d.names.at(i).empty())names[j]=d.names.at(i)+"'";
+            if(d.nodeTex.contains(i))nodeTex[j]=d.nodeTex.at(i);
+            if(d.samples.contains(i))samples[j]=d.samples.at(i);
+            if(d.polys.contains(i))polys[j]=d.polys.at(i);
+            if(d.ownedBasis.contains(i)&&ns.contains(d.ownedBasis.at(i))){
+                ownedBasis[j]=node(d.ownedBasis.at(i));if(d.shownBasis.contains(i))shownBasis.insert(j);
+            }
+            if(d.derived.contains(i)&&es.contains(d.derived.at(i).first))
+                derived[j]={edgeId(d.derived.at(i).first),d.derived.at(i).second};
+            if(!hidden(j))nodes.insert(j);
+        }
+        for(auto [i,j]:aids){
+            auto f=d.w.arrows.at(i);
+            f.from=node(f.from);f.to=node(f.to);f.first=edgeId(f.first);f.second=edgeId(f.second);
+            f.projection=edgeId(f.projection);
+            for(int& a:f.path)a=edgeId(a);
+            if(f.universalKind){
+                if(!ns.contains(f.universalObject)||!std::all_of(f.universalLegs.begin(),f.universalLegs.end(),[&](int k){return es.contains(k);}))f.clearUniversal();
+                else{f.universalObject=node(f.universalObject);for(int& a:f.universalLegs)a=edgeId(a);}
+            }
+            if(!hidden(f.from)&&!hidden(f.to))edges.insert(j);
+            w.arrows.emplace(j,std::move(f));
+            if(d.edgeTex.contains(i))edgeTex[j]=d.edgeTex.at(i);
+            if(d.properties.contains(i))properties[j]=d.properties.at(i);
+            if(d.curried.contains(i)&&es.contains(d.curried.at(i)))curried[j]=edgeId(d.curried.at(i));
+        }
+        for(auto [i,info]:d.ends)if(es.contains(i)&&(!info.kernel||es.contains(info.kernel))&&(!info.cokernel||es.contains(info.cokernel)))
+            ends[edgeId(i)]={edgeId(info.kernel),edgeId(info.cokernel),info.visible};
+        for(auto [i,k]:d.auxiliary)if(ns.contains(i)&&es.contains(k)&&ends.contains(edgeId(k))){
+            auxiliary[node(i)]=edgeId(k);if(hidden(node(i)))nodes.erase(node(i));
+        }
+        std::erase_if(edges,[&](int k){auto& f=w.arrows.at(k);return hidden(f.from)||hidden(f.to);});
+        if(!nodes.empty())object=target=*nodes.begin();
+        else if(!edges.empty())selectArrow(*edges.begin());
+    }
+    void duplicateDiagram(){
+        auto saved=clipboard;clipboard.reset();copyDiagram();pasteDiagram();clipboard=std::move(saved);
+    }
+    static Point diagramCursor(const View& v){
+        Point m=ImGui::GetIO().MousePos;
+        auto axis=[&](float a,float b,float p,float t){return .5f+(t-(a+b)*.5f-p)/(std::max(1.f,b-a)*v.zoom);};
+        return {axis(v.canvasMin.x,v.canvasMax.x,v.pan.x,m.x),axis(v.canvasMin.y,v.canvasMax.y,v.pan.y,m.y)};
+    }
     bool diagramShortcuts(View& v,bool hover){
         auto& io=ImGui::GetIO();
         if(shortcutFrame==ImGui::GetFrameCount()||(!hover&&!ImGui::IsWindowFocused())||io.WantTextInput||ImGui::IsPopupOpen("",ImGuiPopupFlags_AnyPopupId|ImGuiPopupFlags_AnyPopupLevel))return false;
         if(io.KeyCtrl&&!io.KeyAlt){
+            if(ImGui::IsKeyPressed(ImGuiKey_C,false)){shortcutFrame=ImGui::GetFrameCount();copyDiagram();return true;}
+            if(ImGui::IsKeyPressed(ImGuiKey_D,false)){shortcutFrame=ImGui::GetFrameCount();duplicateDiagram();return true;}
+            if(ImGui::IsKeyPressed(ImGuiKey_V,false)){shortcutFrame=ImGui::GetFrameCount();if(hover)pasteDiagram(diagramCursor(v));else pasteDiagram();return true;}
             if(ImGui::IsKeyPressed(ImGuiKey_Z,false)){shortcutFrame=ImGui::GetFrameCount();historyStep(io.KeyShift);return true;}
             if(ImGui::IsKeyPressed(ImGuiKey_Y,false)){shortcutFrame=ImGui::GetFrameCount();historyStep(true);return true;}
             if(ImGui::IsKeyPressed(ImGuiKey_A,false)){
@@ -516,11 +635,14 @@ class MathSandbox final : public Panel, private MathDocument {
     static Str id(int i) { return "X"+std::to_string(i); }
     static Str fid(int i) { return "f"+std::to_string(i); }
     Str name(int i) const {
-        return (names.contains(i)&&!names.at(i).empty()?names.at(i):id(i))+"   "+w.objects.at(i).type();
+        auto& g=w.objects.at(i);
+        if(names.contains(i)&&!names.at(i).empty())return names.at(i)+"   "+g.type();
+        if(g.alias.empty()&&g.abstract()&&g.tex.empty()&&!nodeTex.contains(i))return id(i);
+        return g.type();
     }
     Str title(int i) const {
         auto& f = w.arrows.at(i);
-        return fid(i)+"   "+id(f.from)+" -> "+id(f.to);
+        return fid(i)+"   "+name(f.from)+" -> "+name(f.to);
     }
     void select(int i) {
         object = i;
@@ -537,7 +659,7 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     void addBasis(int k){
         auto& g=w.objects.at(k);
-        if(g.freeBasis||(!g.freeWord&&!g.module()&&!g.symbolicFree)||!g.abstract()||(!g.rank&&!g.symbolicFree))return;
+        if(g.freeBasis||(!g.freeWord&&!g.module()&&!g.symbolicFree&&!g.alias.starts_with("Free abelian"))||!g.abstract()||(!g.rank&&!g.symbolicFree))return;
         Group b{Kind::Cyclic,std::max(1,g.rank),1};b.structure=Structure::Set;b.form=Form::Set;
         if(g.rank<0||g.symbolicFree){b={Kind::Abstract,1,1};b.structure=Structure::Set;b.form=Form::Set;b.base="N";b.rank=1;b.tex="\\mathbb{N}";}
         else for(int i=1;i<=g.rank;i++)b.labels.push_back(g.freeWord&&i<=26?Str(1,char('a'+i-1)):"e_{"+std::to_string(i)+"}");
@@ -605,7 +727,7 @@ class MathSandbox final : public Panel, private MathDocument {
         static const char* labels[]={"Cyclic","Dihedral","Direct product","Abstract object","Finite set",
             "Residue ring","Cyclic module","Number set","Additive group","Number ring","Polynomial ring",
             "Free module","Free group","Symmetric group","Alternating group","Quaternion group","Klein four-group",
-            "Free abelian group","Prime field","Closed interval","Abstract cyclic group"};
+            "Free abelian group","Prime field","Closed interval","Abstract cyclic group","Group presentation"};
         bool chosen=false;
         if(ImGui::BeginPopup("objects")){
             auto section=[&](const char* title,std::initializer_list<int> ids){
@@ -614,16 +736,18 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::EndMenu();
             };
             section("Sets",{4,7,19});
-            section("Groups",{0,1,2,8,12,17,13,14,15,16,20});
+            section("Groups",{0,1,2,8,12,17,13,14,15,16,20,21});
             section("Rings and fields",{5,9,10,18});
             section("Modules",{6,11});
             section("Category",{3});
             ImGui::EndPopup();
         }
-        if(chosen)ImGui::OpenPopup("configureObject");
+        if(v.configurePresentation){v.configurePresentation=false;ImGui::OpenPopup("configureObject");}
+        if(chosen){presentationSource=0;ImGui::OpenPopup("configureObject");}
         ImGui::SetNextWindowSize({280,0},ImGuiCond_Appearing);
         if(!ImGui::BeginPopup("configureObject"))return;
         ImGui::SeparatorText(labels[family]);
+        if(family==21){presentationEditor(v);ImGui::EndPopup();return;}
         if(family==19){
             ImGui::SetNextItemWidth(-1);
             ImGui::InputFloat2("##bounds",intervalBounds,"%.5g");
@@ -707,7 +831,7 @@ class MathSandbox final : public Panel, private MathDocument {
                     g.rank=numericalRank;tex+="^{"+std::to_string(g.rank)+"}";g.alias+="^"+std::to_string(g.rank);
                     sample="(x_1,\\ldots,x_{"+std::to_string(g.rank)+"})";
                 }
-                if(family==8){tex="("+tex+",+)";sample+="    a+b";}
+                if(family==8)sample+="    a+b";
                 if(family==9)sample+="    a+b,ab";
                 if(family==10){tex+="[x]";g.alias+="[x]";sample="a_0+a_1x+...+a_nx^n";}
             }
@@ -1013,6 +1137,137 @@ class MathSandbox final : public Panel, private MathDocument {
         if(!tableMessage.empty())ImGui::TextWrapped("%s",tableMessage.c_str());
         ImGui::EndPopup();
     }
+    Algebra::BasisRule basisTerms;
+    int previewIndex=1,previewFamily=1;
+    bool advancedIndices=false;
+    static Str basisLabel(const Group& g,int row){
+        Str label=std::to_string(row/g.families()+1);
+        if(g.rank>0)label=std::to_string(row+1);
+        else if(g.basisBlocks>1)label=std::to_string(row%g.basisBlocks+1)+","+label;
+        return "e_{"+label+"}";
+    }
+    static Str basisValue(const Group& g,const Map& value){
+        Str out;
+        for(size_t i=0;i<value.size();i+=g.rank<0?2:1){
+            int a=value[i];if(!a)continue;
+            if(!out.empty()&&a>0)out+="+";
+            if(a==-1)out+="-";else if(a!=1)out+=std::to_string(a);
+            out+=basisLabel(g,g.rank<0?value.at(i+1):int(i));
+        }
+        return out.empty()?"0":out;
+    }
+    void basisPreview(const Group& g,const Group& h,auto evaluate){
+        ImGui::PushID("generator-preview");
+        if(g.families()>1){
+            ImGui::SetNextItemWidth(106);
+            ImGui::InputInt("Source",&previewFamily);
+            previewFamily=std::clamp(previewFamily,1,g.families());
+        }else previewFamily=1;
+        if(g.rank<0){
+            ImGui::SetNextItemWidth(106);
+            ImGui::InputInt("Index",&previewIndex);
+            previewIndex=std::clamp(previewIndex,1,1000000);
+        }
+        int row=previewFamily-1+(g.rank<0?(previewIndex-1)*g.families():0);
+        Map x;
+        if(g.rank<0)x={1,row};else{x.resize(g.rank);x[row]=1;}
+        if(auto y=evaluate(x))MathNotation::expression(basisLabel(g,row)+"\\mapsto "+basisValue(h,*y),20);
+        else ImGui::TextDisabled("Outside the supported integer range");
+        ImGui::PopID();
+    }
+    void basisEditor(const Group& g,const Group& h,Morph type,int editing,auto commit){
+        int n=g.families(),m=h.families();
+        auto preset=[&](int kind){
+            basisTerms.clear();
+            if(kind==0)basisTerms.push_back({1,1,0});
+            else if(kind==1){
+                for(int j=1;j<=std::min(n,m);j++)basisTerms.push_back({j,j});
+            }else if(kind==2||kind==3){
+                for(int j=1;j<=n;j++)basisTerms.push_back({j,1,kind==3&&j>1?-1:1});
+            }else if(kind==4){
+                for(int j=1;j<=n;j++)basisTerms.push_back({j,1,1,n,j-1});
+            }else if(kind==5){
+                for(int j=1;j<=m;j++)basisTerms.push_back({1,j});
+            }else basisTerms.push_back({kind-5,1});
+            advancedIndices=kind==4;
+        };
+        if(lastEditor!=mapKind){
+            lastEditor=mapKind;previewIndex=previewFamily=1;
+            preset(n>1&&m==1?2:1);
+            if(arrow&&w.arrows.at(arrow).to==target&&!w.arrows.at(arrow).basisRule.empty()){
+                basisTerms=w.arrows.at(arrow).basisRule;
+                advancedIndices=std::any_of(basisTerms.begin(),basisTerms.end(),[](auto& t){return t.stride!=1||t.shift||t.only;});
+            }
+        }
+        ImGui::SeparatorText("Generator images");
+        ImGui::SetNextItemWidth(-1);
+        if(UiTheme::beginCombo("##preset","Choose a linear map")){
+            if(ImGui::Selectable("Zero"))preset(0);
+            if(ImGui::Selectable(n==m?"Identity matrix":"Match corresponding families"))preset(1);
+            if(m>1&&ImGui::Selectable("Diagonal"))preset(5);
+            if(n>1){
+                if(ImGui::Selectable("Sum"))preset(2);
+                if(ImGui::Selectable("Difference"))preset(3);
+                if(h.rank<0&&ImGui::Selectable("Interleave basis vectors"))preset(4);
+                for(int j=1;j<=n;j++)if(ImGui::Selectable(("Projection "+std::to_string(j)).c_str()))preset(5+j);
+            }
+            ImGui::EndCombo();
+        }
+        bool indexed=std::any_of(basisTerms.begin(),basisTerms.end(),[](auto& t){return t.stride!=1||t.shift||t.only;});
+        ImGui::BeginDisabled(indexed);
+        ImGui::Checkbox("Index rules",&advancedIndices);
+        ImGui::EndDisabled();
+        bool showIndices=advancedIndices;
+        if(showIndices){
+            if(g.rank<0&&h.rank<0)MathNotation::expression("e_{s,i}\\mapsto a e_{t,1+d(i-1)+b}",19);
+            else if(g.rank<0)MathNotation::expression("e_{s,i}\\mapsto a e_{t}",19);
+            else MathNotation::expression("e_{s}\\mapsto a e_{t,1+b}",19);
+            if(g.rank<0)ImGui::TextDisabled("i = 0 applies to every index.");
+            if(h.rank<0)ImGui::TextDisabled("Output indices below 1 give zero.");
+        }else if(g.rank<0&&h.rank<0)MathNotation::expression("e_{s,i}\\mapsto a e_{t,i}",19);
+        ImGui::TextWrapped("Rows add. Unlisted generators map to zero.");
+        int remove=-1;
+        bool scroll=basisTerms.size()>5;
+        bool stride=showIndices&&g.rank<0&&h.rank<0,shift=showIndices&&h.rank<0,only=showIndices&&g.rank<0;
+        if(ImGui::BeginTable("basis-rule",4+stride+shift+only,
+            ImGuiTableFlags_SizingStretchSame|(scroll?ImGuiTableFlags_ScrollY:0),{0,scroll?180.f:0.f})){
+            ImGui::TableSetupColumn(showIndices?"s":"From (s)");
+            ImGui::TableSetupColumn(showIndices?"t":"To (t)");
+            ImGui::TableSetupColumn(showIndices?"a":"Scale (a)");
+            if(stride)ImGui::TableSetupColumn("d");
+            if(shift)ImGui::TableSetupColumn("b");
+            if(only)ImGui::TableSetupColumn("i");
+            ImGui::TableSetupColumn("##remove",ImGuiTableColumnFlags_WidthFixed,23);
+            ImGui::TableSetupScrollFreeze(0,1);ImGui::TableHeadersRow();
+            for(int j=0;j<int(basisTerms.size());j++){
+                auto& t=basisTerms[j];
+                ImGui::PushID(j);ImGui::TableNextRow();
+                auto field=[&](const char* id,int& x){
+                    ImGui::TableNextColumn();ImGui::SetNextItemWidth(-1);
+                    ImGui::InputInt(id,&x,0,0);
+                };
+                field("##s",t.source);field("##t",t.target);field("##a",t.coefficient);
+                if(stride)field("##d",t.stride);
+                if(shift)field("##b",t.shift);
+                if(only)field("##i",t.only);
+                ImGui::TableNextColumn();
+                if(ImGui::SmallButton("x"))remove=j;
+                ImGui::PopID();
+            }
+            ImGui::EndTable();
+        }
+        if(remove>=0){basisTerms.erase(basisTerms.begin()+remove);if(basisTerms.empty())preset(0);}
+        if(basisTerms.size()<256&&ImGui::SmallButton("+ Term"))basisTerms.push_back({});
+        ImGui::SameLine();ImGui::TextDisabled("s = 1..%d     t = 1..%d",n,m);
+        bool valid=Algebra::validBasisRule(g,h,basisTerms);
+        if(valid){
+            ImGui::SeparatorText("Preview");
+            basisPreview(g,h,[&](const Map& x){return Algebra::applyBasis(g,h,basisTerms,x);});
+        }else ImGui::TextWrapped("Check family numbers and integer ranges. d and i must be nonnegative.");
+        ImGui::BeginDisabled(!valid);
+        if(ImGui::Button(editing?"Apply changes":"+ Create map"))commit(w.byBasis(object,target,type,basisTerms));
+        ImGui::EndDisabled();
+    }
     void links(Group& g,bool popup=false,int editing=0){
         auto commit=[&](int k){
             if(editing){
@@ -1036,7 +1291,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(pair!=cachedPair){
             cachedPair=pair;lastEditor=-1;coordinateInput.clear();
             mapKind=g.set()||dst.set()?1:g.ring()&&dst.ring()?2:g.module()&&dst.module()?3:
-                (g.abstract()&&!g.rank&&!g.ring())||(dst.abstract()&&!dst.rank&&!dst.ring())?4:0;
+                (g.abstract()&&!g.rank&&!g.ring()&&!g.presentationRank)||(dst.abstract()&&!dst.rank&&!dst.ring()&&!dst.presentationRank)?4:0;
             if(arrow&&w.arrows.at(arrow).to==target){
                 auto& map=w.arrows.at(arrow);mapKind=int(map.type);
                 for(auto& p:map.coordinateFormulas)coordinateInput.push_back(p.source);
@@ -1132,9 +1387,54 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             return;
         }
+        if(g.presentationRank&&type==Morph::Group&&!dst.abstract()){
+            if(lastEditor!=mapKind||values.size()!=size_t(g.presentationRank)){
+                lastEditor=mapKind;values.assign(g.presentationRank,0);
+                if(arrow&&w.arrows.at(arrow).to==target){
+                    auto& f=w.arrows.at(arrow);
+                    for(int i=0;i<g.presentationRank;i++){
+                        if(!f.image.empty()&&!g.abstract())values[i]=f.image.at(g.presentedGenerators[i]);
+                        else if(i<int(f.columns.size())&&!f.columns[i].empty())values[i]=f.columns[i][0];
+                    }
+                }
+            }
+            ImGui::SeparatorText("Generator images");
+            for(int i=0;i<g.presentationRank;i++){
+                ImGui::PushID(i);int& x=values[i];x=std::clamp(x,0,dst.size()-1);
+                ImGui::SetNextItemWidth(-40);
+                if(UiTheme::beginCombo(Str(1,char('a'+i)).c_str(),dst.label(x).c_str())){
+                    for(int j=0;j<dst.size();++j)if(ImGui::Selectable(dst.label(j).c_str(),x==j))x=j;
+                    ImGui::EndCombo();
+                }
+                ImGui::PopID();
+            }
+            bool valid=true;
+            for(auto& relation:g.relators){
+                int y=GroupConstructions::substitute(dst,values,relation);valid&=!y;
+                auto p=ImGui::GetCursorScreenPos();
+                auto tex=GroupConstructions::wordLabel(relation)+"\\mapsto "+dst.label(y);
+                float width=MathNotation::label(nullptr,{},18,ink,tex);
+                MathNotation::label(ImGui::GetWindowDrawList(),{p.x+width*.5f,p.y+10},18,y?IM_COL32(251,119,107,255):mint,tex);
+                ImGui::Dummy({width,22});
+            }
+            if(!valid)ImGui::TextWrapped("A relation has a nonidentity image.");
+            ImGui::BeginDisabled(!valid);
+            if(ImGui::Button(editing?"Apply changes":"+ Create map")){
+                if(g.abstract()){
+                    std::vector<Map> data;for(int x:values)data.push_back({x});
+                    commit(w.byRule(object,target,type,std::move(data)));
+                }else commit(w.link(object,target,Algebra::extend(g,dst,g.presentedGenerators,values),false,type));
+            }
+            ImGui::EndDisabled();return;
+        }
+        if((linear||type==Morph::Group)&&Algebra::basisEndpoints(g,dst)){
+            basisEditor(g,dst,type,editing,commit);return;
+        }
         bool finiteSource=!g.abstract();
+        bool matrix=linear&&g.strips()&&dst.strips()&&g.rank>0&&dst.rank>0&&
+            g.base==dst.base&&(g.base=="Q"||g.base=="R"||g.base=="C");
         Map gen=finiteSource?Algebra::generators(g):Map{};
-        bool definedByRule=formal||(!finite&&(
+        bool definedByRule=formal||(!finite&&!matrix&&(
             (fn&&g.abstract())||g.rank<0||dst.rank<0||
             (g.abstract()&&!g.lattice()&&!g.freeWord)||
             (dst.abstract()&&!dst.lattice()&&!dst.freeWord)||
@@ -1296,12 +1596,27 @@ class MathSandbox final : public Panel, private MathDocument {
             MathNotation::expression("\\ker "+edge(arrow)+"="+pair->first,16);
             MathNotation::expression("\\coker "+edge(arrow)+"="+pair->second,16);
         }
+        if(Algebra::basisEndpoints(g,h)&&(!f.basisRule.empty()||f.first||f.path.empty())){
+            if(target==f.to&&mapKind==int(f.type)&&!f.basisRule.empty())return;
+            ImGui::PushID("selected-map");
+            basisPreview(g,h,[&](const Map& x){return w.evaluate(arrow,x);});
+            ImGui::PopID();
+            return;
+        }
         if(f.columns.empty()&&!f.first&&!f.path.empty()){
             for(size_t i=0;i<f.rules.size();i++)if(!f.rules[i].empty())
                 MathNotation::expression((f.rules.size()==1?Str("x"):g.abstract()?"e_{"+std::to_string(i+1)+"}":g.label(int(i)))+"\\mapsto "+f.rules[i],17);
             return;
         }
         Map x;
+        if(g.presentationRank&&g.abstract()&&!f.columns.empty()){
+            ImGui::InputTextWithHint("##presented-word","Word",&inputWord);
+            try{
+                auto word=GroupConstructions::parseWord(inputWord,g.presentationRank);
+                if(auto value=w.evaluate(arrow,word))MathNotation::expression(GroupConstructions::wordLabel(word)+"\\mapsto "+Algebra::element(h,*value));
+            }catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}
+            return;
+        }
         if(g.freeWord){
             auto a=Algebra::word(inputWord,g.rank);if(!a)return;x=*a;
         }else if(g.lattice()&&g.rank>0){
@@ -1345,6 +1660,47 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::Button("Start chain here")) {chain={arrow};arrangeChain();}
     }
     Str categoricalMessage;
+    int presentationRank=2,presentationSource=0;
+    Str relations="a^3, b^2, baba";
+    int presentGroup(int source,int rank,const std::vector<Map>& relators,Point position){
+        auto p=GroupConstructions::presented(rank,relators);
+        if(!source){
+            Group free{Kind::Abstract,1,1};free.freeWord=true;free.rank=rank;free.form=Form::Group;
+            free.tex="F_{"+std::to_string(rank)+"}";free.alias="Free group";
+            source=w.add(free);w.objects.at(source).x=position.x;
+            w.objects.at(source).y=position.y+(position.y>.5f?-.32f:.32f);
+            addBasis(source);
+        }
+        int quotient=w.add(p);w.objects.at(quotient).x=position.x;w.objects.at(quotient).y=position.y;
+        std::vector<Map> columns;std::vector<Str> rules;
+        for(int x:p.presentedGenerators)columns.push_back({x});
+        if(p.abstract())for(int i=0;i<rank;++i)rules.push_back("\\bar{"+Str(1,char('a'+i))+"}");
+        int q=w.byRule(source,quotient,Morph::Group,std::move(columns),std::move(rules));
+        w.arrows.at(q).relation=Relation::Projection;properties[q]=Epi;edgeTex[q]="q";
+        selectNode(quotient);return quotient;
+    }
+    void presentationEditor(View& v){
+        int source=presentationSource;
+        if(source&&!w.objects.contains(source))return;
+        if(!source){
+            ImGui::SliderInt("Generators",&presentationRank,1,26);
+            if(ImGui::SmallButton("Cyclic")){presentationRank=1;relations="a^6";}
+            ImGui::SameLine();if(ImGui::SmallButton("Dihedral")){presentationRank=2;relations="a^3, b^2, baba";}
+            ImGui::SameLine();if(ImGui::SmallButton("Abelian")){presentationRank=2;relations="ab=ba";}
+        }
+        int n=source?w.objects.at(source).rank:presentationRank;
+        ImGui::TextUnformatted("Relations");ImGui::SetNextItemWidth(-1);
+        ImGui::InputTextWithHint("##relators","a^3, b^2, bab=a^-1",&relations);
+        try{
+            auto relators=GroupConstructions::parseRelations(relations,n);
+            MathNotation::expression(GroupConstructions::presentationLabel(n,relators),17);
+            if(ImGui::Button("+ Create quotient",{-1,0})){
+                Point p=v.insertion;
+                if(source){auto& a=w.objects.at(source);p={a.x,a.y+(a.y<.5f?.32f:-.32f)};}
+                presentGroup(source,n,relators,p);ImGui::CloseCurrentPopup();
+            }
+        }catch(const std::exception& e){ImGui::TextWrapped("%s",e.what());}
+    }
     int constructSelected(int kind){
         Map factors(nodes.begin(),nodes.end());std::vector<Str> labels;
         for(int i:factors)labels.push_back(notation(i));
@@ -1353,7 +1709,97 @@ class MathSandbox final : public Panel, private MathDocument {
             (kind==Categorical::Product?Str("\\pi_{"):Str("i_{"))+std::to_string(j+1)+"}";
         selectNode(r.object);return r.object;
     }
+    static Str familyName(int kind,Morph type,const Str& source,const Str& dest){
+        static const char* names[]={"","Hom","End","Aut","Inn","Out"};
+        Str op="\\mathrm{"+Str(names[kind])+"}";
+        if(kind<=GroupConstructions::Aut)op+="_{\\mathrm{"+Str(typeName(type))+"}}";
+        return op+"("+source+(kind==GroupConstructions::Hom?","+dest:"")+")";
+    }
+    int createFamily(int a,int b,Morph cat,int kind){
+        auto label=familyName(kind,cat,notation(a),notation(b));
+        auto family=GroupConstructions::family(w,a,b,cat,kind,label);
+        int k=w.add(std::move(family.object));auto& g=w.objects.at(k);
+        g.x=(w.objects.at(a).x+w.objects.at(b).x)*.5f;
+        g.y=(w.objects.at(a).y+w.objects.at(b).y)*.5f;
+        g.y+=g.y<.5f?.28f:-.28f;
+        selectNode(k);return k;
+    }
+    void familyMenu(){
+        using namespace GroupConstructions;
+        if(nodes.empty()||nodes.size()>2||!edges.empty()||!ImGui::BeginMenu("Create Hom object"))return;
+        ImGui::Dummy({238,1});
+        int a=*nodes.begin(),b=*nodes.rbegin();
+        for(int pass=0;pass<(a==b?1:2);++pass,std::swap(a,b)){
+            auto& g=w.objects.at(a);auto& h=w.objects.at(b);
+            bool category=g.form==Form::Category||h.form==Form::Category;
+            std::vector<Morph> types;
+            if(category)types.push_back(Morph::Formal);
+            else{
+                if(g.module()&&Categorical::sameScalars(g,h))types.push_back(Morph::Module);
+                if(g.ring()&&h.ring())types.push_back(Morph::Ring);
+                if(!g.set()&&!h.set())types.push_back(Morph::Group);
+                types.push_back(Morph::Function);
+            }
+            ImGui::PushID(pass);
+            for(auto type:types){
+                ImGui::PushID(int(type));
+                for(int kind=Hom;kind<=(a!=b?Hom:type==Morph::Group?Out:Aut);++kind){
+                    ImGui::PushID(kind);
+                    Str label=familyName(kind,type,notation(a),notation(b));
+                    bool hit=mathRow("##family",label,"",false);
+                    ImGui::PopID();
+                    if(hit){
+                        try{createFamily(a,b,type,kind);categoricalMessage.clear();}
+                        catch(const std::exception& e){categoricalMessage=e.what();}
+                        ImGui::CloseCurrentPopup();break;
+                    }
+                }
+                ImGui::PopID();
+            }
+            ImGui::PopID();
+        }
+        ImGui::EndMenu();
+    }
+    void familyElements(const Group& g){
+        if(!g.homKind||g.homKind==GroupConstructions::Out||!w.objects.contains(g.homSource)||!w.objects.contains(g.homTarget))return;
+        if(g.abstract()){ImGui::TextDisabled("Symbolic family");return;}
+        if(!ImGui::BeginMenu("Create arrow from member",!g.emptySet))return;
+        ImGui::Dummy({280,1});
+        auto members=GroupConstructions::family(w,g.homSource,g.homTarget,Morph(g.homCategory),g.homKind,g.tex);
+        auto& src=w.objects.at(g.homSource);auto& dst=w.objects.at(g.homTarget);
+        auto gen=Algebra::generators(src);
+        if(src.freeWord){gen.resize(src.rank);std::iota(gen.begin(),gen.end(),0);}
+        if(g.homCategory==int(Morph::Function)){gen.resize(src.size());std::iota(gen.begin(),gen.end(),0);}
+        for(int j=0;j<int(members.maps.size());j++){
+            auto& f=members.maps[j];Str pairs;
+            for(int i:gen){if(!pairs.empty())pairs+=", ";pairs+=(src.freeWord?Str(1,char(97+i)):src.label(i))+"\\mapsto "+dst.label(f.at(i));}
+            if(mathRow("##member"+std::to_string(j),members.object.label(j),pairs,false)){
+                int k;
+                if(src.freeWord){
+                    std::vector<Map> images;for(int x:f)images.push_back({x});
+                    k=w.byRule(g.homSource,g.homTarget,Morph::Group,std::move(images));
+                }else k=w.link(g.homSource,g.homTarget,f,false,Morph(g.homCategory));
+                edgeTex[k]=members.object.label(j);finishMap(k,false);ImGui::CloseCurrentPopup();break;
+            }
+        }
+        ImGui::EndMenu();
+    }
+    int extendOnBasis(int free,int map){
+        auto result=GroupConstructions::extension(w,free,map);if(!result)return 0;
+        int k=w.byRule(free,result->to,result->type,std::move(result->columns));
+        edgeTex[k]="\\overline{"+edgeName(map)+"}";
+        finishMap(k,false);return k;
+    }
     void composeMenu(){
+        // Accept a free object and a function, or its generator inclusion
+        // and that function. Extra objects in a box selection are harmless.
+        std::set<int> freeObjects=nodes;
+        for(int k:edges)if(w.arrows.at(k).generatorInclusion)freeObjects.insert(w.arrows.at(k).to);
+        for(int i:freeObjects)for(int k:edges)if(GroupConstructions::extension(w,i,k)){
+            if(ImGui::MenuItem(("Extend "+fid(k)+" from generators##"+std::to_string(i)).c_str())){
+                extendOnBasis(i,k);return;
+            }
+        }
         if(nodes.size()>=2){
             Map ids(nodes.begin(),nodes.end());
             if(auto category=Categorical::common(w,ids)){
@@ -1415,6 +1861,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
             }
         }
+        familyMenu();
         if(!categoricalMessage.empty())ImGui::TextWrapped("%s",categoricalMessage.c_str());
         if(edges.size()!=2)return;
         int i=*edges.begin(),j=*edges.rbegin();
@@ -1447,7 +1894,15 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     Str symbol(int i)const{
         auto it=names.find(i);
-        return it!=names.end()&&!it->second.empty()?it->second:"X_{"+std::to_string(i)+"}";
+        if(it!=names.end()&&!it->second.empty())return it->second;
+        if(w.objects.contains(i)){
+            auto& g=w.objects.at(i);
+            if(g.rank==1&&g.integerStep==1&&g.structure==Structure::Group&&!g.base.empty())
+                return "\\mathbb{"+g.base+"}";
+            if(nodeTex.contains(i)&&!nodeTex.at(i).empty())return nodeTex.at(i);
+            if(!g.abstract()||!g.tex.empty())return groupFormula(g);
+        }
+        return "X_{"+std::to_string(i)+"}";
     }
     bool mathRow(const Str& key,const Str& left,const Str& right,bool selected){
         auto p=ImGui::GetCursorScreenPos();
@@ -1466,6 +1921,7 @@ class MathSandbox final : public Panel, private MathDocument {
         return pressed;
     }
     void eraseSelection(){
+        if(nodes.empty()&&edges.empty())return;
         for(auto [basis,owner]:ownedBasis)if(nodes.contains(owner))nodes.insert(basis);
         for(int i:edges)w.remove(0,i);
         for(int i:nodes)w.remove(i,0);
@@ -1480,16 +1936,30 @@ class MathSandbox final : public Panel, private MathDocument {
         UiTheme::section("CONSTRUCTION");
 
         int removeObject=0, removeArrow=0;
+        std::map<int,Map> occurrences;
+        std::map<std::tuple<int,int,Str,Str,int,int>,int> first;
+        for(auto& [i,g]:w.objects)if(!hidden(i)){
+            int key=i;
+            bool named=names.contains(i)&&!names.at(i).empty();
+            if(!named&&!derived.contains(i)&&!g.constructionKind&&!g.homKind&&!g.freeBasis&&
+                (!g.abstract()||g.rank||g.alias.starts_with("Polynomial"))){
+                auto signature=std::make_tuple(g.parent,int(g.structure),definition(i),g.base,g.scalars,g.action);
+                key=first.emplace(signature,i).first->second;
+            }
+            occurrences[key].push_back(i);
+        }
         auto branch=[&](auto&& self,int parent)->void{
         for(auto& [i,g]:w.objects){
-            if(hidden(i)||g.parent!=parent)continue;
+            if(!occurrences.contains(i)||g.parent!=parent)continue;
+            auto& copies=occurrences.at(i);
             ImGui::PushID(i);
-            Str term=symbol(i);
+            Str term=notation(i);
             auto assignment=definition(i);
-            if(!assignment.empty()&&assignment!=term)term+="="+assignment;
+            if(names.contains(i)&&!names.at(i).empty()&&!assignment.empty()&&assignment!=term)term+="="+assignment;
             Str type=g.form==Form::Category?"Obj":g.set()?"Set":g.ring()?"Ring":g.module()?"Mod":g.abstract()&&!g.rank&&(g.form==Form::Auto||g.form==Form::Category)&&!derived.contains(i)?"Obj":"Grp";
-            if(mathRow("##object",term,"\\in\\mathrm{"+type+"}",object==i)){
+            if(mathRow("##object",term,"\\in\\mathrm{"+type+"}",std::any_of(copies.begin(),copies.end(),[&](int k){return nodes.contains(k); }))){
                 selectNode(i);
+                nodes.insert(copies.begin(),copies.end());
             }
             if(ImGui::BeginPopupContextItem()){
                 ImGui::InputTextWithHint("##rename","Name (LaTeX)",&names[i]);
@@ -1497,7 +1967,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::EndPopup();
             }
             ImGui::Indent(14);
-            for(auto& [j,f]:w.arrows)if(f.from==i&&!hidden(f.to)){
+            for(auto& [j,f]:w.arrows)if(std::find(copies.begin(),copies.end(),f.from)!=copies.end()&&!hidden(f.to)){
                 Str label=edge(j);
                 Str kind="\\in\\mathrm{Hom}_{"+Str(typeName(f.type))+"}("+symbol(i)+","+symbol(f.to)+")";
                 if(mathRow("##arrow"+fid(j),label,kind,arrow==j||edges.contains(j)))pickEdge(j);
@@ -1507,7 +1977,7 @@ class MathSandbox final : public Panel, private MathDocument {
                     ImGui::EndPopup();
                 }
             }
-            self(self,i);
+            for(int item:copies)self(self,item);
             ImGui::Unindent(14);
             ImGui::PopID();
         }
@@ -1590,7 +2060,7 @@ class MathSandbox final : public Panel, private MathDocument {
             dl->AddRectFilled(at(x-a,y-b),at(x+a,y+b),fill,4*z);
             dl->AddRect(at(x-a,y-b),at(x+a,y+b),edge,4*z,0,1.4f*z);
         }
-        void beam(float x,float y,float u,float v,float half,float end,Color color) const {
+        void beam(float x,float y,float u,float v,float half,float end,Color color,bool mark=false) const {
             auto flags=dl->Flags;
             dl->Flags&=~ImDrawListFlags_AntiAliasedFill;
             float px=x, py=y;
@@ -1601,6 +2071,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 px=q; py=r;
             }
             dl->Flags=flags;
+            if(mark)FreeCayley::chevrons(dl,at(u,v),half*z,v>y?1.f:-1.f,color);
         }
         void tip(float x,float y,float dx,float dy,Color c) const {
             float len=std::max(.01f,std::hypot(dx,dy));
@@ -1794,7 +2265,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 auto col=FreeCayley::colors[i%3];
                 if(c.hit(x(i),y,step*.46f,16))ribbonHit(v,key,{i+1},x(i),y,lower?2:1);
                 if(!lower&&declared){
-                    c.beam(x(i),y+17,x(i),topY-17,step*.3f,1,fade(mint,.28f));
+                    c.beam(x(i),y+17,x(i),topY-17,step*.3f,1,fade(mint,.28f),true);
                     c.box(x(i),topY,step*.46f,16,fade(mint,.15f),mint);
                     fit(x(i),topY,f->rules[i],ink,step*.88f);
                 }
@@ -1804,11 +2275,11 @@ class MathSandbox final : public Panel, private MathDocument {
                     if(zero&&f->type!=Morph::Function)col=gold;
                     if(h.freeWord){
                         float mid=(y+topY)*.5f;
-                        c.beam(x(i),y+17,x(i),mid-15,step*.31f,1,fade(col,.34f));
+                        c.beam(x(i),y+17,x(i),mid-15,step*.31f,1,fade(col,.34f),true);
                         fit(x(i),mid,Algebra::element(h,image),mint,step*.94f);
                         if(image.size()==1&&image[0]>0){
                             float t=std::min(58.f,2*half/h.rank);
-                            c.beam(x(i),mid+15,center+(image[0]-(h.rank+1)*.5f)*t,topY-17,std::min(step,t)*.3f,1,fade(mint,.3f));
+                            c.beam(x(i),mid+15,center+(image[0]-(h.rank+1)*.5f)*t,topY-17,std::min(step,t)*.3f,1,fade(mint,.3f),true);
                         }
                     }else for(auto& row:dst)if(row.i<int(image.size())){
                         int k=h.integerStep?image[row.i]/h.integerStep:0;
@@ -1816,7 +2287,7 @@ class MathSandbox final : public Panel, private MathDocument {
                         float opacity=visible(h,row,u);
                         bool hot=c.hit(x(i),y,step*.46f,16)||under(h,row,k);
                         if(hot){litTo.insert({row.i,k});col=gold;}
-                        if(opacity>.01f)c.beam(x(i),y+17,u,row.y-16,std::min(step,row.step)*.31f,1,fade(hot||zero?gold:mint,(hot?.8f:.35f)*opacity));
+                        if(opacity>.01f)c.beam(x(i),y+17,u,row.y-16,std::min(step,row.step)*.31f,1,fade(hot||zero?gold:mint,(hot?.8f:.35f)*opacity),true);
                         else if(row.i==0)fit(x(i),y+44,Algebra::element(h,image),mint,step*.94f,15);
                     }
                 }
@@ -1849,7 +2320,7 @@ class MathSandbox final : public Panel, private MathDocument {
                         auto col=f->type!=Morph::Function&&std::all_of(result->begin(),result->end(),[](int q){return q==0;})?gold:mint;
                         bool hot=under(g,r,k)||under(h,d,value);
                         if(hot){litFrom.insert({r.i,k});litTo.insert({d.i,value});}
-                        c.beam(x,r.y+15,u,d.y-15,std::min(r.step,d.step)*.22f,1,fade(hot?gold:col,(hot?.86f:.26f)*opacity));
+                        c.beam(x,r.y+15,u,d.y-15,std::min(r.step,d.step)*.22f,1,fade(hot?gold:col,(hot?.86f:.26f)*opacity),true);
                     }
                 }
             }
@@ -1875,7 +2346,7 @@ class MathSandbox final : public Panel, private MathDocument {
             fit(43-c.width*.5f,mid,notation(id),ink,72,21);
             if(a.freeWord||(lower&&declared))return;
             for(auto& r:list){
-                if(a.rank!=1&&a.strips())fit(91-c.width*.5f,r.y,"e_{"+std::to_string(r.i+1)+"}",fade(muted,r.opacity),38,15);
+                if(a.rank!=1&&a.strips())fit(91-c.width*.5f,r.y,basisLabel(a,r.i),fade(muted,r.opacity),38,15);
                 if(a.abstract()&&!a.strips()){
                     fit(center,r.y,samples.contains(id)?samples[id]:notation(id),mint,half*1.8f);continue;
                 }
@@ -1907,6 +2378,8 @@ class MathSandbox final : public Panel, private MathDocument {
                     bool hot=(lower?litTo:litFrom).contains({r.i,k})||under(a,r,k);
                     if(hot)col=gold;
                     c.box(x,r.y,r.step*.46f,std::min(16.f,pitch*.42f),fade(col,(hot?.48f:.17f)*opacity),fade(col,.88f*opacity));
+                    if(lower&&g.freeWord&&generated.contains(k))
+                        c.dl->AddLine(c.at(x-r.step*.3f,r.y+12),c.at(x+r.step*.3f,r.y+12),fade(mint,opacity),2*c.z);
                     auto value=a.abstract()?std::to_string(k*a.integerStep):a.label(k);
                     fit(x,r.y,value,fade(ink,opacity),r.step*.82f,15);
                     if(a.rank>=0){Map element(std::max(a.rank,1),0);element[r.i]=k*a.integerStep;
@@ -1988,7 +2461,17 @@ class MathSandbox final : public Panel, private MathDocument {
         }
     }
 
+    static bool numberGroup(const Group& g){
+        return g.abstract()&&g.rank==1&&g.structure==Structure::Group&&!g.freeWord&&g.integerStep==1&&
+            (g.base=="Z"||g.base=="Q"||g.base=="R"||g.base=="C");
+    }
     Str notation(int i){
+        auto& current=w.objects.at(i);
+        if(current.fullDefinition){
+            if(current.presentationRank)return GroupConstructions::presentationLabel(current.presentationRank,current.relators);
+            if(numberGroup(current))return "(\\mathbb{"+current.base+"},+)";
+            auto def=definition(i);if(!def.empty())return def;
+        }
         if(names.contains(i)&&!names.at(i).empty())return names.at(i)+(w.objects.at(i).detachedConstruction?Str("^{\\mathrm{old}}"):Str{});
         auto def=definition(i);
         return def.empty()?symbol(i):def;
@@ -2009,6 +2492,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 return (ker?"\\ker ":"\\coker ")+edge(key);
             }
         }
+        if(numberGroup(g)&&!derived.contains(i)&&(!nodeTex.contains(i)||nodeTex.at(i)=="(\\mathbb{"+g.base+"},+)"))
+            return "\\mathbb{"+g.base+"}";
         if(g.abstract()&&g.module()&&g.freeBasis&&g.rank&&!g.base.empty())
             return "\\mathbb{"+g.base+"}"+(g.rank<0?Str("^{\\oplus\\mathbb{N}}"):Str("^{\\oplus ")+std::to_string(g.rank)+"}");
         if(nodeTex.contains(i) && !nodeTex.at(i).empty()) return nodeTex.at(i);
@@ -2194,6 +2679,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::OpenPopup("newMap");
             }
         }
+        ImGui::SetNextWindowSizeConstraints({0,0},{FLT_MAX,std::max(100.f,ImGui::GetIO().DisplaySize.y-32)});
         ImGui::SetNextWindowSize({std::min(400.f,ImGui::GetIO().DisplaySize.x-16),0});
         if(ImGui::BeginPopup("newMap")){
             if(w.objects.contains(object)&&w.objects.contains(target))links(w.objects.at(object),true,v.editing);
@@ -2202,6 +2688,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::BeginPopup("blankDiagram")){
             composeMenu();
             ImGui::Checkbox("Computed kernels and cokernels",&computed);
+            if(ImGui::MenuItem("Paste",nullptr,false,bool(clipboard)))pasteDiagram(v.insertion);
             if(ImGui::MenuItem("Undo",nullptr,false,!histories[active].undo.empty()))historyStep(false);
             if(ImGui::MenuItem("Redo",nullptr,false,!histories[active].redo.empty()))historyStep(true);
             ImGui::EndPopup();
@@ -2213,7 +2700,7 @@ class MathSandbox final : public Panel, private MathDocument {
         if(edgeMenu && w.arrows.contains(edgeMenu)){
             auto& f=w.arrows.at(edgeMenu);
             MathNotation::expression(edge(edgeMenu)+": "+notation(f.from)+"\\to "+notation(f.to),18);
-            if(f.universalKind)ImGui::TextDisabled("%s",f.image.empty()&&!f.emptyMap?"Universal property (symbolic; unchecked)":"Universal property (commuting finite maps checked)");
+            if(f.universalKind)ImGui::TextDisabled("%s",!f.basisRule.empty()?"Universal property (generator images checked)":f.image.empty()&&!f.emptyMap?"Universal property (symbolic; unchecked)":"Universal property (commuting finite maps checked)");
             if(!f.first&&f.relation!=Relation::Action&&ImGui::MenuItem("Edit morphism")){
                 v.editing=edgeMenu;v.editPending=true;
             }
@@ -2256,6 +2743,8 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             for(auto& [x,y]:f.representatives)MathNotation::expression(x+"\\mapsto "+y,17);
             if(f.type==Morph::Function){
+                if(ImGui::MenuItem("Copy"))copyDiagram();
+                if(ImGui::MenuItem("Duplicate"))duplicateDiagram();
                 ImGui::TextDisabled("Function / no group kernel");
                 if(!f.image.empty())setFormula("\\im",edgeMenu,w.objects.at(f.to),Algebra::image(f));
                 ImGui::PopItemWidth();ImGui::EndPopup();return;
@@ -2290,15 +2779,26 @@ class MathSandbox final : public Panel, private MathDocument {
             }
         }else if(nodeMenu && w.objects.contains(nodeMenu)){
             auto& g=w.objects.at(nodeMenu);
-            ImGui::Text("%s",name(nodeMenu).c_str());
+            MathNotation::expression(notation(nodeMenu),19);
+            if(numberGroup(g)||(names.contains(nodeMenu)&&!names.at(nodeMenu).empty())||(g.presentationRank&&nodeTex.contains(nodeMenu)))
+                ImGui::Checkbox("Show full definition",&g.fullDefinition);
             ImGui::InputTextWithHint("##rename","Name (LaTeX)",&names[nodeMenu]);
             if(ImGui::MenuItem("Inspect mathematical properties")){selectNode(nodeMenu);propertiesPanel.open=true;}
-            if(!g.abstract())ImGui::Text("Order %d",g.size());
+            if(!g.abstract())ImGui::Text(g.set()?"Cardinality %d":"Order %d",g.size());
+            familyElements(g);
             if(g.freeBasis&&ownedBasis.contains(g.freeBasis)&&w.objects.contains(g.freeBasis)){
                 bool show=shownBasis.contains(g.freeBasis);
                 if(ImGui::MenuItem(show?"Hide generating set":"Show generating set")){
                     if(show)shownBasis.erase(g.freeBasis);else shownBasis.insert(g.freeBasis);
                 }
+            }
+            if(g.presentationRank){
+                if(g.abstract())ImGui::TextWrapped("Order unresolved. Relations are checked in finite targets.");
+                for(auto& r:g.relators)MathNotation::expression(GroupConstructions::wordLabel(r)+"=1",16);
+            }
+            if(g.freeWord&&ImGui::MenuItem("Quotient by relations")){
+                presentationSource=nodeMenu;family=21;v.configurePresentation=true;
+                relations=g.rank==1?"a^6":"a^3, b^2, baba";
             }
             if(g.form!=Form::Category&&ImGui::MenuItem("Generate free group on this carrier"))generateFree(nodeMenu);
             if(g.symbolicFree)ImGui::TextDisabled("Symbolic reduced words; basis not enumerated.");
@@ -2317,6 +2817,9 @@ class MathSandbox final : public Panel, private MathDocument {
                         test.exact()?"Exact":test.complex()?"Complex only":"Nonzero composite");
                 }
         }
+        ImGui::Separator();
+        if(ImGui::MenuItem("Copy"))copyDiagram();
+        if(ImGui::MenuItem("Duplicate"))duplicateDiagram();
         ImGui::PopItemWidth();
         ImGui::EndPopup();
     }
@@ -2641,8 +3144,8 @@ class MathSandbox final : public Panel, private MathDocument {
         for (auto& [i,g] : w.objects) {
             if(hidden(i))continue;
             Point a=pos(i);
-            Color col=ImGui::GetStyleColorVec4(ImGuiCol_Text).x>.5f?(object==i?blue:ink):
-                (object==i?IM_COL32(18,107,164,255):IM_COL32(21,27,42,255));
+            Color col=ImGui::GetStyleColorVec4(ImGuiCol_Text).x>.5f?(nodes.contains(i)?blue:ink):
+                (nodes.contains(i)?IM_COL32(18,107,164,255):IM_COL32(21,27,42,255));
             MathNotation::label(c.dl,c.at(a.x,a.y),29*c.z,col,notation(i));
             float rx=std::max(16.f,MathNotation::label(nullptr,{},29,col,notation(i))/2+5);
             if(v.boxing&&(crossing?(a.x+rx>=lo.x&&a.x-rx<=hi.x&&a.y+17>=lo.y&&a.y-17<=hi.y):
@@ -2662,14 +3165,14 @@ class MathSandbox final : public Panel, private MathDocument {
             if(c.hit(a.x,a.y,rx,17)){
 
                 if(ImGui::IsMouseClicked(1)){
-                    context=true;if(nodes.contains(i)&&nodes.size()>1){object=i;arrow=0;target=i;cachedPair={};}else selectNode(i);nodeMenu=i;edgeMenu=0;ImGui::OpenPopup("inspectDiagram");
+                    context=true;if(nodes.contains(i)&&(nodes.size()>1||!edges.empty())){object=i;arrow=0;target=i;cachedPair={};}else selectNode(i);nodeMenu=i;edgeMenu=0;ImGui::OpenPopup("inspectDiagram");
                 }
             }
             if (c.hit(a.x,a.y,rx,17) && clicked) {
                 claimed=true;
                 if(building){
                     if(v.source){
-                        select(v.source);target=i;cachedPair={};
+                        selectNode(v.source);target=i;
                         v.editing=v.source=v.dragging=0;ImGui::OpenPopup("newMap");
                     }
                     continue;
@@ -2683,8 +3186,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 v.dragging=i;
             }
         }
-        if(right&&!context)ImGui::OpenPopup("blankDiagram");
-        if(clicked&&building){v.source=0;return;}
+        if(right&&!context){v.insertion=diagramCursor(v);ImGui::OpenPopup("blankDiagram");}
+        if(clicked&&building){v.source=0;if(claimed)return;}
         if(v.boxing&&!ImGui::IsMouseDown(0)){
             if(std::hypot(hi.x-lo.x,hi.y-lo.y)<2){edges=v.previousEdges;nodes=v.previousNodes;}
             v.boxing=false;
@@ -2692,7 +3195,7 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(clicked&&!claimed){
             v.boxing=true;v.anchor=c.mouse;
-            if(!adding){edges.clear();nodes.clear();}
+            if(!adding){edges.clear();nodes.clear();arrow=firstPick=0;cachedPair={};v.pressedNode=v.dragging=0;}
             v.previousNodes=nodes;v.previousEdges=edges;
         }
     }
@@ -2703,6 +3206,7 @@ class MathSandbox final : public Panel, private MathDocument {
         views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
         auto foundation=FoundationAtlas::build(card.id,card.example);
         auto authored=foundation?std::optional<AtlasSemantics::Scene>{std::move(foundation->scene)}:
+            PresentationAtlas::supported(card.id)?std::optional<AtlasSemantics::Scene>{PresentationAtlas::build(card.id,card.example)}:
             TensorAtlas::supported(card.id)?TensorAtlas::build(card.id,card.example,tensorInputs):
             ChapterIVAtlas::supported(card.id)?ChapterIVAtlas::build(card.id,card.example,groupExampleChoice):
             AnalysisAtlas::supported(card.id)?AnalysisAtlas::build(card.id,analysisInputs):AtlasSemantics::build(card.id,card.example);
@@ -3369,9 +3873,6 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
         ImGui::SetNextItemWidth(116);
         UiTheme::combo("##ribbonProjection",&v.plotMode,"Bands\0Plot\0Hybrid\0");
-        if(ImGui::GetContentRegionAvail().x>145)ImGui::SameLine();
-        UiTheme::toggleButton("Stack products",&v.stackedProducts);
-        if(ImGui::IsItemHovered())ImGui::SetTooltip("Product factor strips (Bands / Hybrid). A column is one actual tuple.");
         if(v.plotMode!=MapPlot::Bands){
             int id=arrow&&scope.arrows.contains(arrow)&&MapPlot::kind(w,arrow)!=MapPlot::Kind::None?arrow:0;
             if(!id&&scope.objects.size()==1&&w.objects.contains(object)){
@@ -3554,7 +4055,7 @@ class MathSandbox final : public Panel, private MathDocument {
         v.rangeCenter=number(j.at("rangeCenter"),-1e9f,1e9f);v.rangeRadius=number(j.at("rangeRadius"),0,1e9f);
         v.epsilon=number(j.at("epsilon"),0,10);v.yaw=number(j.at("yaw"),-1e6f,1e6f);v.tilt=number(j.at("tilt"),-10,10);
         if(j.contains("plotMode"))v.plotMode=integer(j.at("plotMode"),0,2);
-        if(j.contains("stackedProducts"))v.stackedProducts=j.at("stackedProducts").get<bool>();
+        // All product views use their factor rows, including older scenes.
         if(j.contains("plotOptions")){
             auto& options=j.at("plotOptions");require(options.is_array()&&options.size()<=10000,"Invalid plot state");
             for(auto& a:options){
@@ -3856,7 +4357,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Right-click a map to create its graph as an object, with its two projections and inclusion into the ambient product. Select parallel arrows for equalizer/coequalizer, or arrows with a shared target/source for pullback/pushout. A cone or cocone family can induce a checked unique morphism; symbolic rules remain unchecked.");
             ImGui::TextWrapped("Select multiple objects, then right-click a selected object (or empty diagram space) to construct their product or coproduct in the largest common supported category. Select a matching family of arrows and right-click for a unique universal morphism. Dashed arrows with an existence/uniqueness label are mediators; their context menu distinguishes checked finite maps from symbolic universal rules.");
             ImGui::TextWrapped("Wheel over a number strip or real number line scrolls independently; Ctrl+wheel changes the rational sample or real line scale, or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Alt+click an element, graph point or table entry to fix a colored probe; repeat on the same element to remove it. Probes panel also supports entering a full coordinate tuple, removing pins or clearing all. Alt+click on a real coordinate ribbon selects that coordinate with other coordinates zero; Alt+click a plotted point to pin its complete tuple, including fixed slice coordinates. Traces follow forward and reverse compositions separately; numerical inverse search is bounded and not a proof. General multidimensional inverse solving is not inferred from a projection. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
-            ImGui::TextWrapped("Ribbons projection: Stack products displays ordered factor layers of an explicitly constructed product. In a finite stack each column is one complete tuple: wheel scrolls columns, Ctrl+wheel scrolls factors, Alt+click pins the complete tuple. A symbolic factor stack has no inferred element map. Real coordinate products retain continuous coordinate rows. Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
+            ImGui::TextWrapped("Ribbons projection: Products display ordered factor layers. In a finite stack each column is one complete tuple: The front column is the selected tuple. A symbolic factor stack has no inferred element map. Real coordinate products retain continuous coordinate rows. Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
             ImGui::SeparatorText("Categories and functors");
             ImGui::TextWrapped("Open Categories to create a finite free DAG index category or a one-object relation preset. Identities and composites are generated; a directed cycle in a free graph is rejected. Assign each object and generating morphism to a real object/map in the selected workspace category, or to another finite category. Matching relations are checked; symbolic workspace maps are explicitly unchecked. Find limit/colimit builds a cone in Diagram for supported workspace targets, or checks all cones and unique mediators in a finite target category within a search budget. The finite cospan example creates a ready-to-use functor.");
             ImGui::SeparatorText("Mathematical properties");
@@ -3914,7 +4415,7 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             else{v.zoom=1;v.pan={};v.scroll.clear();v.prefixes.clear();v.railFrames.clear();v.yaw=.58f;v.tilt=.42f;}
         }
-        if(!w.objects.empty()){
+        if(!w.objects.empty()&&(v.mode!=Diagram||arrow||!nodes.empty()||!edges.empty())){
             ImGui::SameLine();
             auto p=ImGui::GetCursorScreenPos();
             float width=MathNotation::label(nullptr,{},17,0,notation(object));
@@ -3950,13 +4451,15 @@ class MathSandbox final : public Panel, private MathDocument {
             diagramShortcuts(v,hover);
             if(hover && io.KeyShift && !io.KeyAlt && !io.KeyCtrl && !io.WantTextInput &&
                ImGui::IsKeyPressed(ImGuiKey_A,false)){
-                v.insertion={.5f+(io.MousePos.x-p.x-size.x*.5f-v.pan.x)/(size.x*v.zoom),
-                             .5f+(io.MousePos.y-p.y-size.y*.5f-v.pan.y)/(size.y*v.zoom)};
+                v.insertion=diagramCursor(v);
                 v.source=v.dragging=0;v.boxing=false;
                 ImGui::OpenPopup("objects");
             }
             addObject(v);
-            if(w.objects.empty()){dl->PopClipRect();return;}
+            if(w.objects.empty()){
+                if(hover&&ImGui::IsMouseClicked(1)){v.insertion=diagramCursor(v);ImGui::OpenPopup("blankDiagram");}
+                dl->PopClipRect();diagramMenu(v);return;
+            }
         }
         auto& g=w.objects.at(object);
         float minSize=300;
@@ -3997,7 +4500,10 @@ class MathSandbox final : public Panel, private MathDocument {
         bool standalonePlot=graphPlot||plotArrow&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1&&scope.objects.size()<=2;
         bool rollingWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return FreeCayley::railSpec(w,i).has_value();});
         bool stackWindow=v.stackedProducts&&std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return RibbonVisual::productSpec(w,i).has_value();});
-        bool infinite=!stackWindow&&!plotArrow&&!symbolicWindow&&!rollingWindow&&!realWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
+        bool basisWindow=std::any_of(scope.arrows.begin(),scope.arrows.end(),[&](int k){
+            auto& f=w.arrows.at(k);return !f.basisRule.empty()||(f.first&&Algebra::basisEndpoints(w.objects.at(f.from),w.objects.at(f.to)));
+        });
+        bool infinite=!basisWindow&&!stackWindow&&!plotArrow&&!symbolicWindow&&!rollingWindow&&!realWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
             scope.objects.size()<=(arrow?2:1)&&complexStrip;
         if (v.mode==Ribbons) {
             if(infinite||((plotArrow&&v.plotMode==MapPlot::Hybrid||realWindow)&&!v.whole&&moduleWindow)){
@@ -4019,7 +4525,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 for(int id:scope.objects){
                     auto& obj=w.objects.at(id);
                     if(obj.strips())minSize=std::max(minSize,90.f+56*ribbonRows(obj));
-                    minWidth=std::max(minWidth,48.f*displayCount(id)+90);
+                    minWidth=std::max(minWidth,32.f*std::min(12,displayCount(id))+90);
                 }
             }else minWidth=std::max(minWidth,count*32.f+150);
         }

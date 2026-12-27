@@ -4,6 +4,7 @@
 #include "AtlasSemantics.h"
 #include "AtlasMapEdits.h"
 #include "FiniteDiagram.h"
+#include "GroupConstructions.h"
 #include "../external/json.hpp"
 #include <fstream>
 #include <filesystem>
@@ -19,11 +20,13 @@ namespace Algebra {
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Group,kind,n,m,a,b,x,y,alias,structure,scalars,action,parent,
     embedding,products,generators,labels,tex,rank,freeWord,freeBasis,symbolicFree,integerStep,base,form,
     lo,hi,divisor,subgroup,ambient,unionSet,ringProducts,ringUnit,constructionKind,constructionCategory,
-    constructionFactors,constructionArrows,constructionExact,constructionEdges,emptySet,graphOf,detachedConstruction)
+    constructionFactors,constructionArrows,constructionExact,constructionEdges,emptySet,graphOf,detachedConstruction,basisBlocks,fullDefinition,
+    presentationRank,relators,presentedGenerators,homSource,homTarget,homCategory,homKind)
+NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BasisTerm,source,target,coefficient,stride,shift,only)
 inline void to_json(nlohmann::json& j,const Arrow& f){
     std::vector<std::string> coordinates;for(auto& p:f.coordinateFormulas)coordinates.push_back(p.source);
     j={{"from",f.from},{"to",f.to},{"image",f.image},{"path",f.path},{"first",f.first},{"second",f.second},
-       {"type",int(f.type)},{"columns",f.columns},{"rules",f.rules},{"polynomial",f.polynomial},
+       {"type",int(f.type)},{"basisRule",f.basisRule},{"columns",f.columns},{"rules",f.rules},{"polynomial",f.polynomial},
        {"formula",f.formula.source},{"coordinateFormulas",coordinates},{"relation",int(f.relation)},{"regular",f.regular},
        {"representatives",f.representatives},{"projection",f.projection},{"generatorInclusion",f.generatorInclusion},
        {"emptyMap",f.emptyMap},{"universalKind",f.universalKind},{"universalObject",f.universalObject},{"universalLegs",f.universalLegs}};
@@ -31,6 +34,7 @@ inline void to_json(nlohmann::json& j,const Arrow& f){
 inline void from_json(const nlohmann::json& j,Arrow& f){
     j.at("from").get_to(f.from);j.at("to").get_to(f.to);j.at("image").get_to(f.image);j.at("path").get_to(f.path);
     j.at("first").get_to(f.first);j.at("second").get_to(f.second);j.at("type").get_to(f.type);
+    if(j.contains("basisRule"))j.at("basisRule").get_to(f.basisRule);
     j.at("columns").get_to(f.columns);j.at("rules").get_to(f.rules);j.at("polynomial").get_to(f.polynomial);
     auto formula=j.at("formula").get<std::string>();if(!formula.empty()){
         f.formula=RealMath::Formula(formula);if(!f.formula.valid())throw std::runtime_error("Invalid real formula");
@@ -75,6 +79,12 @@ inline void validateGroup(const Json& j,Group& g){
     number(j.at("x"),-100000,100000);number(j.at("y"),-100000,100000);
     number(j.at("lo"),-1e9f,1e9f);number(j.at("hi"),-1e9f,1e9f);
     require(int64_t(j.at("n").get<int>())*j.at("m").get<int>()<=4096,"Carrier too large");
+    if(j.contains("basisBlocks"))integer(j.at("basisBlocks"),1,256);
+    if(j.contains("presentationRank"))integer(j.at("presentationRank"),0,26);
+    if(j.contains("homKind"))integer(j.at("homKind"),0,5);
+    if(j.contains("homCategory"))integer(j.at("homCategory"),0,int(Morph::Formal));
+    for(auto key:{"homSource","homTarget"})if(j.contains(key))integer(j.at(key),0,100000000);
+    if(j.contains("relators"))require(j.at("relators").is_array()&&j.at("relators").size()<=32,"Too many relations");
     g=j.get<Group>();int n=g.size();
     integer(j.at("a"),0,std::max(0,n-1));integer(j.at("b"),0,std::max(0,n-1));
     require(!g.emptySet||(g.kind==Kind::Cyclic&&g.n==1&&g.m==1&&g.set()&&g.labels.empty()),"Invalid empty set");
@@ -99,6 +109,15 @@ inline void validateGroup(const Json& j,Group& g){
     require(!g.symbolicFree||(g.abstract()&&!g.freeWord),"Invalid symbolic free group");
     require(!g.module()||g.abstract()||g.scalars>0,"Invalid scalar ring");
     require(g.lo<=g.hi,"Reversed interval");
+    if(g.presentationRank){
+        require(g.structure==Structure::Group&&(g.abstract()||g.kind==Kind::Tabulated),"Invalid presented group");
+        for(auto& relation:j.at("relators")){
+            integers(relation,256,-g.presentationRank,g.presentationRank);
+            for(auto& k:relation)require(k!=0,"Invalid generator letter");
+        }
+        integers(j.at("presentedGenerators"),26,0,n-1);
+        require(g.presentedGenerators.size()==size_t(g.abstract()?0:g.presentationRank),"Missing generator images");
+    }
     integers(j.at("embedding"),4096,0,100000000);
     integers(j.at("generators"),4096,0,std::max(0,n-1));
     require(g.labels.empty()||(!g.abstract()&&g.labels.size()==size_t(n)),"Invalid element labels");
@@ -148,7 +167,13 @@ inline Workspace graph(const Json& j){
         require(w.objects.emplace(id,std::move(g)).second,"Duplicate object ID");
     }
     for(auto& [id,g]:w.objects){
-        for(int ref:{g.parent,g.freeBasis,g.subgroup,g.ambient})require(!ref||w.objects.contains(ref),"Missing object reference");
+        if(g.homKind){
+            require(g.homSource&&g.homTarget&&(g.homKind==1||g.homSource==g.homTarget),"Malformed Hom object");
+            if(g.homKind>=4)require(g.homCategory==int(Morph::Group),"Invalid automorphism category");
+        }
+        if(g.presentationRank&&!g.abstract())for(auto& r:g.relators)
+            require(GroupConstructions::substitute(g,g.presentedGenerators,r)==0,"Invalid relation");
+        for(int ref:{g.parent,g.freeBasis,g.subgroup,g.ambient,g.homSource,g.homTarget})require(!ref||w.objects.contains(ref),"Missing object reference");
         std::set<int> chain;for(int child=id;child;child=w.objects.at(child).parent)
             require(chain.insert(child).second,"Cyclic subobject tree");
     }
@@ -174,9 +199,21 @@ inline Workspace graph(const Json& j){
         if(j.contains("universalKind"))integer(j.at("universalKind"),0,6);
         if(j.contains("universalObject"))integer(j.at("universalObject"),0,100000000);
         if(j.contains("universalLegs"))integers(j.at("universalLegs"),32,0,100000000);
+        if(j.contains("basisRule")){
+            auto& terms=j.at("basisRule");
+            require(terms.is_array()&&terms.size()<=256,"Invalid linear rule");
+            for(auto& t:terms)for(auto field:{"source","target","coefficient","stride","shift","only"})
+                integer(t.at(field),-1000000,1000000);
+        }
         Arrow f=j.get<Arrow>();
         require(w.objects.contains(f.from)&&w.objects.contains(f.to),"Missing arrow endpoint");
         auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
+        if(!f.basisRule.empty()){
+            require((f.type==Morph::Module?Categorical::sameScalars(a,b):f.type==Morph::Group)&&
+                !f.first&&!f.second&&f.path==Map{id}&&f.image.empty()&&f.columns.empty()&&f.rules.empty()&&
+                f.coordinateFormulas.empty()&&!f.formula.valid()&&f.polynomial.empty()&&validBasisRule(a,b,f.basisRule),
+                "Invalid linear map on generators");
+        }
         if(!f.coordinateFormulas.empty()){
             require(coordinateFormulaEndpoints(a,b)&&f.type==Morph::Function&&!f.first&&!f.second&&!f.path.empty()&&
                 f.image.empty()&&f.columns.empty()&&f.polynomial.empty()&&!f.formula.valid()&&int(f.coordinateFormulas.size())==b.rank&&
@@ -213,6 +250,17 @@ inline Workspace graph(const Json& j){
     for(auto& [id,g]:w.objects){
         if(g.constructionKind){
             validationWork+=uint64_t(g.size())*g.size();require(validationWork<=30000000,"Categorical validation exceeds work budget");
+        }
+        // Older scenes stored countable sums and their canonical legs as text.
+        if(!g.rank&&g.constructionCategory==int(Morph::Module)&&(g.constructionKind==Categorical::Product||
+            g.constructionKind==Categorical::Coproduct)&&Categorical::validConstruction(w,id)){
+            if(int blocks=Categorical::countableBlocks(w,g.constructionFactors)){
+                g.rank=-1;g.basisBlocks=blocks;g.form=Form::Module;
+                for(size_t i=0;i<g.constructionArrows.size();i++){
+                    int k=g.constructionArrows[i];auto& leg=w.arrows.at(k);
+                    leg.rules.clear();leg.basisRule=Categorical::basisLeg(w,g,i);
+                }
+            }
         }
         require(g.constructionKind==FiniteDiagram::Graph?FiniteDiagram::validGraph(w,id):g.constructionKind>=FiniteDiagram::Limit?FiniteDiagram::validDiagramConstruction(w,id):Categorical::validConstruction(w,id),"Invalid categorical construction");
     }
