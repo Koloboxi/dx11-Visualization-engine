@@ -524,3 +524,49 @@ ImGui input and keyboard behavior. Scientific scene and ribbon colors remain
 separate from the application chrome. The workspace gallery, chevron combos,
 light/dark contrast, theme switching and actual mouse clicks have portable
 regression coverage.
+
+### Math workspace architecture
+
+The mathematical sandbox uses one source of semantic truth. It is not necessary
+to construct an ImGui window to create or edit an algebraic document.
+
+- **Model:** `MathDocumentModel.h` owns the `Algebra::Workspace`, categories,
+  shared selection, derived records, proof bindings, probes and investigation
+  parameters. The existing `Group`/ `Arrow` storage and object IDs remain
+  compatible with version-1 scene files. Original diagram coordinates remain
+  in this legacy storage during migration.
+- **Commands:** `MathConstruction.h` provides free objects/bases, presentations,
+  products/coproducts, Hom-family creation, and map replacement with affected
+  identities. `Algebra::constructionImpact` computes reverse dependencies
+  across recorded universal constructions. A changed input invalidates
+  dependent certificates transitively without deleting user objects or maps.
+  The old carrier is an explicitly detached snapshot: arbitrary downstream
+  maps cannot safely be retyped automatically when carrier cardinalities
+  change. Live reconstruction of general dependent subobjects is a separate
+  next step.
+- **Numerical evaluation:** `Workspace::evaluateScalar` and
+  `evaluateCoordinateResult` return checked numerical results or structured
+  failures (unsupported, outside domain/codomain, undefined, budget). All
+  scalar and coordinate views, graph projections, probes and property samples
+  consume these shared evaluations. A rejected diagnostic value is not a
+  valid image; intermediate domain failures cannot be bypassed by composition.
+  A floating sample does not certify rationality or totality. User-editable
+  labels no longer determine whether a carrier is a numerical ribbon.
+- **Presentation and history:** `MathPresentation.h` derives captions and
+  decoration policy from model records; `MathHistory.h` observes mathematical
+  edits with gesture coalescing and snapshots the model, not pane cameras or
+  transient editing forms. `gui/MathViewState.h` holds independent pane state;
+  `gui/MathDocument.h` provides a migration facade for the existing controller.
+- **Atlas and scene lifecycle:** `MathAtlasDocument.h` turns plain card
+  descriptors into model records without the atlas widget.
+  `gui/MathSceneCodec.h` transforms a document and resolved proof into the
+  existing scene JSON; `gui/MathSceneDemos.h` provides the eleven prepared
+  records. Opening several scenes in a tab retains up to twelve previous or
+  forward workspace snapshots (Restore previous/next workspace), including
+  saved pins and view layout. This is separate from the graph Undo/Redo
+  timeline and is intentionally not an automatic disk recovery system.
+
+The `math_architecture` regression compiles the model/commands/atlas/history
+without ImGui and exercises typed constructions, numerical failures,
+transitive certificate invalidation and scene navigation. The existing UI
+regressions exercise actual panes, including traversal of scene history.

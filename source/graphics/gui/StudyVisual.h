@@ -1,4 +1,5 @@
 ﻿#pragma once
+#include "../MathText.h"
 #include "MathNotation.h"
 #include "MathCanvasStyle.h"
 #include "../RealFormula.h"
@@ -75,11 +76,7 @@ struct Paint {
 };
 // Bands between graduated number lines. Both the atlas and user-defined
 // maps use the same normalized x coordinate, with a separate range scale.
-inline S decimal(double x){
-    char buf[40];
-    std::snprintf(buf,sizeof(buf),"%.4g",std::abs(x)<1.e-9?0.:x);
-    return buf;
-}
+inline S decimal(double x){return MathPresentation::decimal(x);}
 struct Probe {
     int side=0;
     double x=0,y=0;

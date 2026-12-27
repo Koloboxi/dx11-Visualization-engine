@@ -23,200 +23,21 @@
 #include <set>
 #include <sstream>
 
-struct MathDocument {
-    using Group = Algebra::Group;
-    using Kind = Algebra::Kind;
-    using Map = Algebra::Map;
-    using Point = ImVec2;
-    using Color = ImU32;
-    using Str = std::string;
-
-    enum Mode { Cayley, Table, Ribbons, Diagram, Proof };
-    struct View {
-        int mode;
-        float zoom = 1;
-        Point pan{};
-        int dragging = 0,pressedNode=0;
-        Point pressPosition{};
-        bool boxing=false;
-        int source=0;
-        float length=160;
-        std::set<int> previousNodes,previousEdges;
-        struct Scroll {float offset=0,goal=0;};
-        std::map<std::pair<int,int>,Scroll> scroll;
-        Point anchor{},offset{};
-        bool decorated = true, product=false, whole=false;
-        StudyAtlas::Reading reading=StudyAtlas::Proof;
-        int binding=0, generator=0,editing=0;
-        bool editPending=false,configurePresentation=false;
-        std::optional<Algebra::Arrow> pending;
-        Point wire{};
-        Str error;
-        double errorUntil=0;
-        bool expandInclusions=true;
-        float domainCenter=0;
-        Point insertion{};
-        float domainRadius=3.14159265f;
-        float yaw=.58f, tilt=.42f;
-        std::map<int,std::map<int,Map>> prefixes; // actual block identity, no four-block cap
-        std::map<std::pair<int,int>,std::pair<int,int>> railFrames;
-        bool rowHover=false;
-        // Positions in normalized canvas coordinates, local to this pane.
-        std::map<int,Point> ribbonPositions,focusPositions;
-        std::set<int> focusObjects;
-        int ribbonDrag=0;
-        Point ribbonOffset{};
-        bool ribbonClaimed=false;
-        std::map<int,Point> detailOffsets;
-        Point detailShift(auto& c,int slot,float x,float y,float width){
-            Point& delta=detailOffsets[slot];
-            if(ribbonDrag==slot&&ImGui::IsMouseDragging(0,2.f))
-                delta={c.mouse.x-ribbonOffset.x,c.mouse.y-ribbonOffset.y};
-            if(c.hit(x+delta.x,y+delta.y,width*.5f,12)){
-                ribbonClaimed=true;ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
-                if(ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
-                    ribbonDrag=slot;ribbonOffset={c.mouse.x-delta.x,c.mouse.y-delta.y};
-                }
-            }
-            return delta;
-        }
-        void syncPositions(const Algebra::Workspace& w){
-            ribbonPositions.clear();focusPositions.clear();detailOffsets.clear();ribbonDrag=0;
-            for(auto& [i,g]:w.objects)ribbonPositions[i]={g.x,g.y};
-        }
-        void zoomAt(Point cursor,float wheel){
-            float next=std::clamp(zoom*std::pow(1.13f,wheel),.25f,5.f);
-            float scale=next/zoom;
-            auto panTo=[&](float a,float b,float p,float m){
-                float x=m-(a+b)*.5f;
-                return x+(p-x)*scale;
-            };
-            pan={panTo(canvasMin.x,canvasMax.x,pan.x,cursor.x),panTo(canvasMin.y,canvasMax.y,pan.y,cursor.y)};
-            zoom=next;
-        }
-        float rangeRadius=0,rangeCenter=0,epsilon=.24f;
-        RibbonVisual::Probe probe;
-        int plotMode=MapPlot::Bands;
-        bool stackedProducts=true;
-        std::map<int,MapPlot::Options> plotOptions;
-        int plottedArrows=0;
-        int plottedPoints=0;
-        int realAxesDrawn=0;
-        int plotDrag=0,plotRotate=0;
-        bool plotCaptured=false;
-        std::map<int,std::array<float,4>> plotRects;
-        Point canvasMin{},canvasMax{}; // actual canvas geometry, not persisted
-    };
-    // A snapshot keeps its document identity through undo and scene switches.
-    std::shared_ptr<const int> identity=std::make_shared<const int>(0);
-    Algebra::Workspace w;
-    CategoryDiagram::Records categories;
-    std::vector<ElementProbes::Pin> elementPins;
-    int object = 1, arrow = 1, target = 2;
-    using Morph=Algebra::Morph;
-    using Structure=Algebra::Structure;
-    using Form=Algebra::Form;
-    using Relation=Algebra::Relation;
-    int principal=2;
-    int scalarChoice=0, rank=2,degree=3,prime=2;
-    bool countable=false, computed=true;
-    std::map<int,Str> names;
-    std::map<int,std::pair<int,bool>> derived;
-    std::vector<Map> columns;
-    std::vector<Str> rules;
-    Str inputWord;
-    Str realInput="sin(x)";
-    std::vector<Str> coordinateInput;
-    int numericalRank=1;
-    float intervalBounds[2]={-1,1};
-    int intervalCount=1,abstractForm=0;
-    Map argument;
-    int lastEditor=-1;
-    int firstPick=0;
-    int mapKind=0,baseKind=0,action=0,modulus=6,subIndex=0,subBase=0;
-    Map values;
-    std::vector<Map> options;
-    struct Polynomial {
-        int a[4]{1,0,1,0},b[4]{1,1,0,0},x=2,op=0;
-        Str result()const{
-            int c[7]{};
-            for(int i=0;i<4;i++){
-                if(op==0)c[i]=a[i]+b[i];
-                if(op==1)for(int j=0;j<4;j++)c[i+j]+=a[i]*b[j];
-                if(op==2)c[0]=c[0]*x+a[3-i];
-            }
-            Str value;
-            for(int i=6;i>=0;i--)if(c[i]){
-                if(c[i]>0&&!value.empty())value+="+";
-                value+=std::to_string(c[i]);
-                if(i)value+="x";
-                if(i>1)value+="^"+std::to_string(i);
-            }
-            return value.empty()?"0":value;
-        }
-    };
-    std::map<int,Polynomial> polys;
-    std::set<int> subsetChoice;
-    std::map<int,Str> samples;
-    static const char* typeName(Morph t){
-        static const char* names[]={"Grp","Set","Ring","Mod","Formal"};
-        return names[int(t)];
-    }
-    int family = 0, n = 6, m = 2;
-    std::pair<int,int> cachedPair{};
-    std::vector<Map> maps;
-    Map chain,section;
-    struct Ends {int kernel=0,cokernel=0;bool showKernel=false,showCokernel=showKernel;};
-    std::map<int,Ends> ends;
-    std::map<int,int> auxiliary;
-    enum { Plain=0, Mono=1, Epi=2, Both=3, Iso=7 };
-    std::map<int,int> properties;
-    std::set<int> nodes,edges;
-    int snakeLink=0;
-    std::map<int,int> curried;
-    int nodeMenu=0,edgeMenu=0;
-    std::map<int,int> ownedBasis; // generated basis -> free object
-    std::set<int> shownBasis;
-    bool hidden(int id)const{
-        if(ownedBasis.contains(id)&&w.objects.contains(ownedBasis.at(id))&&!shownBasis.contains(id))return true;
-        auto it=auxiliary.find(id);
-        if(it==auxiliary.end())return false;
-        auto found=ends.find(it->second);
-        if(found==ends.end()||!w.arrows.contains(it->second))return true;
-        auto& e=found->second;
-        if(w.arrows.contains(e.kernel)&&w.arrows.at(e.kernel).from==id)return !e.showKernel;
-        return !e.showCokernel;
-    }
-    int testedProjection=0;
-    std::map<int,Str> nodeTex,edgeTex;
-    int layout = 1;
-    float ratio = .5f;
-    View views[4] = {{Diagram},{Ribbons},{Cayley},{Table}};
-    double start = 0;
-    Map highlights;
-    std::vector<AtlasSemantics::Step> bindings;
-    std::vector<AtlasMapEdits::Batch> undoTables,redoTables;
-    Str tableMessage;
-    AnalysisAtlas::Inputs analysisInputs;
-    TensorAtlas::Inputs tensorInputs;
-    int groupExampleChoice=0;
-    AnalysisLab::State analysisLab;
-    int exampleOrder=0,exampleDivisor=0; // zero denotes the authored defaults
-    int lastStep=-1;
-    std::map<int,int> examples;
-};
+#include "MathDocument.h"
+#include "MathSceneCodec.h"
+#include "MathSceneDemos.h"
+#include "../MathHistory.h"
+#include "../MathSceneNavigation.h"
+#include "../MathConstruction.h"
+#include "../MathAtlasDocument.h"
+#include "../MathPresentation.h"
 
 class MathSandbox final : public Panel, private MathDocument {
     friend struct SandboxTest;
     StudyAtlas atlas;
     std::map<Str,MathDocument> documents;
     Str active;
-    struct History {
-        std::optional<MathDocument> baseline;
-        std::vector<MathDocument> undo,redo;
-        bool gesture=false;
-    };
-    std::map<Str,History> histories;
+    std::map<Str,MathHistory> histories;
     int shortcutFrame=-1;
     CategoryPanel::State categoryPanel;
     PropertiesPanel::State propertiesPanel;
@@ -304,60 +125,28 @@ class MathSandbox final : public Panel, private MathDocument {
     bool analysisOpen=false;
     Point analysisButtonMin{},analysisButtonMax{},analysisExampleMin{},analysisExampleMax{},
         analysisFocusMin{},analysisFocusMax{},analysisParameterMin{},analysisParameterMax{};
-    static bool edited(const MathDocument& a,const MathDocument& b){
-        if(a.w.nextObject!=b.w.nextObject||a.w.nextArrow!=b.w.nextArrow||a.w.objects.size()!=b.w.objects.size()||
-           a.w.arrows.size()!=b.w.arrows.size())return true;
-        for(auto& [i,g]:a.w.objects){
-            if(!b.w.objects.contains(i))return true;
-            auto p=g,q=b.w.objects.at(i);p.a=q.a;p.b=q.b; // mathematical probe selection is not an edit
-            if(!(p==q))return true;
-        }
-        for(auto& [i,f]:a.w.arrows)if(!b.w.arrows.contains(i)||!f.sameState(b.w.arrows.at(i)))return true;
-        auto present=[](auto value){std::erase_if(value,[](auto& p){return p.second.empty();});return value;};
-        auto props=[](auto value){std::erase_if(value,[](auto& p){return p.second==0;});return value;};
-        return a.categories!=b.categories||a.analysisLab!=b.analysisLab||a.analysisInputs!=b.analysisInputs||a.tensorInputs!=b.tensorInputs||a.groupExampleChoice!=b.groupExampleChoice||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
-            present(a.names)!=present(b.names)||present(a.nodeTex)!=present(b.nodeTex)||present(a.edgeTex)!=present(b.edgeTex)||
-            props(a.properties)!=props(b.properties)||a.shownBasis!=b.shownBasis||a.ownedBasis!=b.ownedBasis;
-    }
     void captureHistory(){
-        auto& h=histories[active];auto& self=static_cast<MathDocument&>(*this);
+        auto& h=histories[active];auto& self=static_cast<MathDocumentModel&>(*this);
         categories.prune(w);
         ElementProbes::prune(elementPins,w);
         if(analysisLab.arrow&&!w.arrows.contains(analysisLab.arrow))analysisLab.arrow=0;
-        if(!h.baseline||h.baseline->lastStep!=lastStep){h.baseline=self;h.gesture=false;return;}
-        bool held=ImGui::IsMouseDown(0);
-        if(edited(*h.baseline,self)){
-            if(!h.gesture){
-                if(h.undo.size()>=24)h.undo.erase(h.undo.begin());
-                h.undo.push_back(*h.baseline);h.redo.clear();
-            }
-            h.baseline=self;h.gesture=held;
-        }
-        if(!held)h.gesture=false;
+        h.observe(self,ImGui::IsMouseDown(0));
     }
-    void restoreDocument(MathDocument snapshot){
-        auto& self=static_cast<MathDocument&>(*this);
-        auto step=lastStep;auto computedNow=computed;
-        int oldLayout=layout;float oldRatio=ratio;
-        std::array<View,4> oldViews{views[0],views[1],views[2],views[3]};
+    void restoreDocument(MathDocumentModel snapshot){
+        auto& self=static_cast<MathDocumentModel&>(*this);
+        auto step=lastStep;
         auto pins=std::move(elementPins);
-        self=std::move(snapshot);elementPins=std::move(pins);ElementProbes::prune(elementPins,w);lastStep=step;computed=computedNow;layout=oldLayout;ratio=oldRatio;
-        for(int i=0;i<4;i++)views[i]=std::move(oldViews[i]);
+        self=std::move(snapshot);elementPins=std::move(pins);ElementProbes::prune(elementPins,w);lastStep=step;
         auto reset=[](View& v){v.ribbonDrag=0;v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;v.pending.reset();v.previousNodes.clear();v.previousEdges.clear();};
         for(auto& v:views)reset(v);for(auto& [i,v]:windows)reset(v);
-        std::erase_if(nodes,[&](int i){return !w.objects.contains(i)||hidden(i);});
-        std::erase_if(edges,[&](int i){return !w.arrows.contains(i);});
-        if(!w.objects.contains(object))object=w.objects.empty()?0:w.objects.begin()->first;
-        if(!w.arrows.contains(arrow))arrow=0;
-        if(!w.objects.contains(target))target=object;
-        cachedPair={};
+        reconcileSelection();
+        cachedPair={};lastEditor=-1;
     }
     bool historyStep(bool forward){
-        auto& h=histories[active];auto& src=forward?h.redo:h.undo;auto& dst=forward?h.undo:h.redo;
-        if(src.empty())return false;
-        dst.push_back(static_cast<const MathDocument&>(*this));
-        auto snapshot=std::move(src.back());src.pop_back();restoreDocument(std::move(snapshot));
-        h.baseline=static_cast<const MathDocument&>(*this);h.gesture=false;return true;
+        auto& h=histories[active];
+        auto snapshot=h.take(static_cast<const MathDocumentModel&>(*this),forward);
+        if(!snapshot)return false;
+        restoreDocument(std::move(*snapshot));h.sync(static_cast<const MathDocumentModel&>(*this));return true;
     }
     // Keep an immutable snapshot so deleting or editing the originals after Copy is safe.
     inline static std::shared_ptr<const MathDocument> clipboard;
@@ -528,8 +317,7 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         // Re-select the current proof step on the rebuilt graph.
         self.lastStep=-1;synchronize();
-        auto& h=histories[active];if(h.undo.size()>=24)h.undo.erase(h.undo.begin());
-        h.undo.push_back(std::move(previous));h.redo.clear();h.baseline=self;h.gesture=false;
+        histories[active].record(static_cast<MathDocumentModel&>(previous),self);
     }
     void applyAnalysisInputs(const AnalysisAtlas::Inputs& inputs){
         if(atlas.open&&AnalysisAtlas::supported(atlas.card().id))rebuildExample(inputs);
@@ -652,7 +440,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::EndPopup();
         }
     }
-    struct ProofStep {Str reason,tex;int node=0,map=0;};
+    using ProofStep=MathSceneCodec::ProofStep;
     Str statement,leanDraft;
     std::vector<ProofStep> draft{ProofStep{}};
     int currentStep=0;
@@ -661,7 +449,7 @@ class MathSandbox final : public Panel, private MathDocument {
     bool helpOpen=false;
     Str sceneName="My scene",sceneMessage;
     bool overwriteScene=false;
-    std::optional<MathSceneIO::Json> previousWorkspace;
+    MathSceneNavigation sceneNavigation;
     static constexpr Color bg = MathCanvasStyle::dark;
     static constexpr Color ink = IM_COL32(234,239,250,255);
     static constexpr Color muted = IM_COL32(151,168,195,255);
@@ -674,96 +462,24 @@ class MathSandbox final : public Panel, private MathDocument {
         ImGui::ColorConvertHSVtoRGB(std::fmod(.56f+i*.618034f,1.f),.55f,.96f,r,g,b);
         return IM_COL32(int(255*r),int(255*g),int(255*b),alpha);
     }
-    static Str id(int i) { return "X"+std::to_string(i); }
-    static Str fid(int i) { return "f"+std::to_string(i); }
-    Str name(int i) const {
-        auto& g=w.objects.at(i);
-        if(names.contains(i)&&!names.at(i).empty())return names.at(i)+"   "+g.type();
-        if(g.alias.empty()&&g.abstract()&&g.tex.empty()&&!nodeTex.contains(i))return id(i);
-        return g.type();
-    }
-    Str title(int i) const {
-        auto& f = w.arrows.at(i);
-        return fid(i)+"   "+name(f.from)+" -> "+name(f.to);
-    }
-    void select(int i) {
-        object = i;
-        if (!w.arrows.contains(arrow) || w.arrows.at(arrow).from != i) {
-            arrow = 0;
-            for (auto& [k,f] : w.arrows) if (f.from == i) { arrow=k; break; }
-        }
-        if (!w.objects.contains(target))
-            target = i;
-        start = ImGui::GetTime();
-    }
+    MathPresentation::Labels labels()const{return {*this,computed};}
+    static Str id(int i){return MathPresentation::Labels::id(i);}
+    static Str fid(int i){return MathPresentation::Labels::fid(i);}
+    Str name(int i)const{return labels().name(i);}
+    Str title(int i)const{return labels().title(i);}
+    void select(int i){chooseObject(i);start=ImGui::GetTime();}
     void selectNode(int i){
         select(i);arrow=0;target=i;cachedPair={};edges.clear();nodes={i};
     }
-    void addBasis(int k){
-        auto& g=w.objects.at(k);
-        if(g.freeBasis||(!g.freeWord&&!g.module()&&!g.symbolicFree&&!g.alias.starts_with("Free abelian"))||!g.abstract()||(!g.rank&&!g.symbolicFree))return;
-        Group b{Kind::Cyclic,std::max(1,g.rank),1};b.structure=Structure::Set;b.form=Form::Set;
-        if(g.rank<0||g.symbolicFree){b={Kind::Abstract,1,1};b.structure=Structure::Set;b.form=Form::Set;b.base="N";b.rank=1;b.tex="\\mathbb{N}";}
-        else for(int i=1;i<=g.rank;i++)b.labels.push_back(g.freeWord&&i<=26?Str(1,char('a'+i-1)):"e_{"+std::to_string(i)+"}");
-        int basis=w.add(b);nodeTex[basis]=g.symbolicFree?"\\mathbb{N}":"S_{"+std::to_string(k)+"}";
-        auto& base=w.objects.at(basis);base.x=g.x;base.y=g.y+(g.y>.5f?-.32f:.32f);
-        g.freeBasis=basis;ownedBasis[basis]=k;
-        std::vector<Map> columns;
-        if(g.rank>0)for(int j=0;j<g.rank;j++){
-            if(g.freeWord)columns.push_back({j+1});
-            else {Map v(g.rank);v[j]=1;columns.push_back(std::move(v));}
-        }
-        int f=w.byRule(basis,k,Morph::Function,std::move(columns),{g.symbolicFree?"s\\mapsto [s]":"s\\mapsto e_s"});
-        auto& inc=w.arrows.at(f);inc.generatorInclusion=true;inc.relation=Relation::Inclusion;
-
-        edgeTex[f]="\\iota";properties[f]=Mono;
-    }
+    void addBasis(int k){MathConstruction::addBasis(*this,k);}
     void generateFree(int basis){
-        if(!w.objects.contains(basis)||w.objects.at(basis).form==Form::Category)return;
-        int f=w.freeGroup(basis),k=w.arrows.at(f).to;auto& g=w.objects.at(k);
-        g.x=w.objects.at(basis).x;g.y=w.objects.at(basis).y+(w.objects.at(basis).y>.5f?-.33f:.33f);
-        nodeTex[k]="F("+notation(basis)+")";edgeTex[f]="\\iota";properties[f]=Mono;
-        selectNode(k);
+        if(!w.objects.contains(basis))return;
+        if(int k=MathConstruction::generateFree(*this,basis,notation(basis)))selectNode(k);
     }
-    void attachFreeBases(){
-        for(auto& [i,g]:w.objects){
-            auto d=g.numbers(notation(i));
-            if(d!=Algebra::NumberDomain::None&&!g.rank){
-                g.rank=1;
-                switch(d){
-                    case Algebra::NumberDomain::Natural:g.base="N";break;
-                    case Algebra::NumberDomain::Integer:g.base="Z";break;
-                    case Algebra::NumberDomain::Rational:g.base="Q";break;
-                    case Algebra::NumberDomain::Real:g.base="R";break;
-                    case Algebra::NumberDomain::Complex:g.base="C";break;
-                    default:break;
-                }
-            }
-        }
-        Map ids;for(auto& [i,g]:w.objects)if(g.abstract()&&(g.freeWord||(g.module()&&g.rank!=0&&g.alias.starts_with("Free"))))ids.push_back(i);
-        for(int i:ids)addBasis(i);
-    }
-    void selectArrow(int i) {
-        arrow = i;
-        cachedPair={};
-        select(w.arrows.at(i).from);
-        target = w.arrows.at(i).to;
-    }
-    int includeObjects(int child,int parent){
-        int i=w.byRule(child,parent,Morph::Function,{});
-        w.arrows.at(i).relation=Relation::Inclusion;
-        properties[i]=Mono;edgeTex[i]="\\iota";
-        return i;
-    }
+    void selectArrow(int i){chooseArrow(i);cachedPair={};start=ImGui::GetTime();}
+    int includeObjects(int child,int parent){return MathConstruction::includeObjects(*this,child,parent);}
     int interval(double a,double b,float x,float y,Str tex="",int parent=0){
-        Group g{Kind::Abstract,1,1};
-        g.structure=Structure::Set;g.form=Form::Interval;g.lo=a;g.hi=b;g.parent=parent;
-        g.alias="Interval";g.base="R";g.rank=1;
-        g.tex=tex.empty()?"["+RibbonVisual::decimal(a)+","+RibbonVisual::decimal(b)+"]":tex;
-        int k=w.add(g);
-        w.objects.at(k).x=x;w.objects.at(k).y=y;
-        if(parent)includeObjects(k,parent);
-        return k;
+        return MathConstruction::interval(*this,a,b,x,y,std::move(tex),parent);
     }
     void addObject(View& v) {
         static const char* labels[]={"Cyclic","Dihedral","Direct product","Abstract object","Finite set",
@@ -1072,33 +788,10 @@ class MathSandbox final : public Panel, private MathDocument {
         undoTables.push_back(std::move(batch));redoTables.clear();
     }
     void updateMap(int id,Algebra::Arrow replacement,bool record=true){
-        auto& original=w.arrows.at(id);
-        if(original.relation==Relation::Sequence)replacement.relation=Relation::Sequence;
-        AtlasMapEdits::Batch history;
-        if(!original.first&&!original.image.empty()&&original.image!=replacement.image&&
-           original.image.size()==replacement.image.size()){
-            if(record)history.push_back({id,original.from,original.to,original.type,original.image,replacement.image});
-            // A table edit changes the function, not the role of the edge.
-            replacement.relation=original.relation;replacement.regular=original.regular;replacement.projection=original.projection;
-        }
-        auto changed=w.replace(id,std::move(replacement));
-        // A finite action and its permutation representation share the
-        // same data. The latter is the editable generator presentation.
-        for(auto [action,key]:curried)if(id==key&&w.arrows.contains(action)){
-            auto& rho=w.arrows.at(key);
-            if(rho.image.empty())continue;
-            auto alpha=w.arrows.at(action);
-            int n=w.objects.at(alpha.to).size();
-            for(int i=0;i<int(rho.image.size());i++){
-                Map permutation(n);std::iota(permutation.begin(),permutation.end(),0);
-                for(int rank=0;rank<rho.image[i];rank++)std::next_permutation(permutation.begin(),permutation.end());
-                std::copy(permutation.begin(),permutation.end(),alpha.image.begin()+n*i);
-            }
-            changed.merge(w.replace(action,std::move(alpha)));
-        }
+        auto change=MathConstruction::replaceMap(*this,id,std::move(replacement),record);
+        auto& changed=change.changed;
         for(int key:changed){
             if(!w.arrows.contains(key))continue;
-            properties.erase(key);
             // Old materialized subobjects may have user arrows attached.
             // Keep those as independent objects, never as current kernels.
             if(!ends.contains(key))continue;
@@ -1122,7 +815,7 @@ class MathSandbox final : public Panel, private MathDocument {
         std::erase_if(edges,[&](int k){return !w.arrows.contains(k);});
         if(std::any_of(chain.begin(),chain.end(),[&](int k){return !w.arrows.contains(k);}))chain.clear();
         finishMap(id,false);
-        rememberTables(std::move(history));
+        rememberTables(std::move(change.tables));
     }
     bool replayTables(const AtlasMapEdits::Batch& batch,bool forward){
         for(auto& e:batch){
@@ -1705,21 +1398,8 @@ class MathSandbox final : public Panel, private MathDocument {
     int presentationRank=2,presentationSource=0;
     Str relations="a^3, b^2, baba";
     int presentGroup(int source,int rank,const std::vector<Map>& relators,Point position){
-        auto p=GroupConstructions::presented(rank,relators);
-        if(!source){
-            Group free{Kind::Abstract,1,1};free.freeWord=true;free.rank=rank;free.form=Form::Group;
-            free.tex="F_{"+std::to_string(rank)+"}";free.alias="Free group";
-            source=w.add(free);w.objects.at(source).x=position.x;
-            w.objects.at(source).y=position.y+(position.y>.5f?-.32f:.32f);
-            addBasis(source);
-        }
-        int quotient=w.add(p);w.objects.at(quotient).x=position.x;w.objects.at(quotient).y=position.y;
-        std::vector<Map> columns;std::vector<Str> rules;
-        for(int x:p.presentedGenerators)columns.push_back({x});
-        if(p.abstract())for(int i=0;i<rank;++i)rules.push_back("\\bar{"+Str(1,char('a'+i))+"}");
-        int q=w.byRule(source,quotient,Morph::Group,std::move(columns),std::move(rules));
-        w.arrows.at(q).relation=Relation::Projection;properties[q]=Epi;edgeTex[q]="q";
-        selectNode(quotient);return quotient;
+        int k=MathConstruction::presentGroup(*this,source,rank,relators,position.x,position.y);
+        selectNode(k);return k;
     }
     void presentationEditor(View& v){
         int source=presentationSource;
@@ -1746,9 +1426,7 @@ class MathSandbox final : public Panel, private MathDocument {
     int constructSelected(int kind){
         Map factors(nodes.begin(),nodes.end());std::vector<Str> labels;
         for(int i:factors)labels.push_back(notation(i));
-        auto r=Categorical::construct(w,factors,kind,std::move(labels));
-        for(size_t j=0;j<r.arrows.size();j++)edgeTex[r.arrows[j]]=
-            (kind==Categorical::Product?Str("\\pi_{"):Str("i_{"))+std::to_string(j+1)+"}";
+        auto r=MathConstruction::construct(*this,factors,kind,std::move(labels));
         selectNode(r.object);return r.object;
     }
     static Str familyName(int kind,Morph type,const Str& source,const Str& dest){
@@ -1758,12 +1436,7 @@ class MathSandbox final : public Panel, private MathDocument {
         return op+"("+source+(kind==GroupConstructions::Hom?","+dest:"")+")";
     }
     int createFamily(int a,int b,Morph cat,int kind){
-        auto label=familyName(kind,cat,notation(a),notation(b));
-        auto family=GroupConstructions::family(w,a,b,cat,kind,label);
-        int k=w.add(std::move(family.object));auto& g=w.objects.at(k);
-        g.x=(w.objects.at(a).x+w.objects.at(b).x)*.5f;
-        g.y=(w.objects.at(a).y+w.objects.at(b).y)*.5f;
-        g.y+=g.y<.5f?.28f:-.28f;
+        int k=MathConstruction::createFamily(*this,a,b,cat,kind,familyName(kind,cat,notation(a),notation(b)));
         selectNode(k);return k;
     }
     void familyMenu(){
@@ -1934,32 +1607,9 @@ class MathSandbox final : public Panel, private MathDocument {
             selectArrow(i);
         }
     }
-    Str rawSymbol(int i)const{
-        auto it=names.find(i);
-        if(it!=names.end()&&!it->second.empty())return it->second;
-        if(w.objects.contains(i)){
-            auto& g=w.objects.at(i);
-            if(g.rank==1&&g.integerStep==1&&g.structure==Structure::Group&&!g.base.empty())
-                return "\\mathbb{"+g.base+"}";
-            if(nodeTex.contains(i)&&!nodeTex.at(i).empty())return nodeTex.at(i);
-            if(!g.abstract()||!g.tex.empty())return groupFormula(g);
-        }
-        return "X_{"+std::to_string(i)+"}";
-    }
-    Str closureDisplay(int i,const Str& label)const{
-        const Str prefix="\\langle\\!\\langle",suffix="\\rangle\\!\\rangle";
-        if(!label.starts_with(prefix)||!label.ends_with(suffix))return label;
-        int ambient=0;
-        for(const auto& [key,f]:w.arrows)if(f.from==i&&f.to!=i&&f.relation==Relation::Inclusion&&f.type==Morph::Group&&w.objects.contains(f.to)){
-            if(ambient&&ambient!=f.to)return label;
-            ambient=f.to;
-        }
-        if(!ambient)return label;
-        auto body=label.substr(prefix.size(),label.size()-prefix.size()-suffix.size());
-        auto first=body.find_first_not_of(' ');if(first!=Str::npos)body.erase(0,first);
-        return GroupConstructions::normalClosureLabel(body,rawSymbol(ambient));
-    }
-    Str symbol(int i)const{return closureDisplay(i,rawSymbol(i));}
+    Str rawSymbol(int i)const{return labels().rawSymbol(i);}
+    Str closureDisplay(int i,const Str& label)const{return labels().closureDisplay(i,label);}
+    Str symbol(int i)const{return labels().symbol(i);}
     bool mathRow(const Str& key,const Str& left,const Str& right,bool selected){
         auto p=ImGui::GetCursorScreenPos();
         float width=ImGui::GetContentRegionAvail().x;
@@ -2621,192 +2271,16 @@ class MathSandbox final : public Panel, private MathDocument {
         }
     }
 
-    static bool numberGroup(const Group& g){
-        return g.abstract()&&g.rank==1&&g.structure==Structure::Group&&!g.freeWord&&g.integerStep==1&&
-            (g.base=="Z"||g.base=="Q"||g.base=="R"||g.base=="C");
-    }
-    Str notation(int i){
-        auto& current=w.objects.at(i);
-        if(current.fullDefinition){
-            if(current.presentationRank)return GroupConstructions::presentationLabel(current.presentationRank,current.relators);
-            if(numberGroup(current))return "(\\mathbb{"+current.base+"},+)";
-            auto def=definition(i);
-            if(def.empty())def=symbol(i);
-            if(current.homKind||derived.contains(i))return def;
-            if(current.set()){
-                if(!current.abstract()){
-                    if(!current.size())return "\\varnothing";
-                    Str members;
-                    for(int j=0;j<current.size();j++){
-                        if(j)members+=",";
-                        if(j==5&&current.size()>7){members+="\\ldots,";j=current.size()-1;}
-                        members+=current.label(j);
-                    }
-                    return "\\{"+members+"\\}";
-                }
-                if(current.form==Form::Interval)return def;
-                if(current.base=="Z"&&current.rank==1)return "\\{\\ldots,-1,0,1,\\ldots\\}";
-                if(current.base=="N"&&current.rank==1)return "\\{1,2,3,\\ldots\\}";
-                return def+"\\in\\mathrm{Set}";
-            }
-            if(current.ring())return "("+def+",+,\\cdot)";
-            if(current.module()){
-                Str ring=current.base.empty()?"R":"\\mathbb{"+current.base+"}";
-                if(current.scalars>0){
-                    ring="\\mathbb{Z}/"+std::to_string(current.scalars);
-                    if(current.action)ring="("+ring+")^2";
-                }
-                Str op=current.action?"\\pi_{"+std::to_string(current.action)+"}\\cdot":"\\cdot";
-                return "("+def+",+,"+op+")_{"+ring+"}";
-            }
-            if(current.form!=Form::Category)return "("+def+","+(current.lattice()?"+":"\\cdot")+")";
-            return def;
-        }
-        if(names.contains(i)&&!names.at(i).empty())return closureDisplay(i,names.at(i))+(w.objects.at(i).detachedConstruction?Str("^{\\mathrm{old}}"):Str{});
-        auto def=definition(i);
-        return def.empty()?symbol(i):def;
-    }
-    Str definition(int i) {
-        auto& g=w.objects.at(i);
-        if(g.detachedConstruction){
-            Str label=nodeTex.contains(i)&&!nodeTex.at(i).empty()?nodeTex.at(i):groupFormula(g);
-            return "\\mathrm{snapshot}("+label+")";
-        }
-        if(derived.contains(i)){
-            auto [key,ker]=derived.at(i);
-            if(ker&&w.arrows.contains(key)){
-                auto& map=w.arrows.at(key);auto& quotient=w.objects.at(map.to);
-                if(map.relation==Relation::Projection&&w.objects.at(map.from).freeWord&&quotient.presentationRank){
-                    if(quotient.relators.empty())return "\\{1\\}";
-                    Str words;
-                    for(auto& r:quotient.relators){
-                        if(!words.empty())words+=",";
-                        words+=GroupConstructions::wordLabel(r);
-                    }
-                    return GroupConstructions::normalClosureLabel(words,symbol(map.from));
-                }
-            }
-            if(w.arrows.contains(key)&&(!computed||g.abstract())){
-                if(computed){
-                    if(auto pair=latticeEnds(key))return ker?pair->first:pair->second;
-                    if(morphism(key)&(ker?Mono:Epi))return "0";
-                }
-                return (ker?"\\ker ":"\\coker ")+edge(key);
-            }
-        }
-        if(numberGroup(g)&&!derived.contains(i)&&(!nodeTex.contains(i)||nodeTex.at(i)=="(\\mathbb{"+g.base+"},+)"))
-            return "\\mathbb{"+g.base+"}";
-        if(g.abstract()&&g.module()&&g.freeBasis&&g.rank&&!g.base.empty())
-            return "\\mathbb{"+g.base+"}"+(g.rank<0?Str("^{\\oplus\\mathbb{N}}"):Str("^{\\oplus ")+std::to_string(g.rank)+"}");
-        if(nodeTex.contains(i) && !nodeTex.at(i).empty()) return closureDisplay(i,nodeTex.at(i));
-        if(g.form==Form::Cosets&&w.objects.contains(g.subgroup)&&w.objects.contains(g.ambient))
-            return symbol(g.ambient)+"/"+symbol(g.subgroup);
-        if(g.emptySet)return g.graphOf?g.tex+"=\\varnothing":"\\varnothing";
-        if(g.abstract() && g.tex.empty())return "";
-        return closureDisplay(i,groupFormula(g));
-    }
-    static Str groupFormula(const Group& g){
-        if(!g.tex.empty())return g.tex;
-        if(g.size()==1) return "0";
-        auto cyclic=[](int n){return "C_{"+std::to_string(n)+"}";};
-        if(g.kind==Kind::Dihedral) return "D_{"+std::to_string(g.n)+"}";
-        return cyclic(g.n)+(g.m>1?"\\times "+cyclic(g.m):"");
-    }
-    Str edgeName(int j) {
-        if(edgeTex.contains(j) && !edgeTex.at(j).empty()) return edgeTex.at(j);
-        return "f_{"+std::to_string(j)+"}";
-    }
-    Str edge(int j) {
-        return (w.arrows.contains(j)&&w.arrows.at(j).universalKind?Str("\\exists! "):Str{})+edgeName(j);
-    }
-    void arrangeChain(){
-        if(chain.empty())return;
-        int n=int(chain.size());
-        for(int i=0;i<=n;++i){
-            auto& g=w.objects.at(i?w.arrows.at(chain[i-1]).to:w.arrows.at(chain[0]).from);
-            g.x=.08f+.84f*i/n;g.y=.5f;
-        }
-    }
-    std::optional<std::pair<Str,Str>> latticeEnds(int id)const{
-        auto& f=w.arrows.at(id);
-        auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
-        if(f.type==Morph::Function||f.type==Morph::Formal)return {};
-        if(a.lattice()&&a.rank==1&&!b.abstract()&&b.kind==Kind::Cyclic){
-            auto gen=w.evaluate(id,{a.integerStep});
-            if(gen&&gen->size()==1){
-                int d=std::gcd(b.n,gen->front());
-                int step=a.integerStep*(b.n/d);
-                Str ker=!step?"0":(step==1?"":std::to_string(step))+Str("\\mathbb{Z}");
-                return std::pair{ker,d==1?Str("0"):"C_{"+std::to_string(d)+"}"};
-            }
-        }
-        if(!a.abstract()&&b.lattice()&&b.rank>0&&!f.columns.empty()){
-            Str ker=a.size()==1?"0":a.kind==Kind::Cyclic?"C_{"+std::to_string(a.n)+"}":a.kind==Kind::Dihedral?"D_{"+std::to_string(a.n)+"}":
-                a.kind==Kind::Product?"C_{"+std::to_string(a.n)+"}\\times C_{"+std::to_string(a.m)+"}":a.tex;
-            return std::pair{ker,!b.integerStep?Str("0"):b.rank==1?Str("\\mathbb{Z}"):"\\mathbb{Z}^{"+std::to_string(b.rank)+"}"};
-        }
-        if(!a.lattice()||!b.lattice()||
-           a.rank<1||b.rank<1)return {};
-        std::vector<Map> matrix;
-        for(int i=0;i<a.rank;i++){
-            Map x(a.rank);x[i]=a.integerStep;
-            auto col=w.evaluate(id,x);
-            if(!col)return {};
-            for(int& y:*col){
-                if(b.integerStep?y%b.integerStep:y)return {};
-                if(b.integerStep)y/=b.integerStep;
-            }
-            matrix.push_back(*col);
-        }
-        auto factors=Algebra::smith(matrix);if(!factors)return {};
-        auto freePart=[](int rank)->Str{
-            if(!rank)return "0";
-            return rank==1?"\\mathbb{Z}":"\\mathbb{Z}^{"+std::to_string(rank)+"}";
-        };
-        int rank=int(factors->size());
-        auto cok=freePart(b.integerStep?b.rank-rank:0);
-        for(int n:*factors)if(n>1){
-            auto part="C_{"+std::to_string(n)+"}";
-            cok=cok=="0"?part:cok+"\\oplus "+part;
-        }
-        return std::pair{freePart(a.integerStep?a.rank-rank:0),cok};
-    }
-    int morphism(int id) const {
-        auto& f=w.arrows.at(id);
-        if(!f.image.empty()){
-            int n=int(Algebra::image(f).size());
-            bool mono=n==int(f.image.size()),epi=n==w.objects.at(f.to).size();
-            return mono&&epi?Iso:mono?Mono:epi?Epi:Plain;
-        }
-        if(f.path.empty())return Iso;
-        if(f.type==Morph::Function&&!w.objects.at(f.from).abstract()&&!f.columns.empty()&&w.objects.at(f.to).abstract()){
-            std::set<Map> images(f.columns.begin(),f.columns.end());
-            return images.size()==f.columns.size()?Mono:Plain;
-        }
-        if(auto ends=latticeEnds(id)){
-            bool mono=ends->first=="0",epi=ends->second=="0";
-            return mono&&epi?Iso:mono?Mono:epi?Epi:Plain;
-        }
-        if(properties.contains(id))return properties.at(id);
-        if(f.first && f.second && w.arrows.contains(f.first) && w.arrows.contains(f.second))
-            return morphism(f.first)&morphism(f.second);
-        return Plain;
-    }
-    // Only an open mathematical hypothesis belongs in the editable Property
-    // selector. Typed inclusions/projections already carry a canonical role,
-    // even when a carrier cannot be enumerated. In a purely formal category,
-    // however, product projections and coproduct injections need not be epi
-    // or mono respectively. Keep hypotheses editable there. The inspector
-    // remains the source of evidence; a role alone proves no stronger property.
-    bool canDeclareMorphismProperty(int id) const {
-        const auto& f=w.arrows.at(id);
-        if(f.type==Morph::Function||!f.image.empty()||f.emptyMap||f.path.empty()||latticeEnds(id))return false;
-        if(f.type!=Morph::Formal&&(f.relation==Relation::Inclusion||f.relation==Relation::Projection))return false;
-        // Symbolic kernel/cokernel links in existing saved scenes can have
-        // Relation::Map; their canonical role is recorded in Ends instead.
-        for(const auto& [map,e]:ends)if(w.arrows.contains(map)&&(e.kernel==id||e.cokernel==id))return false;
-        return true;
-    }
+    static bool numberGroup(const Group& g){return MathPresentation::Labels::numberGroup(g);}
+    Str notation(int i)const{return labels().notation(i);}
+    Str definition(int i)const{return labels().definition(i);}
+    static Str groupFormula(const Group& g){return MathPresentation::Labels::groupFormula(g);}
+    Str edgeName(int i)const{return labels().edgeName(i);}
+    Str edge(int i)const{return labels().edge(i);}
+    void arrangeChain(){MathConstruction::arrangeChain(*this);}
+    std::optional<std::pair<Str,Str>> latticeEnds(int id)const{return labels().latticeEnds(id);}
+    int morphism(int id)const{return labels().morphism(id);}
+    bool canDeclareMorphismProperty(int id)const{return labels().canDeclareMorphismProperty(id);}
     void nameEnds(int id){
         auto& e=ends.at(id);
         for(int link:{e.kernel,e.cokernel}){
@@ -3444,517 +2918,14 @@ class MathSandbox final : public Panel, private MathDocument {
         }
     }
     void construct(){
-        auto& card=atlas.card();
-        const auto& preset=card.preset;
-        layout=3;
-        views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
-        auto foundation=FoundationAtlas::build(card.id,card.example);
-        auto authored=foundation?std::optional<AtlasSemantics::Scene>{std::move(foundation->scene)}:
-            PresentationAtlas::supported(card.id)?std::optional<AtlasSemantics::Scene>{PresentationAtlas::build(card.id,card.example)}:
-            TensorAtlas::supported(card.id)?TensorAtlas::build(card.id,card.example,tensorInputs):
-            ChapterIVAtlas::supported(card.id)?ChapterIVAtlas::build(card.id,card.example,groupExampleChoice):
-            AnalysisAtlas::supported(card.id)?AnalysisAtlas::build(card.id,analysisInputs):AtlasSemantics::build(card.id,card.example);
-        if(foundation)categories=std::move(foundation->categories);
-        if(auto scene=std::move(authored)){
-            w=std::move(scene->w);nodeTex=std::move(scene->nodes);edgeTex=std::move(scene->edges);
-            bindings=std::move(scene->steps);attachFreeBases();select(w.objects.begin()->first);
-            if(AnalysisAtlas::supported(card.id)){
-                for(auto& v:views)v.epsilon=float(analysisInputs.epsilon);
-                if(analysisOpen)initializeAnalysisAtlas();
-            }
-            if(arrow)selectArrow(arrow);
-            return;
+        const auto& card=atlas.card();
+        layout=3;views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
+        bool authored=MathAtlasDocument::build(*this,{card.id,card.section,card.preset,card.model,card.symbols,card.example,card.element});
+        start=ImGui::GetTime();cachedPair={};
+        if(authored&&AnalysisAtlas::supported(card.id)){
+            for(auto& v:views)v.epsilon=float(analysisInputs.epsilon);
+            if(analysisOpen)initializeAnalysisAtlas();
         }
-        auto node=[&](Str tex,float x,float y){
-            int id=w.add({Kind::Abstract,1,1});
-            nodeTex[id]=tex;
-            auto& g=w.objects.at(id);g.x=x;g.y=y;
-            return id;
-        };
-        auto edge=[&](int a,int b,Str tex){
-            int i=w.link(a,b,{});
-            edgeTex[i]=tex;
-            return i;
-        };
-        auto cyclic=[&](int n){return w.add({Kind::Cyclic,n,1});};
-        bool example=card.example;
-        // A diagram represents actual domains, restrictions and inclusions.
-        // The companion ribbons encode the pointwise argument of each step.
-        auto function=[&](int a,int b,Str label){
-            int k=w.byRule(a,b,Morph::Function,{});
-            edgeTex[k]=label;
-            return k;
-        };
-        auto inclusion=[&](int a,int b){
-            return includeObjects(a,b);
-        };
-        auto pair=[&](Str a,Str b,Str name){
-            node(a,.23f,.5f);node(b,.77f,.5f);return function(1,2,name);
-        };
-        auto square=[&](Str a,Str b,Str x,Str y,Str name){
-            node(a,.23f,.2f);node(b,.77f,.2f);
-            node(x,.23f,.8f);node(y,.77f,.8f);
-            function(1,2,name);inclusion(1,3);inclusion(2,4);function(3,4,"f");
-            highlights={3,2,1};
-        };
-        if(card.id[0]=='A'){
-            Str R="\\mathbb{R}",N="\\mathbb{N}";
-            auto& m=card.model;
-            if(m=="nested"){
-                int last=0;
-                for(int i=0;i<5;i++){
-                    double r=1./(1<<i);
-                    last=interval(-r,r,.16f+.17f*i,i%2?.65f:.33f,"I_{"+std::to_string(i+1)+"}",last);
-                }
-                highlights={1,2,4};
-                if(card.section=="A.2"){
-                    node(N,.2f,.9f);node(R,.78f,.9f);
-                    int k=function(6,7,"x_{k(n)}");
-                    w.arrows.at(k).relation=Relation::Sequence;
-                    if(example)w.arrows.at(k).formula=RealMath::Formula("1/2^x");
-                    highlights.back()=k;
-                }
-            }else if(card.section=="A.3"){
-                if(m=="layers"){
-                    node("X",.15f,.72f);node("Y",.5f,.19f);node("Z",.85f,.72f);
-                    function(1,2,"f");function(2,3,"g");
-                    int composite=w.combine(1,2);
-                    edgeTex[composite]="g\\circ f";highlights={2,1,composite};
-                    if(example){
-                        for(auto& [key,obj]:w.objects){obj.base="R";obj.rank=1;nodeTex[key]=R;}
-                        w.arrows.at(1).polynomial={0,0,1,0};w.arrows.at(2).polynomial={1,1,0,0};
-                    }
-                }else if(m=="heine"){
-                    node(N,.15f,.72f);node("D",.5f,.19f);node(R,.85f,.72f);
-                    function(1,2,"x_n");function(2,3,"f");function(1,3,"f(x_n)");highlights={1,2,3};
-                }else if(m=="ivt"){
-                    pair("[a,b]",R,"f");
-                }else if(m=="puncture")square("U^*","V","D",R,"f");
-                else square("U","V",example?R:"X",example?R:"Y","f");
-                if(example&&m!="layers"&&m!="heine"&&m!="ivt"){
-                    for(int i:{3,4}){
-                        auto& obj=w.objects.at(i);obj.base="R";obj.rank=1;obj.structure=Structure::Set;
-                    }
-                    w.arrows.at(4).formula=RealMath::Formula("0.7x+0.15x^2");
-                    highlights={4,2,4};
-                }
-                if(example&&m=="ivt"){
-                    auto& obj=w.objects.at(1);obj.form=Form::Interval;obj.base="R";obj.rank=1;
-                    nodeTex[1]="[-1,1]";w.arrows.at(1).formula=RealMath::Formula("0.7x+0.15x^2");
-                }
-                if(m=="heine"){
-                    w.arrows.at(1).relation=w.arrows.at(3).relation=Relation::Sequence;
-                    if(example){
-                        w.objects.at(2).base="R";w.objects.at(2).rank=1;
-                        w.arrows.at(1).formula=RealMath::Formula("1/x");
-                        w.arrows.at(2).formula=RealMath::Formula("0.7x+0.15x^2");
-                        w.arrows.at(3).formula=RealMath::Formula("0.7/x+0.15/x^2");
-                    }
-                }
-            }else if(card.section=="A.2"||m=="closed"){
-                if(m=="subseq"||m=="cluster"||m=="cauchy"||m=="nested"){
-                    node(N,.15f,.72f);node(N,.5f,.19f);node(R,.85f,.72f);
-                    function(1,2,"k");properties[1]=Mono;
-                    function(2,3,"x");function(1,3,"x\\circ k");highlights={1,2,3};
-                    if(m=="cauchy")highlights={2,2,2,2,3,2};
-                }else if(m=="sumlimit"||m=="closed"){
-                    node(N,.15f,.5f);node(m=="closed"?"F":R+"^2",.5f,.5f);node(R,.85f,.5f);
-                    function(1,2,m=="closed"?"x_n":"(x_n,y_n)");
-                    if(m=="closed")inclusion(2,3);else function(2,3,"+");
-                    highlights={1,1,2};
-                }else{
-                    pair(N,R,"x");
-                    if(m=="squeeze"){function(1,2,"u");function(1,2,"v");highlights={2,1,3};}
-                    else {node(m=="unique"?"U\\cap V":"U",.77f,.85f);inclusion(3,2);highlights={2,1,1};}
-                }
-                for(auto& [key,seq]:w.arrows)if(nodeTex[seq.from]==N){
-                    seq.relation=Relation::Sequence;
-                    if(example){
-                        Str rule=m=="monotone"||m=="closed"?"-1/x":m=="squeeze"&&key==2?"-1/x":
-                            m=="squeeze"&&key==3?"1/x":m=="squeeze"?"0.55*(-1)^(x+1)/x":
-                            m=="subseq"||m=="cluster"||m=="cauchy"?(key==1?"2x":key==3?"-1/(2x)":"(-1)^(x+1)/x"):
-                            m=="sumlimit"?"":"(-1)^(x+1)/x";
-                        if(!rule.empty())seq.formula=RealMath::Formula(rule);
-                    }
-                }
-            }else if(m=="distance")pair(R+"^2",R,"d");
-            else if(card.id=="A.4.6")square("K","f(K)","X","Y","f");
-            else if(m=="overlap"||m=="closure"){
-                node(m=="closure"?"S":"D",.18f,.25f);node("U",.82f,.25f);node("X",.5f,.78f);
-                inclusion(1,3);inclusion(2,3);highlights={1,2,2};
-            }else if(m=="nested"||m=="cover"||m=="open"){
-                node(m=="open"?"B(x,r)":m=="cover"?"K":"I_{n+1}",.17f,.5f);
-                node(m=="open"?"U":m=="cover"?"\\cup U_i":"I_n",.5f,.5f);
-                node(m=="nested"?R:"X",.83f,.5f);
-                inclusion(1,2);inclusion(2,3);highlights={2,1,1};
-            }else{
-                pair(m=="rational"?"\\mathbb{Q}":card.id=="A.1.6"?N:"S",R,"\\iota");properties[1]=Mono;
-            }
-            for(auto& [id,obj]:w.objects){
-                obj.structure=Structure::Set;
-                if(nodeTex.contains(id)&&nodeTex.at(id)==R){obj.rank=1;obj.base="R";}
-            }
-        }else if(example&&(card.id=="II.5.1"||card.id=="II.5.2"||card.id=="II.5.4")){
-            Group free{Kind::Abstract,1,1};free.freeWord=true;free.rank=3;
-            free.tex="F_3";free.alias="Free group F3";
-            int k=w.add(free),h=cyclic(12);
-            w.objects.at(k).x=.23f;w.objects.at(h).x=.77f;
-            w.objects.at(k).y=w.objects.at(h).y=.5f;
-            examples[1]=w.byRule(k,h,Morph::Group,{{2},{4},{6}});
-            edgeTex[1]="\\phi";
-        }else if(card.model=="action"){
-            bool regular=card.id=="II.9.2";
-            if(example){
-                int n=regular?3:2;
-                Group product{Kind::Cyclic,n*3,1},space{Kind::Cyclic,3,1};
-                product.structure=space.structure=Structure::Set;
-                product.tex="C_"+std::to_string(n)+"\\times X";space.tex="X";
-                product.alias="Product";space.alias="Set X";
-                Map images;
-                for(int g=0;g<n;g++)for(int x=0;x<3;x++){
-                    product.labels.push_back("("+std::to_string(g)+","+std::to_string(x+1)+")");
-                    images.push_back(x<n?(x+g)%n:x);
-                }
-                space.labels={"1","2","3"};
-                w.add(product);w.add(space);
-                w.link(1,2,images,false,Morph::Function);
-                edgeTex[1]="\\alpha";
-            }else{
-                node(regular?"G\\times G":"G\\times X",.2f,.5f);node(regular?"G":"X",.8f,.5f);
-                function(1,2,"\\alpha");
-                w.arrows.at(1).representatives={{"(e,x)","x"},{"(g,x)","gx"},{"(h,x)","hx"},{"(g,hx)","ghx"}};
-            }
-            w.objects.at(1).x=.23f;w.objects.at(2).x=.77f;
-            w.objects.at(1).y=w.objects.at(2).y=.32f;
-            w.arrows.at(1).relation=Relation::Action;
-            w.arrows.at(1).regular=regular;
-        }else if(!example&&(card.id=="II.8.2"||card.id=="II.7.3"||card.id=="II.7.4"||
-                   card.id=="II.7.2"||card.id=="II.8.1"||card.id=="III.3.2"||card.id=="III.5.3")){
-            bool cosets=card.id=="II.8.2",ring=card.id=="III.3.2",module=card.id=="III.5.3";
-            Str group=ring?"R":module?"M":"G",divisor=cosets?"H":ring?"I":card.id=="II.7.4"||card.id=="II.7.2"?"N":"K";
-            node(divisor,.13f,.61f);node(group,.43f,.61f);node(group+"/"+divisor,.82f,.61f);
-            int i=edge(1,2,"\\iota");
-            w.arrows.at(i).relation=Relation::Inclusion;properties[i]=Mono;
-            int q=edge(2,3,"q");
-            auto& target=w.objects.at(3);target.form=cosets?Form::Cosets:Form::Quotient;
-            target.divisor=divisor;target.subgroup=1;target.ambient=2;target.structure=cosets?Structure::Set:ring?Structure::Ring:module?Structure::Module:Structure::Group;
-            w.arrows.at(q).relation=Relation::Projection;properties[q]=Epi;
-            if(cosets)w.arrows.at(q).type=Morph::Function;
-            highlights={q,i,q};
-            if(!cosets&&card.id!="II.7.4"){
-                node(card.id=="II.7.2"||card.id=="II.7.3"?"H":"\\mathrm{im}f",.63f,.17f);
-                int f=edge(2,4,"f"),induced=edge(3,4,"\\phi");
-                w.arrows.at(f).projection=q;
-                w.arrows.at(induced).projection=q;
-                if(card.id!="II.7.2"&&card.id!="II.7.3")properties[induced]=Iso;
-                highlights={q,f,induced};
-            }
-        }else if(!example&&(card.id=="II.6.1"||card.id=="III.3.3")){
-            bool ideals=card.id=="III.3.3";
-            node(ideals?"I\\cap J":"H\\cap K",.5f,.14f);
-            node(ideals?"I":"H",.18f,.5f);node(ideals?"J":"K",.82f,.5f);node(ideals?"R":"G",.5f,.86f);
-            inclusion(1,2);inclusion(1,3);inclusion(2,4);inclusion(3,4);highlights={1,3,4};
-            for(auto& [key,inc]:w.arrows)inc.type=Morph::Group;
-        }else if(!example&&card.id=="III.7.4"){
-            node("B_n",.15f,.5f);node("Z_n",.5f,.5f);node("C_n",.85f,.5f);node("H_n",.5f,.87f);
-            int i=inclusion(1,2),j=inclusion(2,3);
-            w.arrows.at(i).type=w.arrows.at(j).type=Morph::Module;
-            auto& quotient=w.objects.at(4);quotient.form=Form::Quotient;quotient.divisor="B_n";
-            quotient.subgroup=1;quotient.ambient=2;quotient.structure=Structure::Module;
-            int k=edge(2,4,"q");w.arrows.at(k).relation=Relation::Projection;
-            properties[k]=Epi;highlights={j,i,k};
-        }else if(!example&&card.id=="II.8.5"){
-            node("G/N",.17f,.68f);node("G/H",.83f,.68f);node("(G/N)/(H/N)",.5f,.2f);
-            for(auto& [i,obj]:w.objects){obj.form=Form::Quotient;obj.divisor=i==1?"N":i==2?"H":"(H/N)";}
-            int f=edge(1,2,"p"),q=edge(1,3,"q"),u=edge(3,2,"\\phi");
-            w.arrows.at(q).relation=Relation::Projection;
-            properties[f]=properties[q]=Epi;properties[u]=Iso;
-            highlights={q,f,u};
-        }else if(!example&&card.id=="I.1.2"){
-            node("A\\cap B",.5f,.14f);node("A",.18f,.5f);node("B",.82f,.5f);node("A\\cup B",.5f,.86f);
-            inclusion(1,2);inclusion(1,3);inclusion(2,4);inclusion(3,4);highlights={1,3};
-            w.objects.at(4).unionSet=true;
-        }else if(preset=="snake"){
-            for(int i=0;i<6;i++)node(Str(1,char('A'+i%3))+(i>=3?"'":""),.22f+.28f*(i%3),i<3?.32f:.68f);
-            edge(1,2,"i");edge(2,3,"p");edge(4,5,"j");edge(5,6,"q");
-            edge(1,4,"u");edge(2,5,"v");edge(3,6,"w");
-            for(int i=0;i<3;i++){
-                Str name(1,char('u'+i));
-                int k=node("\\ker "+name,.22f+.28f*i,.075f);
-                int q=node("\\mathrm{coker}\\,"+name,.22f+.28f*i,.925f);
-                int a=edge(k,i+1,"\\iota"),b=edge(i+4,q,"\\pi");
-                properties[a]=Mono;properties[b]=Epi;
-                ends[5+i]={a,b,true};
-                auxiliary[k]=auxiliary[q]=5+i;
-                derived[k]={5+i,true};derived[q]={5+i,false};
-                if(i){
-                    int inducedKernel=edge(k-2,k," "),inducedCokernel=edge(q-2,q," ");
-                    if(i==1)properties[inducedKernel]=Mono;
-                    if(i==2)properties[inducedCokernel]=Epi;
-                }
-            }
-            edge(node("0",.055f,.075f),7," ");
-            edge(12,node("0",.945f,.925f)," ");
-            for(int i:{1,4}){
-                edge(node("0",.055f,w.objects.at(i).y),i," ");
-                edge(i+2,node("0",.945f,w.objects.at(i).y)," ");
-            }
-            properties[1]=properties[3]=Mono;
-            properties[2]=properties[4]=Epi;
-            for(auto& [id,f]:w.arrows){
-                if(nodeTex[f.from]=="0")properties[id]=Mono;
-                if(nodeTex[f.to]=="0")properties[id]=Epi;
-            }
-            snakeLink=edge(11,8,"\\delta");
-            highlights=card.id=="III.7.5"?Map{2,6,snakeLink}:Map{1,5,6};
-        }else if(!example && (card.id=="II.3.2"||card.id=="II.4.1"||card.id=="II.4.3"||
-                   card.id=="II.4.4"||card.id=="III.2.3")){
-            bool ring=card.id=="III.2.3";
-            node(ring?"R":"G",.25f,.5f);node(ring?"S":"H",.75f,.5f);
-            edge(1,2,"f");
-            if(preset=="iso")edge(2,1,"g");
-        }else if(!example && (card.id=="II.6.4"||card.id=="III.6.4"||card.id=="II.5.2")){
-            if(card.id=="III.6.4"){pair("\\langle S\\rangle","M","\\iota");properties[1]=Mono;}
-            else if(card.id=="II.5.2")pair("A^*","F(A)","q");
-            else pair("H^2","H","xy^{-1}");
-        }else if(!example && (preset=="map"||preset=="iso"||preset=="exact"||preset=="split"||
-                  preset=="subgroup"||preset=="cokernel"||preset=="homology"||preset=="zero")){
-            bool shortRow=preset=="split"||card.id=="III.7.2";
-            if(shortRow)node("0",.055f,.5f);
-            for(int i=0;i<3;i++)node(card.symbols[i],.22f+.28f*i,.5f);
-            int k=shortRow?2:1;
-            if(shortRow)edge(1,2," ");
-            bool intersection=card.id=="II.6.1";
-            bool ker=card.id=="II.6.3"||card.id=="II.6.5"||card.id=="II.7.1"||card.id=="III.3.1"||card.id=="III.5.2";
-            int left=edge(k,k+1,shortRow?"i":ker||intersection?"\\iota":"f");
-            int right=intersection?edge(k+2,k+1,"j"):edge(k+1,k+2,shortRow?"p":preset=="cokernel"?"q":ker?"f":"g");
-            if(shortRow)edge(k+2,node("0",.945f,.5f)," ");
-            if(shortRow){
-                properties[1]=properties[left]=Mono;
-                properties[4]=properties[right]=Epi;
-                if(preset=="split")properties[5]=Mono;
-            }
-            if(ker||intersection)properties[left]=Mono;
-            if(intersection)properties[right]=Mono;
-            if(preset=="cokernel")properties[right]=Epi;
-            if(preset=="split")highlights={edge(k+2,k+1,"s"),left,right};
-            else highlights={left,right,right};
-        }else if(!example && (preset=="cyclic"||preset=="dihedral"||preset=="field"||preset=="ring"||preset=="polynomial")){
-
-            auto id=card.id;
-            if(id=="II.2.1"){pair("X","X","\\sigma");properties[1]=Iso;}
-            else if(id=="II.2.2"){pair("\\mathbb{Z}","C_n","q");properties[1]=Epi;}
-            else if(id=="II.1.5"||id=="II.1.7"||id=="II.4.2")pair("\\mathbb{Z}","G","n\\mapsto x^n");
-            else if(id=="II.6.6"){pair("\\langle S\\rangle","G","\\iota");properties[1]=Mono;}
-            else if(id=="III.5.1")pair("R\\times M","M","\\mu");
-            else if(id=="III.2.2")pair("R","R","m_a");
-            else if(preset=="polynomial")pair("R[x]","S","f");
-            else if(id=="III.3.3"||id=="III.4.1"||id=="III.4.2"){
-                node(id=="III.4.1"?"(a)":id=="III.3.3"?"I\\cap J":"I",.17f,.5f);
-                node(id=="III.3.3"?"I":id=="III.4.1"?"R":"J",.5f,.5f);
-                inclusion(1,2);
-                if(id!="III.4.1"){node("R",.83f,.5f);inclusion(2,3);highlights={1,2,2};}
-            }else{
-                Str base=id.starts_with("III.")?"R":"G";
-                pair(base+"\\times "+base,base,"\\mu");
-                if(base=="R")function(1,2,"+");
-            }
-        }else if(preset=="cyclic"||preset=="dihedral"){
-            if(preset=="cyclic"){
-                int count=exampleOrder?exampleOrder:6;
-                cyclic(count);cyclic(count);
-                Map shift;
-                for(int i=0;i<count;i++)shift.push_back((i+card.element)%count);
-                int k=w.link(1,2,shift,false,Morph::Function);
-                edgeTex[k]="L_{"+std::to_string(card.element)+"}";
-            }else{
-                int n=exampleOrder?exampleOrder:card.id=="II.2.1"?3:6;
-                w.add({Kind::Dihedral,n,2});
-                w.add({Kind::Dihedral,n,2});
-                Map reflection,rotation;
-                auto& group=w.objects.at(1);
-                for(int i=0;i<2*n;i++){
-                    reflection.push_back(group.mul(n,i));rotation.push_back(group.mul(1,i));
-                }
-                edgeTex[w.link(1,2,reflection,false,Morph::Function)]="L_s";
-                edgeTex[w.link(1,2,rotation,false,Morph::Function)]="L_r";
-                highlights={2,1,1};
-            }
-            w.objects.at(1).x=.22f;w.objects.at(2).x=.78f;
-            w.objects.at(1).y=w.objects.at(2).y=.5f;
-
-        }else if(preset=="zero"){
-            int count=exampleOrder?exampleOrder:6;
-            cyclic(1);cyclic(count);cyclic(1);
-            w.link(1,2,{0});w.link(2,3,Map(count,0));
-            highlights={1,2,1};
-        }else if(preset=="subgroup"){
-            int count=exampleOrder?exampleOrder:6,d=exampleDivisor?exampleDivisor:3;
-            cyclic(d);cyclic(count);
-            Map values;for(int j=0;j<d;j++)values.push_back(j*(count/d));
-            w.link(1,2,std::move(values));edgeTex[1]="\\iota";
-
-        }else if(preset=="homology"||preset=="cokernel"){
-            cyclic(2);cyclic(4);
-            w.link(1,2,preset=="homology"?Map{0,0}:Map{0,2});
-            int g=preset=="homology"?w.link(2,cyclic(2),{0,1,0,1}):w.cokernel(1);
-            highlights=chain={1,g};views[2]={Diagram};arrangeChain();
-        }else if(preset=="map"||preset=="iso"||preset=="exact"||preset=="split"){
-            int count=exampleOrder?exampleOrder:6,d=preset=="iso"?count:exampleDivisor?exampleDivisor:3;
-            cyclic(count);cyclic(d);
-            Map values;for(int j=0;j<count;j++)values.push_back(preset=="iso"?(count-j)%count:j%d);
-            int f=w.link(1,2,std::move(values));
-            edgeTex[f]="\\phi";
-            examples[1]=f;
-            if(preset!="map"&&preset!="iso"){
-                chain=w.shortExact(f);
-                edgeTex[chain[1]]="\\iota";edgeTex[chain[2]]="\\pi";
-                highlights={chain[1],chain[2],chain[3]};
-                if(preset=="split"){
-                    auto& p=w.arrows.at(chain[2]);
-                    int k=w.link(p.to,p.from,w.section(chain[2]));
-                    edgeTex[k]="s";highlights={k,chain[1],chain[2]};
-                }
-                views[2]={Diagram};arrangeChain();
-            }
-        }else{
-            for(int i=0;i<3;i++)node(card.symbols[i],.15f+.35f*i,.55f);
-            if(preset=="product"||preset=="sum"){
-                bool co=preset=="sum";
-                w.objects.at(1).y=w.objects.at(2).y=w.objects.at(3).y=.75f;
-                node("T",.5f,.16f);
-                auto leg=[&](int a,int b,Str name){return co?edge(b,a,name):edge(a,b,name);};
-                leg(2,1,co?"i_1":"\\pi_1");leg(2,3,co?"i_2":"\\pi_2");
-                leg(4,1,"f");leg(4,3,"g");leg(4,2,"u");highlights={3,4,5};
-            }else if(preset=="inverse"){
-                w.remove(3,0);w.objects.at(1).x=.25f;w.objects.at(2).x=.75f;
-                edge(1,2,"f");edge(2,1,"g");highlights={1,2,1};
-            }else if(preset=="parallel"||preset=="epi"){
-                if(preset=="parallel"){edge(1,2,"u");edge(1,2,"v");edge(2,3,"f");}
-                else{edge(1,2,"f");edge(2,3,"u");edge(2,3,"v");}
-                highlights={1,2,3};
-            }else if(preset=="sets"){
-                edge(1,2,"i");edge(1,3,"j");highlights={1,2};
-            }else if(preset=="opposite"){
-                edge(1,2,"f");edge(3,2,"f^{op}");highlights={1,2,2};
-            }else{
-                bool inc=preset=="inclusion";
-                edge(1,2,inc?"i":preset=="factor"?"q":preset=="free"?"j":"f");
-                edge(2,3,inc?"j":preset=="free"?"h":"g");
-                int composite=w.combine(1,2);
-                edgeTex[composite]=inc?"ji":preset=="free"?"u":preset=="factor"?"f":"g\\circ f";
-                w.objects.at(2).y=.2f;
-                w.objects.at(1).y=w.objects.at(3).y=.77f;
-                highlights=preset=="free"?Map{1,composite,2}:Map{1,2,composite};
-            }
-        }
-        if(!example){
-            for(auto& [k,f]:w.arrows)if(f.type==Morph::Formal){
-                if(card.id.starts_with("II.")&&preset!="free"&&card.model!="action")f.type=Morph::Group;
-                if(card.id.starts_with("III.")&&preset!="free")
-                    f.type=card.id[4]>='5'?Morph::Module:Morph::Ring;
-                if(card.id.starts_with("I.1.")||card.id.starts_with("I.2.")||card.section=="I.5"&&card.id!="I.5.1")f.type=Morph::Function;
-            }
-            auto& id=card.id;
-            if(preset=="inclusion")properties[1]=properties[2]=Mono;
-            if(id=="I.2.3"){nodeTex[1]="A";nodeTex[2]="B";}
-            if(id=="II.3.3"||id=="II.8.3"||id=="III.4.4"){
-                properties[1]=Mono;properties[2]=Epi;
-            }
-
-            if(id=="III.4.3"){properties[1]=Epi;properties[2]=Mono;}
-            if(id=="II.8.4")properties[1]=Mono;
-            if(id=="II.8.5")properties[1]=Epi;
-            if(id=="II.3.4")properties[1]=properties[2]=Epi;
-            if(id=="III.6.2")properties[1]=properties[2]=Mono;
-
-            if(preset=="factor")properties[1]=Epi;
-            if(id=="I.1.2")properties[1]=properties[2]=Mono;
-            if(id=="I.2.5")properties[2]=Mono;
-            if(id=="I.2.2"||id=="I.2.3"){
-                properties[1]=id=="I.2.2"?Mono:Epi;
-                properties[2]=id=="I.2.2"?Epi:Mono;
-            }else if(preset=="inverse"||preset=="iso")properties[1]=properties[2]=Iso;
-            if(preset=="parallel")properties[3]=Mono;
-            if(preset=="epi")properties[1]=Epi;
-            if(id=="I.4.3")properties[1]=properties[2]=Mono;
-            if(preset=="sum")properties[1]=properties[2]=Mono;
-
-        }
-        if(!example){
-            for(auto& [i,g]:w.objects){
-                if(!g.abstract()||g.form!=Form::Auto)continue;
-                auto label=nodeTex[i];
-                if(card.section=="I.3"||card.section=="I.4"||card.id=="I.5.1"){
-                    g.form=Form::Category;continue;
-                }
-                if(label=="0"){g.form=Form::Zero;continue;}
-                if(label.find("\\times")!=Str::npos||label=="G^2"||label=="H^2"||label=="G^3")g.form=Form::Product;
-                else if(card.id.starts_with("II.")){
-                    if((label=="G"&&card.id=="II.4.2")||label=="C_n")g.form=Form::Cyclic;
-                    else if(label=="\\mathbb{Z}"){g.base="Z";g.rank=1;}
-                    else if(label=="X"||(label=="A"&&preset=="free")){g.form=Form::Set;g.structure=Structure::Set;}
-                    else g.form=Form::Group;
-                }else if(card.id.starts_with("III.")){
-                    bool mod=card.id[4]>='5';
-                    g.form=mod?Form::Module:Form::Ring;g.structure=mod?Structure::Module:Structure::Ring;
-                }else if(card.id.starts_with("I.1.")||card.id.starts_with("I.2.")||card.section=="I.5"||card.id[0]=='A'){
-                    g.form=Form::Set;g.structure=Structure::Set;
-                }
-            }
-            if(preset=="sum"&&card.section.starts_with("I.")){
-                w.arrows.at(1).representatives={{"a","(0,a)"},{"a'","(0,a')"}};
-                w.arrows.at(2).representatives={{"b","(1,b)"},{"b'","(1,b')"}};
-                w.arrows.at(3).representatives={{"a","f(a)"},{"a'","f(a')"}};
-                w.arrows.at(4).representatives={{"b","g(b)"},{"b'","g(b')"}};
-                w.arrows.at(5).representatives={{"(0,a)","f(a)"},{"(0,a')","f(a')"},{"(1,b)","g(b)"},{"(1,b')","g(b')"}};
-            }
-            if(preset=="inclusion"||card.id=="III.6.2"){
-                for(auto& [id,f]:w.arrows)if(!f.first)f.relation=Relation::Inclusion;
-                if(preset=="inclusion")highlights={1,2,2};
-            }
-            if(card.id=="II.8.3"||card.id=="II.8.4"||card.id=="III.4.3"){
-                bool prime=card.id=="III.4.3";
-                int t=prime?2:3;
-                auto& quotient=w.objects.at(t);quotient.form=Form::Quotient;
-                quotient.divisor=prime?"I":"N";
-                quotient.subgroup=card.id=="II.8.3"?1:0;quotient.ambient=t-1;
-                auto& q=w.arrows.at(t-1);q.relation=Relation::Projection;
-                edgeTex[t-1]="q";
-                if(card.id=="II.8.3"){w.arrows.at(1).relation=Relation::Inclusion;edgeTex[1]="\\iota";}
-            }
-            if(card.id=="II.2.2"){
-                auto& map=w.arrows.at(1);
-                map.representatives={{"0","e"},{"1","a"},{"2","a^2"},{"n-1","a^{n-1}"},{"n","e"}};
-            }
-            if(card.id=="I.1.3"||card.id=="I.5.4"){
-                w.objects.at(2).form=Form::Cosets;w.objects.at(2).structure=Structure::Set;
-                w.arrows.at(1).relation=Relation::Projection;
-            }
-            if(card.id=="I.2.5")w.arrows.at(2).relation=Relation::Inclusion;
-            for(auto& [k,f]:w.arrows){
-                if(edgeTex[k]=="\\iota")f.relation=Relation::Inclusion;
-                auto& domain=w.objects.at(f.from);auto& codomain=w.objects.at(f.to);
-                if(codomain.form==Form::Cyclic&&domain.lattice()&&f.representatives.empty())
-                    f.representatives={{"0","e"},{"1","a"},{"2","a^2"},{"-1","a^{-1}"}};
-                if(domain.form==Form::Product&&f.type==Morph::Function&&f.relation!=Relation::Action){
-                    f.relation=Relation::Operation;
-                    if(codomain.form==Form::Group&&edgeTex[k]=="\\mu")
-                        f.representatives={{"(e,g)","g"},{"(g,e)","g"},{"(g,g^{-1})","e"},{"(g^{-1},g)","e"},{"(g,h)","gh"}};
-                    else if(card.id=="II.6.4")
-                        f.representatives={{"(x,x)","e"},{"(e,y)","y^{-1}"},{"(x,e)","x"},{"(x,y)","xy^{-1}"}};
-                    else if(card.id=="III.5.1")
-                        f.representatives={{"(0,x)","0"},{"(1,x)","x"},{"(r,x)","rx"}};
-                    else if(edgeTex[k]=="+")
-                        f.representatives={{"(a,0)","a"},{"(0,a)","a"},{"(a,-a)","0"},{"(a,b)","a+b"}};
-                    else if(codomain.form==Form::Ring)
-                        f.representatives={{"(a,0)","0"},{"(0,a)","0"},{"(a,1)","a"},{"(a,b)","ab"}};
-                }
-            }
-        }
-        attachFreeBases();
-        select(1);
-        if(arrow)selectArrow(arrow);
     }
     void applyParameter(){
         if(!bindings.empty())return;
@@ -4277,440 +3248,40 @@ class MathSandbox final : public Panel, private MathDocument {
         if(ImGui::GetContentRegionAvail().x>100)ImGui::SameLine();
         return false;
     }
-    using SceneJson=MathSceneIO::Json;
-    template<class T> static std::map<int,T> keepIds(const std::map<int,T>& source,const auto& valid){
-        std::map<int,T> out;for(auto& [key,value]:source)if(valid(key))out.emplace(key,value);return out;
-    }
-    static SceneJson saveView(const View& v){
-        SceneJson positions=SceneJson::array();
-        for(auto& [i,p]:v.ribbonPositions)positions.push_back({i,p.x,p.y});
-        SceneJson scroll=SceneJson::array();
-        for(auto& [key,value]:v.scroll)scroll.push_back({key.first,key.second,value.goal});
-        SceneJson plots=SceneJson::array();
-        for(auto& [id,p]:v.plotOptions)plots.push_back({id,p.center,p.radius,p.rangeCenter,p.rangeRadius,p.xCoordinate,p.yCoordinate,p.slice,p.denominator,p.scatter,
-            p.space.enabled,p.space.axes,p.space.fixed,p.space.yaw,p.space.pitch,p.space.panX,p.space.panY});
-        return {{"plotMode",v.plotMode},{"stackedProducts",v.stackedProducts},{"plotOptions",plots},{"mode",v.mode},{"zoom",v.zoom},{"pan",{v.pan.x,v.pan.y}},{"length",v.length},
-            {"decorated",v.decorated},{"product",v.product},{"whole",v.whole},{"reading",int(v.reading)},
-            {"expandInclusions",v.expandInclusions},{"domainCenter",v.domainCenter},{"domainRadius",v.domainRadius},
-            {"rangeCenter",v.rangeCenter},{"rangeRadius",v.rangeRadius},{"epsilon",v.epsilon},{"yaw",v.yaw},{"tilt",v.tilt},
-            {"scroll",scroll},{"ribbonPositions",positions}};
-    }
-    static View loadView(const SceneJson& j){
-        using namespace MathSceneIO;
-        View v{};v.mode=integer(j.at("mode"),Cayley,Proof);v.zoom=number(j.at("zoom"),.25f,5.f);
-        v.pan={number(j.at("pan").at(0),-100000,100000),number(j.at("pan").at(1),-100000,100000)};
-        v.length=number(j.at("length"),1,2000);v.decorated=j.at("decorated").get<bool>();
-        v.product=j.at("product").get<bool>();v.whole=j.at("whole").get<bool>();
-        v.reading=StudyAtlas::Reading(integer(j.at("reading"),0,2));v.expandInclusions=j.at("expandInclusions").get<bool>();
-        v.domainCenter=number(j.at("domainCenter"),-1e9f,1e9f);v.domainRadius=number(j.at("domainRadius"),.000001f,1e9f);
-        v.rangeCenter=number(j.at("rangeCenter"),-1e9f,1e9f);v.rangeRadius=number(j.at("rangeRadius"),0,1e9f);
-        v.epsilon=number(j.at("epsilon"),0,10);v.yaw=number(j.at("yaw"),-1e6f,1e6f);v.tilt=number(j.at("tilt"),-10,10);
-        if(j.contains("ribbonPositions")){
-            auto& coords=j.at("ribbonPositions");
-            require(coords.is_array()&&coords.size()<=100000,"Invalid ribbon layout");
-            for(auto& row:coords){
-                int i=integer(row.at(0),1,100000000);
-                v.ribbonPositions[i]={number(row.at(1),-100000,100000),number(row.at(2),-100000,100000)};
-            }
-        }
-        if(j.contains("plotMode"))v.plotMode=integer(j.at("plotMode"),0,2);
-        // All product views use their factor rows, including older scenes.
-        if(j.contains("plotOptions")){
-            auto& options=j.at("plotOptions");require(options.is_array()&&options.size()<=10000,"Invalid plot state");
-            for(auto& a:options){
-                MapPlot::Options p;
-                int id=integer(a.at(0),1,100000000);
-                p.center=number(a.at(1),-100000,100000);p.radius=number(a.at(2),.00001f,100000);
-                p.rangeCenter=number(a.at(3),-1e9f,1e9f);p.rangeRadius=number(a.at(4),0,1e9f);
-                p.xCoordinate=integer(a.at(5),0,25);p.yCoordinate=integer(a.at(6),0,25);
-                p.slice=integer(a.at(7),-64,64);p.denominator=integer(a.at(8),1,16);p.scatter=a.at(9).get<bool>();
-                if(a.size()>10){
-                    require(a.size()==17,"Invalid spatial plot state");
-                    p.space.enabled=a.at(10).get<bool>();
-                    require(a.at(11).is_array()&&a.at(11).size()==3,"Invalid 3D axes");
-                    for(int j=0;j<3;j++)p.space.axes[j]=integer(a.at(11).at(j),0,51);
-                    require(p.space.axes[0]!=p.space.axes[1]&&p.space.axes[0]!=p.space.axes[2]&&p.space.axes[1]!=p.space.axes[2],"Duplicate 3D axes");
-                    require(a.at(12).is_array()&&a.at(12).size()==26,"Invalid slice coordinates");
-                    for(int j=0;j<26;j++)p.space.fixed[j]=number(a.at(12).at(j),-100000,100000);
-                    p.space.yaw=number(a.at(13),-6.284f,6.284f);p.space.pitch=number(a.at(14),-1.48f,1.48f);
-                    p.space.panX=number(a.at(15),-.85f,.85f);p.space.panY=number(a.at(16),-.85f,.85f);
-                }
-                v.plotOptions[id]=p;
-            }
-        }
-        require(j.at("scroll").is_array()&&j.at("scroll").size()<=10000,"Invalid scroll state");
-        for(auto& row:j.at("scroll")){
-            int a=integer(row.at(0),-100000000,100000000),b=integer(row.at(1),-1000,1000000);
-            float x=number(row.at(2),-100000,100000);v.scroll[{a,b}]={x,x};
-        }
-        return v;
-    }
+    using SceneJson=MathSceneCodec::SceneJson;
+    using LoadedScene=MathSceneCodec::LoadedScene;
+    static SceneJson saveView(const View& v){return MathSceneCodec::saveView(v);}
+    static View loadView(const SceneJson& j){return MathSceneCodec::loadView(j);}
+    static LoadedScene decodeScene(const SceneJson& j){return MathSceneCodec::decodeScene(j);}
     SceneJson sceneJson()const{
-        auto isNode=[&](int k){return w.objects.contains(k);};
-        auto isArrow=[&](int k){return w.arrows.contains(k);};
-        SceneJson js={{"names",keepIds(names,isNode)},{"nodeTex",keepIds(nodeTex,isNode)},
-            {"edgeTex",keepIds(edgeTex,isArrow)},{"samples",keepIds(samples,isNode)},{"properties",keepIds(properties,isArrow)},
-            {"ownedBasis",keepIds(ownedBasis,[&](int k){return isNode(k)&&isNode(ownedBasis.at(k));})},
-            {"shownBasis",SceneJson::array()},{"derived",keepIds(derived,[&](int k){return isNode(k)&&isArrow(derived.at(k).first);})},
-            {"auxiliary",keepIds(auxiliary,[&](int k){return isNode(k)&&isArrow(auxiliary.at(k));})},
-            {"curried",keepIds(curried,[&](int k){return isArrow(k)&&isArrow(curried.at(k));})},
-            {"object",isNode(object)?object:0},{"arrow",isArrow(arrow)?arrow:0},{"target",isNode(target)?target:0},
-            {"nodes",SceneJson::array()},{"edges",SceneJson::array()},{"chain",SceneJson::array()},{"snakeLink",isArrow(snakeLink)?snakeLink:0},
-            {"ends",SceneJson::array()},{"polys",SceneJson::array()},{"bindings",SceneJson::array()},
-            {"layout",layout},{"ratio",ratio},{"computed",computed},{"views",SceneJson::array()},{"windows",SceneJson::array()},
-            {"statement",atlas.open?atlas.card().statement:statement},{"lean",atlas.open?atlas.card().code:leanDraft},
-            {"proof",SceneJson::array()},{"currentStep",atlas.open?atlas.frame():currentStep},
-            {"categoryRecords",CategoryDiagram::encode(categories,w)}};
-        js["elementPins"]=SceneJson::array();
-        for(auto& pin:elementPins)if(ElementProbes::canonical(w,pin.object,pin.value))
-            js["elementPins"].push_back({pin.object,pin.slot,pin.value.coordinates,pin.value.scalar?SceneJson(*pin.value.scalar):SceneJson(nullptr),pin.value.tuple});
-        js["analysisLab"]=AnalysisLab::encode(analysisLab,w);
-        js["groupExampleChoice"]=groupExampleChoice;
-        for(int k:shownBasis)if(isNode(k)&&ownedBasis.contains(k))js["shownBasis"].push_back(k);
-        for(int k:nodes)if(isNode(k))js["nodes"].push_back(k);
-        for(int k:edges)if(isArrow(k))js["edges"].push_back(k);
-        for(int k:chain)if(isArrow(k))js["chain"].push_back(k);
-        for(auto& [k,e]:ends)if(isArrow(k)&&(!e.kernel||isArrow(e.kernel))&&(!e.cokernel||isArrow(e.cokernel)))
-            js["ends"].push_back({k,e.kernel,e.cokernel,e.showKernel,e.showCokernel});
-        for(auto& [k,p]:polys)if(isNode(k))js["polys"].push_back({k,std::vector<int>(p.a,p.a+4),std::vector<int>(p.b,p.b+4),p.x,p.op});
-        for(auto& b:bindings){
-            Map ids;for(int k:b.arrows)if(isArrow(k))ids.push_back(k);
-            auto compare=b.equality;if(!isArrow(compare.first)||!isArrow(compare.second))compare={};
-            js["bindings"].push_back({ids,b.witness,int(b.evidence),compare});
-        }
-        for(auto& v:views)js["views"].push_back(saveView(v));for(auto& [k,v]:windows)js["windows"].push_back(saveView(v));
-        auto proof=[&](const ProofStep& p){js["proof"].push_back({p.reason,p.tex,isNode(p.node)?p.node:0,isArrow(p.map)?p.map:0});};
-        if(atlas.open){
-            auto& card=atlas.card();
-            for(size_t i=0;i<card.steps.size();i++){
-                int f=i<bindings.size()&&!bindings[i].arrows.empty()?bindings[i].arrows.front():highlights.empty()?0:highlights[std::min(i,highlights.size()-1)];
-                proof({card.steps[i],card.frames[i],0,f});
-            }
-        }else for(auto& p:draft)proof(p);
-        return MathSceneIO::document(w,std::move(js));
-    }
-    struct LoadedScene {
-        MathDocument doc;
-        Str claim,lean;
+        if(!atlas.open)return MathSceneCodec::encode(*this,statement,leanDraft,draft,currentStep,windows);
         std::vector<ProofStep> proof;
-        int step=0;
-        std::vector<View> extra;
-    };
-    static LoadedScene decodeScene(const SceneJson& j){
-        using namespace MathSceneIO;
-        LoadedScene out;auto& d=out.doc;d.w=decode(j);
-        auto& m=j.at("document");
-        if(m.contains("categoryRecords"))d.categories=CategoryDiagram::decode(m.at("categoryRecords"),d.w);
-        if(m.contains("elementPins")){
-            auto& pins=m.at("elementPins");require(pins.is_array()&&pins.size()<=ElementProbes::maxPins,"Invalid element probes");
-            std::set<int> slots;
-            for(auto& p:pins){require(p.is_array()&&(p.size()==4||p.size()==5),"Invalid probe record");int id=integer(p.at(0),1,100000000),slot=integer(p.at(1),0,ElementProbes::maxPins-1);
-                integers(p.at(2),128,-100000000,100000000);ElementProbes::Value v{p.at(2).get<Map>(),{}};
-                if(!p.at(3).is_null()){require(p.at(3).is_number(),"Invalid numerical probe");v.scalar=p.at(3).get<double>();}
-                if(p.size()==5){require(p.at(4).is_array()&&p.at(4).size()<=52,"Invalid real tuple");for(auto& x:p.at(4)){require(x.is_number()&&std::isfinite(x.get<double>()),"Invalid tuple coordinate");v.tuple.push_back(x.get<double>());}}
-                auto cv=ElementProbes::canonical(d.w,id,v);require(cv.has_value()&&slots.insert(slot).second,"Invalid or duplicate probe");
-                // Old records encoded integral coordinates in R^n; normalize
-                // those into the numerical tuple representation without loss.
-                require(*cv==v||p.size()==4&&!cv->tuple.empty(),"Noncanonical probe value");
-                require(std::none_of(d.elementPins.begin(),d.elementPins.end(),[&](auto& x){return x.object==id&&x.value==*cv;}),"Duplicate element probe");
-                d.elementPins.push_back({id,slot,std::move(*cv)});
-            }
+        const auto& card=atlas.card();
+        for(size_t i=0;i<card.steps.size();i++){
+            int f=i<bindings.size()&&!bindings[i].arrows.empty()?bindings[i].arrows.front():highlights.empty()?0:highlights[std::min(i,highlights.size()-1)];
+            proof.push_back({card.steps[i],card.frames[i],0,f});
         }
-        if(m.contains("analysisLab"))d.analysisLab=AnalysisLab::decode(m.at("analysisLab"),d.w);
-        if(m.contains("groupExampleChoice"))d.groupExampleChoice=integer(m.at("groupExampleChoice"),0,255);
-        auto node=[&](int k){require(!k||d.w.objects.contains(k),"Unknown object in document");};
-        auto arr=[&](int k){require(!k||d.w.arrows.contains(k),"Unknown arrow in document");};
-        auto getMap=[&](auto& target,const char* key,const auto& check){
-            const auto& input=m.at(key);require(input.is_array()&&input.size()<=4096,"Invalid metadata map");
-            for(auto& item:input){
-                int k=integer(item.at(0),1,100000000);check(k);
-                using T=typename std::remove_reference_t<decltype(target)>::mapped_type;
-                require(target.emplace(k,item.at(1).get<T>()).second,"Duplicate metadata ID");
-            }
-        };
-        getMap(d.names,"names",node);getMap(d.nodeTex,"nodeTex",node);getMap(d.samples,"samples",node);getMap(d.edgeTex,"edgeTex",arr);
-        getMap(d.properties,"properties",arr);for(auto& [k,p]:d.properties)require(p==0||p==1||p==2||p==3||p==7,"Invalid morphism property");
-        getMap(d.ownedBasis,"ownedBasis",node);for(auto [k,v]:d.ownedBasis){node(v);require(v&&d.w.objects.at(v).freeBasis==k,"Invalid basis ownership");}
-        getMap(d.derived,"derived",node);for(auto [k,v]:d.derived)arr(v.first);
-        getMap(d.auxiliary,"auxiliary",node);for(auto [k,v]:d.auxiliary)arr(v);
-        getMap(d.curried,"curried",arr);for(auto [k,v]:d.curried)arr(v);
-        auto ids=[&](auto& target,const char* key,const auto& check){
-            const auto& list=m.at(key);require(list.is_array()&&list.size()<=4096,"Invalid ID list");
-            for(auto& val:list){int k=integer(val,1,100000000);check(k);if constexpr(requires{target.insert(k);})target.insert(k);else target.push_back(k);}
-        };
-        ids(d.shownBasis,"shownBasis",node);for(int k:d.shownBasis)require(d.ownedBasis.contains(k),"Unknown hidden basis");
-        ids(d.nodes,"nodes",node);ids(d.edges,"edges",arr);ids(d.chain,"chain",arr);
-        for(size_t i=1;i<d.chain.size();i++)require(d.w.arrows.at(d.chain[i-1]).to==d.w.arrows.at(d.chain[i]).from,"Disconnected chain");
-        for(auto& row:m.at("ends")){
-            int k=integer(row.at(0),1,100000000),a=integer(row.at(1),0,100000000),b=integer(row.at(2),0,100000000);
-            arr(k);arr(a);arr(b);require(d.ends.emplace(k,Ends{a,b,row.at(3).get<bool>(),row.at(row.size()>4?4:3).get<bool>()}).second,"Duplicate kernel/cokernel");
-            if(a)require(d.w.arrows.at(a).to==d.w.arrows.at(k).from,"Invalid kernel endpoint");
-            if(b)require(d.w.arrows.at(b).from==d.w.arrows.at(k).to,"Invalid cokernel endpoint");
-        }
-        for(auto& row:m.at("polys")){
-            int k=integer(row.at(0),1,100000000);node(k);Polynomial p;
-            integers(row.at(1),4,-1000,1000);integers(row.at(2),4,-1000,1000);
-            require(row.at(1).size()==4&&row.at(2).size()==4,"Invalid polynomial editor");
-            for(int i=0;i<4;i++){p.a[i]=row.at(1).at(i).get<int>();p.b[i]=row.at(2).at(i).get<int>();}
-            p.x=integer(row.at(3),-100,100);p.op=integer(row.at(4),0,2);d.polys[k]=p;
-        }
-        for(auto& row:m.at("bindings")){
-            AtlasSemantics::Step b;integers(row.at(0),4096,1,100000000);b.arrows=row.at(0).get<Map>();for(int k:b.arrows)arr(k);
-            b.witness=row.at(1).get<Str>();b.evidence=AtlasSemantics::Evidence(integer(row.at(2),0,int(AtlasSemantics::Evidence::Mismatch)));
-            b.equality=row.at(3).get<std::pair<int,int>>();arr(b.equality.first);arr(b.equality.second);d.bindings.push_back(std::move(b));
-        }
-        d.object=integer(m.at("object"),0,100000000);d.arrow=integer(m.at("arrow"),0,100000000);d.target=integer(m.at("target"),0,100000000);
-        d.snakeLink=integer(m.at("snakeLink"),0,100000000);node(d.object);node(d.target);arr(d.arrow);arr(d.snakeLink);
-        if(!d.w.objects.empty()&&!d.object)d.object=d.w.objects.begin()->first;
-        if(!d.target)d.target=d.object;
-        require(!d.arrow||d.w.arrows.at(d.arrow).from==d.object,"Invalid selected arrow");
-        d.layout=integer(m.at("layout"),0,3);d.ratio=number(m.at("ratio"),.2f,.8f);d.computed=m.at("computed").get<bool>();
-        require(m.at("views").is_array()&&m.at("views").size()==4,"Invalid panel layout");
-        for(int i=0;i<4;i++)d.views[i]=loadView(m.at("views").at(i));
-        require(m.at("windows").is_array()&&m.at("windows").size()<=16,"Too many extra windows");
-        for(auto& row:m.at("windows"))out.extra.push_back(loadView(row));
-        text(m.at("statement"));text(m.at("lean"));out.claim=m.at("statement").get<Str>();out.lean=m.at("lean").get<Str>();
-        require(m.at("proof").is_array()&&m.at("proof").size()>=1&&m.at("proof").size()<=1000,"Invalid proof steps");
-        for(auto& row:m.at("proof")){
-            text(row.at(0));text(row.at(1));ProofStep p{row.at(0).get<Str>(),row.at(1).get<Str>(),integer(row.at(2),0,100000000),integer(row.at(3),0,100000000)};
-            node(p.node);arr(p.map);out.proof.push_back(std::move(p));
-        }
-        out.step=integer(m.at("currentStep"),0,int(out.proof.size())-1);return out;
+        return MathSceneCodec::encode(*this,card.statement,card.code,proof,atlas.frame(),windows);
     }
-    void installScene(LoadedScene out){
+    void installScene(LoadedScene out,bool remember=true){
         // No changes occur until every field and relationship has validated.
+        if(remember)sceneNavigation.opened(sceneJson());
         atlas.open=false;synchronize();captureHistory();
-        previousWorkspace=sceneJson();
         auto& h=histories[active];h.undo.clear();h.redo.clear(); // scene replacement preserves its own previous-document snapshot
         static_cast<MathDocument&>(*this)=std::move(out.doc);
         statement=std::move(out.claim);leanDraft=std::move(out.lean);draft=std::move(out.proof);currentStep=out.step;
         windows.clear();for(auto& v:out.extra)windows.emplace(++serial,std::move(v));
         h.baseline=static_cast<const MathDocument&>(*this);h.gesture=false;
     }
-    static constexpr std::array<const char*,11> demoTitles={"Finite groups and quotient","Rings and fields","Exact modules and splitting",
-        "Infinite carriers and functions","Free objects and their bases","Spatial graphs and projections",
-        "Products, projections and universal maps","Free products and group presentations","A finite functor and its pullback",
-        "Tensor, symmetric and exterior powers","Sequences, curves, surfaces and graph objects"};
-    static LoadedScene demoScene(const Str& title){
-        using namespace Algebra;using namespace AtlasSemantics;
-        AtlasSemantics::Scene s;LoadedScene out;Map chain;
-        int focus=0,focusArrow=0;bool rich=false,analysisPlot=false;
-        std::map<int,MapPlot::Options> initialPlots;
-        auto locate=[&](int id,float x,float y,Str label){auto& g=s.w.objects.at(id);g.x=x;g.y=y;s.nodes[id]=std::move(label);};
-        auto probe=[&](int id,ElementProbes::Value value){if(!ElementProbes::toggle(out.doc.elementPins,s.w,id,std::move(value)))throw std::logic_error("Invalid demo probe");};
-        if(title=="Finite groups and quotient"){
-            s=quotientProduct(true);out.claim="Representative independence in the quotient C6 / {0,3}.";
-            auto& projection=s.w.arrows.at(3);projection.type=Morph::Group;
-            int k=s.w.inclusion(3,true);s.edges[k]="\\iota";auto& a=s.w.arrows.at(k);
-            s.nodes[a.from]="N";s.w.objects.at(a.from).x=.14f;s.w.objects.at(a.from).y=.85f;
-            out.doc.properties[k]=Mono;out.doc.properties[3]=Epi;
-        }else if(title=="Rings and fields"){
-            s=*typedExample("III.2.4");out.claim="Evaluation of a polynomial commutes with reduction from Z/6 to the field Z/3.";
-        }else if(title=="Exact modules and splitting"){
-            s=*typedExample("III.7.6");out.claim="The short exact sequence Z/2 → Z/6 → Z/3 of Z/12-modules splits.";
-            chain={1,2};
-            out.doc.properties[1]=Mono;out.doc.properties[2]=Epi;
-        }else if(title=="Infinite carriers and functions"){
-            auto n=s.symbol("\\mathbb{N}",Form::Set,.12f,.62f),r=s.symbol("\\mathbb{R}",Form::Set,.50f,.20f),
-                t=s.symbol("\\mathbb{R}",Form::Set,.85f,.62f);
-            s.w.objects.at(n).base="N";s.w.objects.at(n).rank=1;
-            for(int k:{r,t}){s.w.objects.at(k).base="R";s.w.objects.at(k).rank=1;}
-            int f=s.map(n,r,"x_n",{},Relation::Sequence),g=s.map(r,t,"g");
-            s.w.arrows.at(f).formula=RealMath::Formula("1/(x+1)");
-            s.w.arrows.at(g).formula=RealMath::Formula("2*x+1");
-            int h=s.composite(f,g,"g\\circ x");
-            s.step({f},"x_n = 1/(n+1), n ≥ 0.",Evidence::Numerical);
-            s.step({g},"g(x)=2x+1 on the real line.",Evidence::Numerical);
-            s.step({h},"g(x_n) approaches 1; the visible windows are samples.",Evidence::Numerical);
-            out.claim="An infinite sequence and its image under a continuous function.";
-        }else if(title=="Free objects and their bases"){
-            int a=s.carrier("S",{"x","y","z"},.12f,.18f);
-            int f=s.w.freeGroup(a),free=s.w.arrows.at(f).to;
-            s.nodes[free]="F(S)";s.edges[f]="\\iota";s.w.objects.at(free).x=.50f;s.w.objects.at(free).y=.18f;
-            int n=s.symbol("\\mathbb{N}",Form::Set,.12f,.65f);s.w.objects.at(n).rank=1;s.w.objects.at(n).base="N";
-            int h=s.w.freeGroup(n),infty=s.w.arrows.at(h).to;s.nodes[infty]="F(\\mathbb{N})";s.edges[h]="\\iota";
-            s.w.objects.at(infty).x=.50f;s.w.objects.at(infty).y=.65f;
-            int m=s.symbol("\\mathbb{Z}^{\\oplus 2}",Form::Module,.87f,.5f,Structure::Module);
-            auto& module=s.w.objects.at(m);module.base="Z";module.rank=2;module.alias="Free module Z^2";
-            int b=s.carrier("B",{"e_1","e_2"},.87f,.83f);module.freeBasis=b;
-            int k=s.w.byRule(b,m,Morph::Function,{{1,0},{0,1}},{"s\\mapsto e_s"});
-            auto& inc=s.w.arrows.at(k);inc.relation=Relation::Inclusion;inc.generatorInclusion=true;s.edges[k]="\\iota";
-            out.doc.ownedBasis[b]=m;out.doc.properties[k]=Mono;
-            s.step({f},"All three finite generators are genuine reduced-word letters.",Evidence::Schematic);
-            s.step({h},"A symbolic family indexed by N, not a finite list.",Evidence::Schematic);
-            s.step({k},"The free Z-module has two basis vectors; its carrier B is initially hidden.",Evidence::Schematic);
-            out.claim="Free groups on sets and a free module on its basis.";
-        }else if(title=="Spatial graphs and projections"){
-            auto number=[&](Str base,int rank,float x,float y){
-                Str t="\\mathbb{"+base+"}"+(rank>1?"^{"+std::to_string(rank)+"}":"");
-                int k=s.symbol(t,Form::Set,x,y);auto& g=s.w.objects.at(k);g.base=base;g.rank=rank;g.alias=base+"^"+std::to_string(rank);
-                return k;
-            };
-            int r=number("R",1,.77f,.18f),r2=number("R",2,.2f,.18f),r3=number("R",3,.2f,.66f),z2=number("Z",2,.77f,.66f);
-            auto add=[&](int a,int b,Str name,std::initializer_list<Str> formulas){
-                int f=s.w.byRule(a,b,Morph::Function,{});s.edges[f]=name;
-                for(auto& text:formulas)s.w.arrows.at(f).coordinateFormulas.emplace_back(text,s.w.objects.at(a).rank);
-                return f;
-            };
-            int f=add(r2,r,"f",{"sin(x1)*cos(x2)"}),g=add(r,r2,"g",{"cos(x1)","sin(x1)"}),
-                h=add(z2,r,"h",{"x1*x2"}),k=add(r3,r2,"k",{"sin(x1)+x3","x1*x2"});
-            s.step({f},"A sampled graph surface of a real function of two variables.",Evidence::Numerical);
-            s.step({g},"A sampled parametric curve in the graph of R → R².",Evidence::Numerical);
-            s.step({h},"Integer pairs evaluate to a discrete point cloud, not an interpolated surface.",Evidence::Numerical);
-            s.step({k},"Choose three coordinates of a five-dimensional graph and hold the remaining input coordinates fixed.",Evidence::Numerical);
-            out.claim="Real and discrete graphs, including a projected higher-dimensional graph.";
-        }else if(title=="Products, projections and universal maps"){
-            int a=s.object({Kind::Cyclic,3,1},"C_3",.18f,.18f),b=s.object({Kind::Cyclic,4,1},"C_4",.50f,.18f),
-                c=s.object({Kind::Cyclic,2,1},"C_2",.82f,.18f),x=s.object({Kind::Cyclic,12,1},"C_{12}",.50f,.86f);
-            auto p=Categorical::construct(s.w,{a,b,c},Categorical::Product,{"C_3","C_4","C_2"});
-            locate(p.object,.50f,.48f,"C_3\\times C_4\\times C_2");
-            Map legs;for(int j=0;j<3;j++){
-                int k=std::array{a,b,c}[j],n=s.w.objects.at(k).size();s.edges[p.arrows[j]]="\\pi_{"+std::to_string(j+1)+"}";
-                legs.push_back(s.table(x,k,"f_{"+std::to_string(j+1)+"}",[n](int i){return i%n;},Relation::Map,Morph::Group));
-            }
-            auto mediator=Categorical::universal(s.w,p.object,legs);
-            if(!mediator||!mediator->exact())throw std::logic_error("Product mediator must be a finite map");
-            int u=Categorical::addMediator(s.w,*mediator);s.edges[u]="u";
-            s.step({u},"The unique map sends x to (x mod 3, x mod 4, x mod 2); all twelve images are computed.");
-            for(int j=0;j<3;j++){
-                int cmp=s.composite(u,p.arrows[j],"\\pi_{"+std::to_string(j+1)+"}u");
-                s.compare(cmp,legs[j],"The corresponding projection recovers the original map on all twelve elements.",true);
-            }
-            probe(x,{{5},{},{}});probe(p.object,{{Categorical::encodeTuple({2,3,0},{3,4,2})},{},{}});
-            focus=p.object;rich=true;
-            out.claim="Three differently sized cyclic factors. Follow the pinned element through the unique universal map and projections.";
-        }else if(title=="Free products and group presentations"){
-            int a=s.object({Kind::Cyclic,3,1},"C_3",.14f,.22f),b=s.object({Kind::Cyclic,2,1},"C_2",.40f,.22f);
-            auto cop=Categorical::construct(s.w,{a,b},Categorical::Coproduct,{"C_3","C_2"});locate(cop.object,.25f,.53f,"C_3*C_2");
-            auto prod=Categorical::construct(s.w,{a,b},Categorical::Product,{"C_3","C_2"});locate(prod.object,.25f,.84f,"C_3\\times C_2");
-            for(int j=0;j<2;j++){s.edges[cop.arrows[j]]="i_{"+std::to_string(j+1)+"}";s.edges[prod.arrows[j]]="\\pi_{"+std::to_string(j+1)+"}";}
-            int bset=s.carrier("S=\\{a,b\\}",{"a","b"},.86f,.12f);
-            int gen=s.w.freeGroup(bset),free=s.w.arrows.at(gen).to;locate(free,.67f,.22f,"F_2");s.edges[gen]="\\iota";
-            out.doc.ownedBasis[bset]=free;out.doc.shownBasis.insert(bset);out.doc.properties[gen]=Mono;
-            auto group=GroupConstructions::presented(2,GroupConstructions::parseRelations("a^3,b^2,baba",2));
-            if(group.abstract()||group.size()!=6)throw std::logic_error("Expected a concrete six-element dihedral presentation");
-            int dihedral=s.object(group,"D_3",.72f,.84f);
-            std::vector<Map> columns;for(int i:group.presentedGenerators)columns.push_back({i});
-            int q=s.w.byRule(free,dihedral,Morph::Group,columns);s.w.arrows.at(q).relation=Relation::Projection;s.edges[q]="q_D";out.doc.properties[q]=Epi;
-            for(const auto& relation:group.relators)if(s.w.evaluate(q,relation)!=std::optional<Map>{Map{0}})throw std::logic_error("Presentation relator is not killed");
-            Group normal{Kind::Abstract,1,1};normal.form=Form::Group;normal.parent=free;normal.alias="Normal closure of the presentation relators";
-            int kernel=s.object(normal,"\\langle a^3,b^2,baba\\rangle^{F_2}",.90f,.50f);
-            int inc=s.w.byRule(kernel,free,Morph::Group,{}, {"r\\mapsto r"});s.w.arrows.at(inc).relation=Relation::Inclusion;s.edges[inc]="\\iota";
-            out.doc.ends[q]={inc,0,true,false};out.doc.auxiliary[kernel]=q;out.doc.derived[kernel]={q,true};out.doc.properties[inc]=Mono;
-            int qfree=s.w.byRule(free,cop.object,Morph::Group,{}, {"a\\mapsto i_1(a)","b\\mapsto i_2(b)"});
-            s.w.arrows.at(qfree).relation=Relation::Projection;s.edges[qfree]="q_*";out.doc.properties[qfree]=Epi;
-            int qprod=s.w.byRule(free,prod.object,Morph::Group,{{1},{3}});s.w.arrows.at(qprod).relation=Relation::Projection;s.edges[qprod]="q_{ab}";out.doc.properties[qprod]=Epi;
-            int aa=s.table(a,dihedral,"a^j",[&](int i){return group.power(group.presentedGenerators[0],i);},Relation::Inclusion,Morph::Group),
-                bb=s.table(b,dihedral,"b^j",[&](int i){return group.power(group.presentedGenerators[1],i);},Relation::Inclusion,Morph::Group);
-            auto m=Categorical::universal(s.w,cop.object,{aa,bb});if(!m)throw std::logic_error("Missing coproduct mediator");
-            int u=Categorical::addMediator(s.w,*m);s.edges[u]="\\bar q_D";
-            s.step({qfree},"The free product is F(a,b) with only a³=b²=1 imposed. The coproduct carrier and its map are symbolic, not a finite group table.");
-            s.step({q,inc},"The additional relation baba=1 yields D₃. All reduced relators evaluate to the identity under the actual generator-image rule.");
-            s.step({qprod},"Imposing commutation instead yields C₃×C₂. Both finite quotients have six elements, but only the direct product is abelian.");
-            s.step({aa,bb,u},"The two factor embeddings into D₃ specify a unique map from the free product (symbolic universal rule)." );
-            probe(free,{{2,1,2},{},{}});probe(dihedral,{{group.presentedGenerators[0]},{},{}});
-            focus=free;rich=true;
-            out.claim="One free group, three different quotients: the free product, the commuting product, and a dihedral presentation.";
-        }else if(title=="A finite functor and its pullback"){
-            int a=s.carrier("A",{"a_0","a_1","a_2","a_3"},.20f,.57f),b=s.carrier("B",{"b_0","b_1","b_2"},.80f,.57f),
-                c=s.carrier("C",{"c_0","c_1"},.50f,.85f),x=s.carrier("X",{"x_0","x_1","x_2"},.12f,.18f);
-            int f=s.map(a,c,"f",{0,0,1,1}),g=s.map(b,c,"g",{0,1,1});
-            auto cat=CategoryDiagram::preset(2);cat.name="J";
-            auto functor=CategoryDiagram::createFunctor(cat,0);functor.name="F";functor.objects={a,b,c};functor.arrows={f,g};
-            if(CategoryDiagram::validate(s.w,cat,functor).evidence!=CategoryDiagram::Checked)throw std::logic_error("Functors must be checked finite");
-            out.doc.categories.categories.push_back(cat);out.doc.categories.functors.push_back(functor);
-            auto l=FiniteDiagram::buildLimit(s.w,{{a,b,c},{{0,2,f},{1,2,g}}},Morph::Function, {"A","B","C"});
-            locate(l.object,.48f,.18f,"A\\times_C B");
-            for(int j=0;j<3;j++)s.edges[l.arrows[j]]="p_{"+std::to_string(j+1)+"}";
-            auto product=Categorical::construct(s.w,{a,b},Categorical::Product,{"A","B"});locate(product.object,.86f,.18f,"A\\times B");
-            for(int j=0;j<2;j++)s.edges[product.arrows[j]]="\\pi_{"+std::to_string(j+1)+"}";
-            auto embedding=Categorical::universal(s.w,product.object,{l.arrows[0],l.arrows[1]});
-            if(!embedding||!embedding->exact())throw std::logic_error("Pullback embeds into full product");
-            int embed=Categorical::addMediator(s.w,*embedding);s.edges[embed]="j";
-            int u=s.map(x,a,"u",{0,2,3}),v=s.map(x,b,"v",{0,1,2});
-            auto mediation=FiniteDiagram::universal(s.w,l.object,{u,v});
-            if(!mediation||!mediation->exact)throw std::logic_error("Pullback mediator must be exact");
-            int h=FiniteDiagram::addMediator(s.w,*mediation);s.edges[h]="h";
-            int left=s.composite(l.arrows[0],f,"fp_1"),right=s.composite(l.arrows[1],g,"gp_2");
-            s.step({f,g},"The Categories panel contains the actual finite index cospan J and the checked functor F:J→Set.");
-            s.compare(left,right,"The pullback contains exactly six compatible triples; the third coordinate is determined by the first two.",true);
-            s.step({embed},"The map j includes those six compatible pairs into the full twelve-element product.");
-            s.compare(s.composite(h,l.arrows[0],"p_1h"),u,"The unique map from X lifts both compatible legs.",true);
-            s.compare(s.composite(h,l.arrows[1],"p_2h"),v,"The other projection also recovers the entire given finite map.",true);
-            probe(x,{{1},{},{}});focus=l.object;rich=true;
-            out.claim="A checked functor from a finite indexing category, its limit, the ambient product, and a concrete compatible cone.";
-        }else if(title=="Tensor, symmetric and exterior powers"){
-            int m=s.object(TensorAlgebra::freeModule(3,2),"M=\\mathbb{F}_3^{\\oplus 2}",.20f,.18f);
-            auto t=TensorAlgebra::power(s.w,m,2,TensorAlgebra::Tensor);
-            TensorAtlas::layTensor(s,t,"M\\times M","M^{\\otimes 2}",.24f,.54f,.50f,.33f);
-            for(int j=0;j<2;j++)s.edges[t.sourceProjections[j]]="\\pi_{"+std::to_string(j+1)+"}";
-            auto sym=TensorAtlas::sharedQuotient(s,t,m,TensorAlgebra::Symmetric,"\\mathrm{Sym}^2 M",.84f,.18f),
-                ext=TensorAtlas::sharedQuotient(s,t,m,TensorAlgebra::Exterior,"\\Lambda^2 M",.82f,.53f);
-            int r=s.object(TensorAlgebra::freeModule(3,1),"R=\\mathbb{F}_3",.82f,.85f);
-            int determinant=s.table(t.source,r,"\\det",[](int i){auto a=TensorAlgebra::decode(i%9,3,2),b=TensorAlgebra::decode(i/9,3,2);
-                return TensorAlgebra::residue(a[0]*b[1]-a[1]*b[0],3);},Relation::Operation);
-            auto factor=TensorAlgebra::factor(s.w,ext,determinant,r);if(!factor)throw std::logic_error("Determinant must factor through the exterior power");
-            s.edges[*factor]="\\overline{\\det}";
-            int kernel=s.w.inclusion(ext.projection,true);s.edges[kernel]="\\iota";locate(s.w.arrows.at(kernel).from,.49f,.12f,"\\ker q_\\Lambda");
-            s.step({t.arrow},"The rank-two free module over F₃ has 9 elements. The tensor basis has four words, hence 81 elements.");
-            s.step({sym.projection,sym.arrow},"The symmetric quotient has rank 3 (27 elements); it identifies permuted basis words.");
-            s.step({ext.projection,kernel},"The alternating quotient has rank 1 (3 elements). Its actual kernel has 27 elements.");
-            s.compare(s.composite(ext.arrow,*factor,"\\overline{\\det}\\circ\\wedge"),determinant,"The determinant factors through the exterior product on all 81 pairs of vectors.",true);
-            int swap=TensorAtlas::swapFirst(s,t);s.compare(sym.arrow,s.composite(swap,sym.arrow,"\\odot\\sigma"),"Symmetric multiplication agrees after switching both inputs on all 81 pairs.",true);
-            TensorAtlas::labelDefault(s);
-            probe(t.source,{{1+9*3},{},{}});probe(ext.object,{{2},{},{}});
-            focus=t.source;rich=true;
-            out.claim="A common tensor module, its two quotient powers, the alternating kernel, and the determinant factorization.";
-        }else if(title=="Sequences, curves, surfaces and graph objects"){
-            auto number=[&](Str base,int rank,float x,float y,Str label){
-                int k=s.symbol(std::move(label),Form::Set,x,y);auto& g=s.w.objects.at(k);g.base=base;g.rank=rank;g.alias=base+"^"+std::to_string(rank);return k;};
-            int n=number("N",1,.12f,.20f,"\\mathbb{N}"),r=number("R",1,.36f,.20f,"\\mathbb{R}"),
-                plane=number("R",2,.66f,.20f,"\\mathbb{R}^2"),space=number("R",3,.88f,.50f,"\\mathbb{R}^3"),
-                y=number("R",1,.37f,.79f,"\\mathbb{R}_y");
-            int seq=s.map(n,r,"x_n",{},Relation::Sequence);s.w.arrows.at(seq).formula=RealMath::Formula("1/(x+1)");
-            int scalar=s.map(r,y,"g");s.w.arrows.at(scalar).formula=RealMath::Formula("sin(x)+x*x/4");
-            auto coordinates=[&](int a,int b,Str label,std::initializer_list<Str> formulas){
-                int k=s.w.byRule(a,b,Morph::Function,{});s.edges[k]=std::move(label);
-                for(auto& text:formulas)s.w.arrows.at(k).coordinateFormulas.emplace_back(text,s.w.objects.at(a).rank);
-                return k;
-            };
-            int circle=coordinates(r,plane,"c",{"cos(x1)","sin(x1)"}),surface=coordinates(plane,space,"s",{"x1","x2","sin(x1)*cos(x2)"}),
-                norm=coordinates(plane,y,"\\rho",{"x1*x1+x2*x2"});
-            int gseq=s.composite(seq,scalar,"gx_n"),curve=s.composite(circle,surface,"sc"),one=s.composite(circle,norm,"\\rho c");
-            auto spatialSurface=MapPlot::defaults(s.w,surface);spatialSurface.space.axes={2,3,4};initialPlots[surface]=spatialSurface;
-            auto spatialCurve=MapPlot::defaults(s.w,curve);spatialCurve.space.axes={1,2,3};initialPlots[curve]=spatialCurve;
-            auto graph=FiniteDiagram::graph(s.w,scalar,"g","\\mathbb{R}","\\mathbb{R}_y");
-            locate(graph.object,.13f,.64f,"\\Gamma_g");locate(graph.product,.62f,.80f,"\\mathbb{R}\\times\\mathbb{R}_y");
-            s.edges[graph.first]="p_1";s.edges[graph.second]="p_2";s.edges[graph.inclusion]="\\iota";
-            auto& p=s.w.objects.at(graph.product);for(int j=0;j<2;j++)s.edges[p.constructionArrows[j]]="\\pi_{"+std::to_string(j+1)+"}";
-            s.step({seq,gseq},"The natural sequence xₙ=1/(n+1), followed by g, gives a sampled sequence tending to zero.",Evidence::Numerical);
-            s.step({circle,norm,one},"The circle parameterization obeys ρ(c(t))=1. Samples illustrate, but do not formally prove, the trigonometric identity.",Evidence::Numerical);
-            s.step({surface,curve},"The curve lies on the parametric surface. Choose three graph coordinates in the spatial plot; the full graph can have more dimensions.",Evidence::Numerical);
-            s.step({scalar,graph.first,graph.second,graph.inclusion},"The graph Γ_g is an actual parameterized subset and its projections evaluate the original function.",Evidence::Numerical);
-            out.doc.analysisLab=AnalysisLab::bind(s.w,scalar,AnalysisLab::Riemann);out.doc.analysisLab.left=-1;out.doc.analysisLab.right=2;out.doc.analysisLab.count=12;
-            probe(n,{{3},{},{}});probe(r,{{},.75,{}});probe(plane,{{},{},{.5,-.4}});
-            // The hybrid view shows the selected spatial surface alongside
-            // Γ_g's own curve/Riemann overlay, not just another scalar plot.
-            focus=plane;focusArrow=surface;rich=true;analysisPlot=true;
-            out.claim="A discrete sequence, a planar curve, a surface, an actual graph object, and an editable Riemann-sum investigation linked by real maps.";
-        }else throw std::runtime_error("Unknown demo");
-        auto& d=out.doc;d.w=std::move(s.w);d.nodeTex=std::move(s.nodes);d.edgeTex=std::move(s.edges);d.bindings=std::move(s.steps);d.chain=std::move(chain);
-        d.layout=3;d.views[0]={Ribbons};d.views[0].whole=true;d.views[1]={Proof};d.views[2]={Diagram};d.views[3]={Cayley};
-        d.object=d.w.objects.begin()->first;d.target=d.object;d.arrow=0;
-        if(title=="Spatial graphs and projections"){
-            d.layout=0;d.views[0].whole=false;d.views[0].plotMode=MapPlot::Plot;
-            d.arrow=d.w.arrows.begin()->first;auto& arrow=d.w.arrows.at(d.arrow);d.object=arrow.from;d.target=arrow.to;d.edges={d.arrow};
-        }
-        if(rich){
-            d.layout=1;d.views[0]={Diagram};d.views[1]={Ribbons};
-            d.views[1].whole=true;d.views[1].stackedProducts=true;d.views[2]={Proof};d.views[3]={Cayley};
-            d.object=focus?focus:d.object;d.target=d.object;d.nodes={d.object};
-            if(focusArrow){auto& f=d.w.arrows.at(focusArrow);d.object=f.from;d.target=f.to;d.arrow=focusArrow;d.edges={focusArrow};d.nodes.clear();}
-            if(analysisPlot){d.views[1].plotMode=MapPlot::Hybrid;d.views[1].plotOptions=std::move(initialPlots);}
-        }
-        for(auto& step:d.bindings)out.proof.push_back({step.witness,"",0,step.arrows.empty()?0:step.arrows.front()});
-        if(out.proof.empty())out.proof.push_back({"Inspect the diagram.","",0,0});
-        return out;
+    static constexpr auto demoTitles=MathSceneDemos::demoTitles;
+    static LoadedScene demoScene(const Str& title){return MathSceneDemos::demoScene(title);}
+    bool navigateScene(bool next=false){
+        const auto* target=sceneNavigation.peek(next);
+        if(!target)return false;
+        auto out=decodeScene(*target);auto previous=sceneJson();
+        installScene(std::move(out),false);
+        sceneNavigation.navigated(std::move(previous),next);
+        return true;
     }
     void sceneTools(){
         if(UiTheme::toolButton("Scenes"))ImGui::OpenPopup("scene-documents");
@@ -4742,9 +3313,16 @@ class MathSandbox final : public Panel, private MathDocument {
                 overwriteScene=false;ImGui::CloseCurrentPopup();
             }
         }catch(const std::exception& e){sceneMessage=e.what();}
-        if(previousWorkspace&&ImGui::Button("Restore previous workspace")){
-            try{auto out=decodeScene(*previousWorkspace);installScene(std::move(out));sceneMessage="Previous workspace restored";ImGui::CloseCurrentPopup();}
+        if(sceneNavigation.peek()&&ImGui::Button("Restore previous workspace")){
+            try{navigateScene();sceneMessage="Previous workspace restored";ImGui::CloseCurrentPopup();}
             catch(const std::exception& e){sceneMessage=e.what();}
+        }
+        if(sceneNavigation.peek(true)){
+            ImGui::SameLine();
+            if(ImGui::Button("Restore next workspace")){
+                try{navigateScene(true);sceneMessage="Next workspace restored";ImGui::CloseCurrentPopup();}
+                catch(const std::exception& e){sceneMessage=e.what();}
+            }
         }
         ImGui::SeparatorText("Ready-made scenes");
         ImGui::BeginChild("demo-scenes",{420,std::min(260.f,ImGui::GetTextLineHeightWithSpacing()*float(demoTitles.size())+12)},true);
@@ -4910,10 +3488,10 @@ class MathSandbox final : public Panel, private MathDocument {
                &&!rel.path.empty()&&rel.rules.empty())complexStrip=false;
         }
         bool numericWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
-            return w.objects.at(i).numbers(notation(i))!=Algebra::NumberDomain::None;
+            return w.objects.at(i).numbers()!=Algebra::NumberDomain::None;
         });
         bool realWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
-            auto& g=w.objects.at(i);return RibbonVisual::realCarrier(g,g.numbers(notation(i)),notation(i))||
+            auto& g=w.objects.at(i);return RibbonVisual::realCarrier(g,g.numbers(),notation(i))||
                 (g.abstract()&&!g.freeWord&&g.base=="R"&&g.rank!=0);
         });
         bool moduleWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){

@@ -430,16 +430,7 @@ inline std::optional<std::pair<double,double>> graphPoint(const Workspace& w,int
         if(auto y=w.evaluate(g.graphOf,{int(x)});y&&y->size()==1)return std::pair{x,double(y->front())};
         return {};
     }
-    auto domain=[](const Group& g,double t){
-        if(!std::isfinite(t))return false;
-        if(!g.abstract())return t>=0&&t<g.size()&&std::floor(t)==t;
-        if(g.form==Form::Interval)return t>=g.lo&&t<=g.hi;
-        if(g.base=="N")return t>=0&&std::floor(t)==t;
-        if(g.base=="Z")return std::floor(t)==t;
-        if(g.tex=="\\mathbb{R}^{*}"||g.tex=="\\mathbb{R}^*")return t!=0;
-        return true;
-    };
-    if(w.realMap(g.graphOf)&&domain(a,x))if(auto y=w.evaluateReal(g.graphOf,x);y&&domain(b,*y))return std::pair{x,*y};
+    if(w.realMap(g.graphOf)&&allowsScalar(a,x))if(auto y=w.evaluateReal(g.graphOf,x);y&&allowsScalar(b,*y))return std::pair{x,*y};
     return {};
 }
 }

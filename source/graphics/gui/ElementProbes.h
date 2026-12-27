@@ -1,5 +1,6 @@
 #pragma once
 #include "MapPlot.h"
+#include "../ElementProbeTypes.h"
 #include <array>
 #include <set>
 
@@ -8,18 +9,6 @@
 // Traversal never mixes forward and reverse edges into a purported composition.
 namespace ElementProbes {
 using namespace Algebra;
-struct Value {
-    Map coordinates;
-    std::optional<double> scalar;
-    std::vector<double> tuple;
-    bool operator==(const Value&) const=default;
-};
-struct Pin {
-    int object=0,slot=0;
-    Value value;
-    bool operator==(const Pin&) const=default;
-};
-constexpr int maxPins=6,maxHits=384,maxDepth=12,maxInverseEvaluations=24000;
 inline bool approximatelyEqual(double a,double b){return std::abs(a-b)<=1e-8*(1+std::max(std::abs(a),std::abs(b)));}
 inline bool match(const Value& a,const Value& b){
     // Real inverse witnesses are approximations, never a proof of equality.

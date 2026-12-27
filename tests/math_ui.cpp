@@ -195,6 +195,24 @@ struct SandboxTest {
             assert(loaded.claim==s.statement&&loaded.lean==s.leanDraft&&loaded.proof.size()==s.draft.size());
             return data;
         };
+        // A -> demo B -> demo C: recover A, including its non-graph
+        // content, independently of the 24-entry graph-edit history.
+        frame(s);
+        int unsaved=s.w.add({Kind::Cyclic,5,1});s.names[unsaved]="unsaved initial";
+        s.selectNode(unsaved);s.views[0].zoom=1.41f;
+        assert(ElementProbes::toggle(s.elementPins,s.w,unsaved,{{1},{}}));
+        s.statement="Original unsaved proof";
+        frame(s);auto original=roundtrip();
+        s.installScene(s.demoScene("Products, projections and universal maps"));frame(s);
+        s.names[s.object]="edited demo A";auto a=roundtrip();
+        s.installScene(s.demoScene("A finite functor and its pullback"));frame(s);
+        assert(s.navigateScene());frame(s);assert(s.names==s.decodeScene(a).doc.names);
+        assert(s.navigateScene());frame(s);
+        auto restored=s.decodeScene(original);
+        assert(s.w.sameState(restored.doc.w)&&s.names.at(unsaved)=="unsaved initial"&&s.elementPins==restored.doc.elementPins);
+        assert(s.statement=="Original unsaved proof"&&std::abs(s.views[0].zoom-1.41f)<1e-5f);
+        assert(s.navigateScene(true));frame(s);assert(s.names==s.decodeScene(a).doc.names);
+        assert(s.navigateScene(true));frame(s);assert(!s.sceneNavigation.peek(true));
         int demoIndex=0;
         assert(s.demoTitles.size()==11);
         for(auto title:s.demoTitles){

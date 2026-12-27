@@ -34,46 +34,20 @@ struct Data {
     std::vector<Point> points;
     std::vector<std::pair<size_t,size_t>> segments;
 };
-inline bool puncturedReal(const S& label){
-    return label=="R^*"||label=="R*"||label=="\\mathbb{R}^*"||label=="\\mathbb{R}^{*}"||
-        label=="\\mathbb{R}^\\times"||label=="\\mathbb{R}^{\\times}";
-}
-inline bool scalar(const Group& g){
-    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank==1&&
-        (g.base=="R"||g.base=="Q"||g.base=="Z"||g.base=="N"||g.form==Form::Interval);
-}
+inline bool puncturedReal(const S& label){return puncturedRealLabel(label);}
+inline bool scalar(const Group& g){return isScalarCarrier(g);}
 inline bool real(const Group& g){return scalar(g)&&(g.base=="R"||g.form==Form::Interval);}
 inline bool coordinate(const Group& g){
     return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank>=1&&g.rank<=26&&
         (g.base=="Z"||g.base=="Q"||g.base=="R"||g.base=="C"||g.base=="N");
 }
-inline bool allowedScalar(const Group& g,double x){
-    if(!scalar(g)||!std::isfinite(x)||puncturedReal(g.tex)&&x==0)return false;
-    if(g.form==Form::Interval){
-        if(x<g.lo||x>g.hi||g.tex.starts_with("(")&&x==g.lo||g.tex.ends_with(")")&&x==g.hi)return false;
-    }
-    if(g.base=="N")return x>=0&&std::floor(x)==x;
-    if(g.base=="Z")return std::floor(x)==x&&(g.integerStep?std::fmod(x,g.integerStep)==0:x==0);
-    // Rational-valued formulas are stored as floating approximations; no
-    // irrationality/rationality assertion is inferred from a double.
-    return true;
-}
+inline bool allowedScalar(const Group& g,double x){return allowsScalar(g,x);}
 inline bool scalarMap(const Workspace& w,int id,int depth=0){
-    if(depth>64||!w.arrows.contains(id))return false;
-    auto& a=w.arrows.at(id);if(a.type==Morph::Formal)return false;
-    if(!scalar(w.objects.at(a.from))||!scalar(w.objects.at(a.to)))return false;
-    if(a.first)return scalarMap(w,a.first,depth+1)&&scalarMap(w,a.second,depth+1);
-    return a.formula.valid()||!a.polynomial.empty()||a.path.empty()||a.relation==Relation::Inclusion;
+    std::map<int,bool> cache;return w.scalarMap(id,cache,depth);
 }
 inline std::optional<double> evaluateScalar(const Workspace& w,int id,double x,int depth=0){
     if(!scalarMap(w,id,depth))return {};
-    auto& a=w.arrows.at(id);if(!allowedScalar(w.objects.at(a.from),x))return {};
-    std::optional<double> y;
-    if(a.first){auto u=evaluateScalar(w,a.first,x,depth+1);if(u)y=evaluateScalar(w,a.second,*u,depth+1);}
-    else if(a.relation==Relation::Inclusion&&!a.formula.valid()&&a.polynomial.empty())y=x;
-    else y=w.evaluateReal(id,x);
-    if(!y||!allowedScalar(w.objects.at(a.to),*y))return {};
-    return y;
+    int budget=4096;return w.evaluateScalar(id,x,budget,depth).value();
 }
 inline bool indexedMap(const Workspace& w,int id,int depth=0){
     if(depth>64||!w.arrows.contains(id))return false;

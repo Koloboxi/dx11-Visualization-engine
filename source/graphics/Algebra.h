@@ -67,7 +67,9 @@ struct Group {
     int ringOne()const{return ringUnit<0?1%n:ringUnit;}
     int ringMul(int u,int v)const{return ringProducts.empty()?u*v%n:ringProducts.at(u*size()+v);}
     void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionEdges.clear();constructionExact=false;graphOf=0;}
-    NumberDomain numbers(const std::string& label="")const{
+    // Authoring migration only: old atlas records encode number carriers
+    // in the original TeX. Interactive captions must never change a type.
+    NumberDomain authoredNumberDomain(const std::string& label="")const{
         if(!abstract()||freeWord||module()||form==Form::Interval||form==Form::Product||form==Form::Category||
            form==Form::Quotient||form==Form::Zero||rank>1||rank<0||integerStep!=1)return NumberDomain::None;
         const std::string& t=label.empty()?tex:label;
@@ -79,6 +81,7 @@ struct Group {
         }
         return NumberDomain::None;
     }
+    NumberDomain numbers()const{return authoredNumberDomain();}
     bool operator==(const Group&)const=default;
     bool realLine()const{return abstract()&&rank==1&&base=="R";}
     bool lattice()const{return abstract() && rank!=0 && !freeWord && base=="Z";}
@@ -244,7 +247,25 @@ inline bool coordinateCarrier(const Group& g){
 }
 inline bool realCoordinates(const Group& g){return coordinateCarrier(g)&&g.base=="R";}
 inline int coordinateDimension(const Group& g){return g.abstract()?coordinateCarrier(g)?g.rank:0:1;}
+inline bool puncturedRealLabel(const std::string& label){
+    return label=="R^*"||label=="R*"||label=="\\mathbb{R}^*"||label=="\\mathbb{R}^{*}"||
+        label=="\\mathbb{R}^\\times"||label=="\\mathbb{R}^{\\times}";
+}
+inline bool isScalarCarrier(const Group& g){
+    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank==1&&
+        (g.base=="R"||g.base=="Q"||g.base=="Z"||g.base=="N"||g.form==Form::Interval);
+}
+inline bool allowsScalar(const Group& g,double x){
+    if(!isScalarCarrier(g)||!std::isfinite(x)||(puncturedRealLabel(g.tex)&&x==0))return false;
+    if(g.form==Form::Interval&&(x<g.lo||x>g.hi||
+        (g.tex.starts_with("(")&&x==g.lo)||(g.tex.ends_with(")")&&x==g.hi)))return false;
+    if(g.base=="N")return x>=0&&std::floor(x)==x;
+    if(g.base=="Z")return std::floor(x)==x&&(g.integerStep?std::fmod(x,g.integerStep)==0:x==0);
+    // Rational data here are floating samples, not exact rationality evidence.
+    return true;
+}
 inline bool allowsCoordinates(const Group& g,const std::vector<double>& x){
+    if(isScalarCarrier(g))return x.size()==1&&allowsScalar(g,x[0]);
     if(coordinateDimension(g)!=int(x.size())||g.emptySet||x.empty())return false;
     for(double v:x){
         if(!std::isfinite(v))return false;
@@ -252,12 +273,6 @@ inline bool allowsCoordinates(const Group& g,const std::vector<double>& x){
         if(g.base=="N"&&(std::floor(v)!=v||v<0))return false;
         if(g.base=="Z"&&(std::floor(v)!=v||(g.integerStep?std::fmod(v,g.integerStep)!=0:v!=0)))return false;
     }
-    if(g.form==Form::Interval){
-        if(x.front()<g.lo||x.front()>g.hi||g.tex.starts_with("(")&&x.front()==g.lo||g.tex.ends_with(")")&&x.front()==g.hi)return false;
-    }
-    if(x.size()==1&&x.front()==0&&
-        (g.tex=="R^*"||g.tex=="R*"||g.tex=="\\mathbb{R}^*"||g.tex=="\\mathbb{R}^{*}"||
-        g.tex=="\\mathbb{R}^\\times"||g.tex=="\\mathbb{R}^{\\times}"))return false;
     return true;
 }
 inline bool coordinateFormulaEndpoints(const Group& g,const Group& h){
@@ -636,6 +651,74 @@ inline std::string element(const Group& g,const Map& v){
     for(int x:v){if(s.size()>1)s+=",";s+=std::to_string(x);}
     return s+")";
 }
+// A diagnostic preserves a rejected finite value only for the inspector.
+// A caller must test status, never use that value as an image. This is
+// numerical evidence, not an assertion of exactness or totality.
+enum class EvaluationStatus { Value, Unsupported, SourceDomain, TargetDomain, Undefined, Budget };
+using ScalarStatus=EvaluationStatus;
+struct ScalarResult {
+    ScalarStatus status=ScalarStatus::Unsupported;
+    double sample=0;
+    int arrow=0;
+    bool intermediate=false;
+    std::optional<double> value()const{return status==ScalarStatus::Value?std::optional<double>{sample}:std::nullopt;}
+};
+struct CoordinateResult {
+    EvaluationStatus status=EvaluationStatus::Unsupported;
+    std::vector<double> sample;
+    int arrow=0;
+    bool intermediate=false;
+    std::optional<std::vector<double>> value()&&{
+        if(status!=EvaluationStatus::Value)return {};
+        return std::move(sample);
+    }
+};
+// Reverse dependency graph for recorded universal constructions. A stale
+// certificate is not a request to destroy a carrier or user-authored maps.
+// Propagate affected certificates first, then detach them atomically.
+struct ConstructionImpact {
+    std::set<int> objects,mediators;
+};
+inline ConstructionImpact constructionImpact(const std::map<int,Group>& objects,const std::map<int,Arrow>& arrows,
+                                              const std::set<int>& changed={}){
+    std::map<int,std::set<int>> byObject,byArrow,mediatorsByObject,mediatorsByArrow;
+    std::vector<std::pair<bool,int>> queue; // true: object certificate; false: arrow certificate
+    ConstructionImpact result;
+    std::set<int> invalidArrows;
+    auto staleObject=[&](int i){if(result.objects.insert(i).second)queue.emplace_back(true,i);};
+    auto staleArrow=[&](int k){if(invalidArrows.insert(k).second)queue.emplace_back(false,k);};
+    for(int k:changed)staleArrow(k);
+    for(auto& [id,g]:objects)if(g.constructionKind){
+        for(int i:g.constructionFactors){byObject[i].insert(id);if(!objects.contains(i))staleObject(id);}
+        auto depends=[&](int k){byArrow[k].insert(id);if(!arrows.contains(k))staleObject(id);};
+        for(int k:g.constructionArrows)depends(k);
+        for(size_t j=2;j<g.constructionEdges.size();j+=3)depends(g.constructionEdges[j]);
+        if(g.graphOf){
+            depends(g.graphOf);
+            if(g.constructionFactors.size()==3&&objects.contains(g.constructionFactors[2])&&
+               objects.at(g.constructionFactors[2]).constructionKind!=3)staleObject(id);
+        }
+    }
+    for(auto& [id,f]:arrows)if(f.universalKind){
+        mediatorsByObject[f.universalObject].insert(id);mediatorsByArrow[id].insert(id);
+        bool stale=!objects.contains(f.universalObject)||
+            ((f.universalKind<=2||f.universalKind>=5)&&!objects.at(f.universalObject).constructionKind);
+        for(int k:f.universalLegs)if(k){mediatorsByArrow[k].insert(id);stale|=!arrows.contains(k);}
+        if(stale){result.mediators.insert(id);staleArrow(id);}
+    }
+    for(size_t n=0;n<queue.size();++n){
+        auto [object,id]=queue[n];
+        if(object){
+            for(int q:byObject[id])staleObject(q);
+            for(int k:mediatorsByObject[id])if(result.mediators.insert(k).second)staleArrow(k);
+            if(objects.contains(id))for(int k:objects.at(id).constructionArrows)staleArrow(k);
+        }else{
+            for(int q:byArrow[id])staleObject(q);
+            for(int k:mediatorsByArrow[id])if(result.mediators.insert(k).second)staleArrow(k);
+        }
+    }
+    return result;
+}
 struct Workspace {
     std::map<int,Group> objects;
     std::map<int,Arrow> arrows;
@@ -699,44 +782,65 @@ struct Workspace {
         arrows.emplace(nextArrow,std::move(a));
         return nextArrow++;
     }
-    bool realMap(int id)const{
+    bool realMap(int id,int depth=0)const{
+        if(depth>64||!arrows.contains(id))return false;
         auto& f=arrows.at(id);
-        if(f.first)return realMap(f.first)&&realMap(f.second);
+        if(f.first)return realMap(f.first,depth+1)&&realMap(f.second,depth+1);
         auto& src=objects.at(f.from);
         if(src.graphOf&&src.graphOf<id&&src.constructionArrows.size()==3&&
             (id==src.constructionArrows[0]||id==src.constructionArrows[1])&&arrows.contains(src.graphOf))
-            return realMap(src.graphOf);
+            return realMap(src.graphOf,depth+1);
         return f.formula.valid()||!f.polynomial.empty()||
             (f.path.empty()&&objects.at(f.from).realLine());
     }
-    std::optional<double> evaluateReal(int id,double x)const{
+    // A standard scalar map is eligible for Cartesian plots and analysis;
+    // graph projections additionally evaluate parameterized graph elements.
+    bool scalarMap(int id,std::map<int,bool>& cache,int depth=0)const{
+        if(depth>64||!arrows.contains(id))return false;
+        if(cache.contains(id))return cache.at(id);
         auto& f=arrows.at(id);
+        if(f.type==Morph::Formal||!isScalarCarrier(objects.at(f.from))||!isScalarCarrier(objects.at(f.to)))return cache[id]=false;
+        if(f.first)return cache[id]=scalarMap(f.first,cache,depth+1)&&scalarMap(f.second,cache,depth+1);
+        return cache[id]=f.formula.valid()||!f.polynomial.empty()||f.path.empty()||f.relation==Relation::Inclusion;
+    }
+    bool scalarMap(int id)const{std::map<int,bool> cache;return scalarMap(id,cache);}
+    ScalarResult evaluateScalar(int id,double x,int& budget,int depth=0)const{
+        using E=ScalarStatus;
+        if(--budget<0||depth>64)return {E::Budget,0,id};
+        if(!arrows.contains(id))return {E::Unsupported,0,id};
+        auto& f=arrows.at(id);auto& src=objects.at(f.from);auto& dst=objects.at(f.to);
+        if(f.type==Morph::Formal)return {E::Unsupported,0,id};
         if(f.first){
-            auto y=evaluateReal(f.first,x);
-            return y?evaluateReal(f.second,*y):std::nullopt;
+            auto y=evaluateScalar(f.first,x,budget,depth+1);
+            if(y.status!=E::Value){y.intermediate=true;return y;}
+            return evaluateScalar(f.second,y.sample,budget,depth+1);
         }
-        // A symbolic graph point is parameterized by x, but exists only
-        // where the original real map is defined. Both projections use that
-        // same underlying evaluator rather than copying the formula.
-        auto& src=objects.at(f.from);
+        // Parameterized graph projections share the original checked map.
         if(src.graphOf&&src.graphOf<id&&src.constructionArrows.size()==3&&
            (id==src.constructionArrows[0]||id==src.constructionArrows[1])&&arrows.contains(src.graphOf)&&realMap(src.graphOf)){
-            auto& base=objects.at(arrows.at(src.graphOf).from);
-            if(base.form==Form::Interval&&(x<base.lo||x>base.hi)||base.base=="N"&&(x<0||std::floor(x)!=x)||base.base=="Z"&&std::floor(x)!=x)return {};
-            auto y=evaluateReal(src.graphOf,x);if(!y)return {};
-            return id==src.constructionArrows[0]?std::optional<double>{x}:y;
+            auto y=evaluateScalar(src.graphOf,x,budget,depth+1);
+            if(y.status!=E::Value){y.intermediate=true;return y;}
+            double v=id==src.constructionArrows[0]?x:y.sample;
+            return {allowsScalar(dst,v)?E::Value:E::TargetDomain,v,id};
         }
-        if(f.formula.valid()){
-            double y=f.formula(x);
-            if(!std::isfinite(y))return {};
-            return y;
-        }
-        if(f.path.empty())return x;
-        if(f.polynomial.empty())return {};
+        if(!isScalarCarrier(src)||!isScalarCarrier(dst))return {E::Unsupported,0,id};
+        if(!allowsScalar(src,x))return {E::SourceDomain,x,id};
         double y=0;
-        for(auto i=f.polynomial.rbegin();i!=f.polynomial.rend();++i)y=y*x+*i;
-        if(!std::isfinite(y))return {};
-        return y;
+        if(f.formula.valid()){
+            budget-=int(f.formula.terms.size());
+            if(budget<0)return {E::Budget,0,id};
+            y=f.formula(x);
+        }else if(!f.polynomial.empty()){
+            budget-=int(f.polynomial.size());
+            if(budget<0)return {E::Budget,0,id};
+            for(auto i=f.polynomial.rbegin();i!=f.polynomial.rend();++i)y=y*x+*i;
+        }else if(f.path.empty()||f.relation==Relation::Inclusion)y=x;
+        else return {E::Unsupported,0,id};
+        if(!std::isfinite(y))return {E::Undefined,y,id};
+        return {allowsScalar(dst,y)?E::Value:E::TargetDomain,y,id};
+    }
+    std::optional<double> evaluateReal(int id,double x)const{
+        int budget=4096;return evaluateScalar(id,x,budget).value();
     }
     // Computable coordinate maps use real arithmetic for formula-defined functions and
     // explicit linear column rules; finite target indices and discrete coordinates
@@ -759,29 +863,44 @@ struct Workspace {
             int(f.columns.size())==n&&std::all_of(f.columns.begin(),f.columns.end(),[&](auto& col){return int(col.size())==m;});
         return true;
     }
-    std::optional<std::vector<double>> evaluateCoordinates(int id,const std::vector<double>& x,int depth=0)const{
-        if(!coordinateMap(id,depth))return {};
+    CoordinateResult evaluateCoordinateResult(int id,const std::vector<double>& x,int& budget,int depth=0)const{
+        using E=EvaluationStatus;
+        if(--budget<0||depth>64)return {E::Budget,{},id};
+        if(!arrows.contains(id))return {E::Unsupported,{},id};
         auto& f=arrows.at(id);auto& g=objects.at(f.from);auto& h=objects.at(f.to);
-        if(!allowsCoordinates(g,x))return {};
-        std::vector<double> y;
+        if(f.type==Morph::Formal||coordinateDimension(g)<1||coordinateDimension(h)<1)return {E::Unsupported,{},id};
+        if(!allowsCoordinates(g,x))return {E::SourceDomain,x,id};
         if(f.first){
-            auto u=evaluateCoordinates(f.first,x,depth+1);if(!u)return {};
-            return evaluateCoordinates(f.second,*u,depth+1);
+            auto u=evaluateCoordinateResult(f.first,x,budget,depth+1);
+            if(u.status!=E::Value){u.intermediate=true;return u;}
+            return evaluateCoordinateResult(f.second,u.sample,budget,depth+1);
         }
+        if(!coordinateMap(id,depth))return {E::Unsupported,{},id};
+        std::vector<double> y;
         if(!f.coordinateFormulas.empty()){
-            for(auto& p:f.coordinateFormulas)y.push_back(p(x));
+            for(auto& p:f.coordinateFormulas){
+                budget-=int(p.terms.size());
+                if(budget<0)return {E::Budget,{},id};
+                y.push_back(p(x));
+            }
         }else if(f.formula.valid()||!f.polynomial.empty()){
-            auto v=evaluateReal(id,x[0]);if(!v)return {};y.push_back(*v);
+            auto v=evaluateScalar(id,x[0],budget,depth);
+            return {v.status,{v.sample},v.arrow,v.intermediate};
         }else if(f.path.empty()&&f.image.empty())y=x;
         else if(g.abstract()&&h.abstract()&&!f.columns.empty()&&(realCoordinates(g)||g.base=="Q")){
             y.assign(size_t(coordinateDimension(h)),0);
+            budget-=int(x.size()*y.size());
+            if(budget<0)return {E::Budget,{},id};
             for(size_t i=0;i<x.size();i++)for(size_t j=0;j<y.size();j++)y[j]+=x[i]*f.columns[i][j];
         }else{
-            Map v;for(double a:x){if(std::floor(a)!=a||std::abs(a)>1e8)return {};v.push_back(int(a));}
-            auto u=evaluate(id,v);if(!u)return {};for(int a:*u)y.push_back(a);
+            Map v;for(double a:x){if(std::floor(a)!=a||std::abs(a)>1e8)return {E::SourceDomain,x,id};v.push_back(int(a));}
+            auto u=evaluate(id,v);if(!u)return {E::Undefined,{},id};for(int a:*u)y.push_back(a);
         }
-        if(!allowsCoordinates(h,y))return {};
-        return y;
+        if(std::any_of(y.begin(),y.end(),[](double v){return !std::isfinite(v);}))return {E::Undefined,std::move(y),id};
+        return {allowsCoordinates(h,y)?E::Value:E::TargetDomain,std::move(y),id};
+    }
+    std::optional<std::vector<double>> evaluateCoordinates(int id,const std::vector<double>& x,int depth=0)const{
+        int budget=4096;return evaluateCoordinateResult(id,x,budget,depth).value();
     }
     // Points are finite element indices, integer coordinates, or signed letters.
     std::optional<Map> evaluate(int id,const Map& x)const{
@@ -891,27 +1010,16 @@ struct Workspace {
     // A replacement keeps its identity. Recompute materialized composites
     // in creation order, including nested composites and mixed domains.
     void invalidateConstructions(const std::set<int>& changed={}){
-        for(auto& [key,g]:objects)if(g.constructionKind){
-            bool stale=std::any_of(g.constructionFactors.begin(),g.constructionFactors.end(),[&](int i){return !objects.contains(i);})||
-                std::any_of(g.constructionArrows.begin(),g.constructionArrows.end(),[&](int i){return !arrows.contains(i)||changed.contains(i);});
-            for(size_t j=2;j<g.constructionEdges.size();j+=3)stale|=!arrows.contains(g.constructionEdges[j])||changed.contains(g.constructionEdges[j]);
-            if(g.graphOf){stale|=!arrows.contains(g.graphOf)||changed.contains(g.graphOf);
-                if(g.constructionFactors.size()==3&&objects.contains(g.constructionFactors[2]))stale|=objects.at(g.constructionFactors[2]).constructionKind!=3;
-                if(stale){g.alias="Detached graph snapshot";g.tex="\\Gamma_{\\mathrm{old}}";}
-            }
-            if(stale){
-                g.detachedConstruction=g.constructionKind;
-                static constexpr const char* captions[]={"","Detached product snapshot","Detached coproduct snapshot","Detached limit snapshot","Detached colimit snapshot","Detached graph snapshot"};
-                if(g.detachedConstruction>=1&&g.detachedConstruction<=5)g.alias=captions[g.detachedConstruction];
-                g.clearConstruction();
-            }
+        auto impact=constructionImpact(objects,arrows,changed);
+        for(int id:impact.objects){
+            auto& g=objects.at(id);
+            if(g.graphOf)g.tex="\\Gamma_{\\mathrm{old}}";
+            g.detachedConstruction=g.constructionKind;
+            static constexpr const char* captions[]={"","Detached product snapshot","Detached coproduct snapshot","Detached limit snapshot","Detached colimit snapshot","Detached graph snapshot"};
+            if(g.detachedConstruction>=1&&g.detachedConstruction<=5)g.alias=captions[g.detachedConstruction];
+            g.clearConstruction();
         }
-        for(auto& [key,f]:arrows)if(f.universalKind){
-            bool stale=changed.contains(key)||!objects.contains(f.universalObject)||
-                ((f.universalKind<=2||f.universalKind>=5)&&!objects.at(f.universalObject).constructionKind)||
-                std::any_of(f.universalLegs.begin(),f.universalLegs.end(),[&](int i){return i&&(!arrows.contains(i)||changed.contains(i));});
-            if(stale)f.clearUniversal();
-        }
+        for(int id:impact.mediators)arrows.at(id).clearUniversal();
     }
     std::set<int> replace(int id,Arrow replacement){
         auto& current=arrows.at(id);

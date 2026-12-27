@@ -181,45 +181,9 @@ inline bool finiteImage(const Group& a,const Group& b,const Arrow& f){
     return !a.abstract()&&!b.abstract()&&(!f.image.empty()||f.emptyMap)&&int(f.image.size())==a.size()&&
         std::all_of(f.image.begin(),f.image.end(),[&](int y){return y>=0&&y<b.size();});
 }
-inline bool scalar(const Group& g){return g.abstract()&&g.rank==1&&!g.freeWord&&!g.symbolicFree&&(g.form==Form::Interval||g.base=="R"||g.base=="Q"||g.base=="Z"||g.base=="N");}
-inline bool allowed(const Group& g,double x){
-    if(!std::isfinite(x))return false;
-    if(g.form==Form::Interval&&(x<g.lo||x>g.hi||(x==g.lo&&g.tex.starts_with("("))||(x==g.hi&&g.tex.ends_with(")"))))return false;
-    if((g.tex=="R^*"||g.tex=="R*"||g.tex=="\\mathbb{R}^*"||g.tex=="\\mathbb{R}^{*}"||g.tex=="\\mathbb{R}^\\times"||g.tex=="\\mathbb{R}^{\\times}")&&x==0)return false;
-    if(g.base=="N")return x>=0&&std::floor(x)==x;
-    if(g.base=="Z")return std::floor(x)==x&&(g.integerStep?std::fmod(x,g.integerStep)==0:x==0);
-    return true;
-}
-inline bool scalarEvaluable(const Workspace& w,int id,std::map<int,bool>& cache,int depth=0){
-    if(depth>64||!w.arrows.contains(id))return false;
-    if(cache.contains(id))return cache.at(id);
-    auto& f=w.arrows.at(id);auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
-    if(f.type==Morph::Formal||!scalar(a)||!scalar(b))return cache[id]=false;
-    if(f.first)return cache[id]=scalarEvaluable(w,f.first,cache,depth+1)&&scalarEvaluable(w,f.second,cache,depth+1);
-    return cache[id]=f.formula.valid()||!f.polynomial.empty()||(f.from==f.to&&f.path.empty()&&f.columns.empty());
-}
-inline std::optional<double> evaluateSample(const Workspace& w,int id,double x,int& budget,int depth=0){
-    if(--budget<0||depth>64||!w.arrows.contains(id))return {};
-    auto& f=w.arrows.at(id);auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
-    if(!scalar(a)||!scalar(b)||!allowed(a,x))return {};
-    if(f.first){
-        auto y=evaluateSample(w,f.first,x,budget,depth+1);
-        return y?evaluateSample(w,f.second,*y,budget,depth+1):std::nullopt;
-    }
-    if(f.formula.valid()){
-        budget-=int(f.formula.terms.size());
-        if(budget<0)return {};
-        double y=f.formula(x);return std::isfinite(y)?std::optional<double>{y}:std::nullopt;
-    }
-    if(!f.polynomial.empty()){
-        budget-=int(f.polynomial.size());
-        if(budget<0)return {};
-        double y=0;for(auto it=f.polynomial.rbegin();it!=f.polynomial.rend();++it)y=y*x+*it;
-        return std::isfinite(y)?std::optional<double>{y}:std::nullopt;
-    }
-    if(f.path.empty()&&f.from==f.to)return x;
-    return {};
-}
+inline bool scalar(const Group& g){return isScalarCarrier(g);}
+inline bool allowed(const Group& g,double x){return allowsScalar(g,x);}
+inline bool scalarEvaluable(const Workspace& w,int id,std::map<int,bool>& cache,int depth=0){return w.scalarMap(id,cache,depth);}
 inline void sample(const Workspace& w,int id,Report& r){
     const auto& f=w.arrows.at(id);const auto& a=w.objects.at(f.from);const auto& b=w.objects.at(f.to);
     std::map<int,bool> cache;
@@ -236,11 +200,15 @@ inline void sample(const Workspace& w,int id,Report& r){
     // Exact equality of floating values is still only numerical evidence.
     std::map<double,double> seen;
     for(double x:points)if(allowed(a,x)){
-        ++total;int budget=4096;auto y=evaluateSample(w,id,x,budget);
-        if(budget<0){add(r,"Numerical sampling",Status::Unknown,"Composition exceeded the per-sample evaluation budget.");return;}
-        if(!y){if(failure.empty())failure="Undefined/nonfinite evaluation at x = "+decimal(x);continue;}
+        ++total;int budget=4096;auto evaluated=w.evaluateScalar(id,x,budget);
+        if(evaluated.status==ScalarStatus::Budget){add(r,"Numerical sampling",Status::Unknown,"Composition exceeded the per-sample evaluation budget.");return;}
+        if(evaluated.status==ScalarStatus::TargetDomain&&!evaluated.intermediate){
+            if(rangeFailure.empty())rangeFailure="x = "+decimal(x)+" gives y = "+decimal(evaluated.sample)+", outside the modeled target.";
+            continue;
+        }
+        auto y=evaluated.value();
+        if(!y){if(failure.empty())failure="Undefined or invalid intermediate evaluation at x = "+decimal(x);continue;}
         ++ok;
-        if(!allowed(b,*y)&&rangeFailure.empty())rangeFailure="x = "+decimal(x)+" gives y = "+decimal(*y)+", outside the modeled target.";
         if(have&&*y<prev&&orderFailure.empty())orderFailure="f("+decimal(prevX)+") = "+decimal(prev)+" > f("+decimal(x)+") = "+decimal(*y);
         auto [it,inserted]=seen.emplace(*y,x);
         if(!inserted&&collision.empty())collision="Equal sampled values at x = "+decimal(it->second)+" and x = "+decimal(x)+" (y = "+decimal(*y)+").";
@@ -297,44 +265,6 @@ inline bool coordinateFormulaTree(const Workspace& w,int id,std::map<int,int>& c
         int(f.columns.size())==n&&std::all_of(f.columns.begin(),f.columns.end(),[&](const auto& col){return int(col.size())==m;});
     cache[id]=linear?1:0;return linear;
 }
-enum class CoordinateEvaluation { Value, Undefined, IntermediateDomain, Budget };
-struct CoordinateSample { CoordinateEvaluation state=CoordinateEvaluation::Undefined; Vector output; int stage=0; };
-inline CoordinateSample evaluateCoordinateSample(const Workspace& w,int id,const Vector& x,int& budget,int depth=0){
-    if(--budget<0||depth>64)return {CoordinateEvaluation::Budget,{},id};
-    auto& f=w.arrows.at(id);auto& a=w.objects.at(f.from);auto& b=w.objects.at(f.to);
-    if(!allowsCoordinates(a,x))return {CoordinateEvaluation::IntermediateDomain,x,id};
-    if(f.first){
-        auto y=evaluateCoordinateSample(w,f.first,x,budget,depth+1);
-        if(y.state!=CoordinateEvaluation::Value)return y;
-        return evaluateCoordinateSample(w,f.second,y.output,budget,depth+1);
-    }
-    Vector y;
-    if(!f.coordinateFormulas.empty()){
-        for(auto& formula:f.coordinateFormulas){
-            budget-=int(formula.terms.size());
-            if(budget<0)return {CoordinateEvaluation::Budget,{},id};
-            y.push_back(formula(x));
-        }
-    }else if(f.formula.valid()){
-        budget-=int(f.formula.terms.size());
-        if(budget<0)return {CoordinateEvaluation::Budget,{},id};
-        y.push_back(f.formula(x.front()));
-    }else if(!f.polynomial.empty()){
-        budget-=int(f.polynomial.size());
-        if(budget<0)return {CoordinateEvaluation::Budget,{},id};
-        double value=0;for(auto it=f.polynomial.rbegin();it!=f.polynomial.rend();++it)value=value*x.front()+*it;
-        y.push_back(value);
-    }else if(f.path.empty()&&f.from==f.to&&f.columns.empty())y=x;
-    else {
-        int m=coordinateDimension(b);
-        budget-=int(x.size())*m;
-        if(budget<0)return {CoordinateEvaluation::Budget,{},id};
-        y.assign(size_t(m),0.);
-        for(size_t i=0;i<x.size();++i)for(int j=0;j<m;++j)y[j]+=x[i]*f.columns[i][j];
-    }
-    if(std::any_of(y.begin(),y.end(),[](double value){return !std::isfinite(value);}))return {CoordinateEvaluation::Undefined,{},id};
-    return {CoordinateEvaluation::Value,std::move(y),id};
-}
 inline std::set<Vector> coordinateProbeSet(const Group& g){
     int n=coordinateDimension(g);std::set<Vector> points;
     if(n<=0||n>26)return points;
@@ -380,22 +310,23 @@ inline void sampleCoordinateMap(const Workspace& w,int id,Report& r){
     int passed=0,finiteValues=0;
     std::map<Vector,Vector> seen;
     for(auto& x:points){
-        int budget=4096;auto value=evaluateCoordinateSample(w,id,x,budget);
-        if(value.state==CoordinateEvaluation::Budget){add(r,"Coordinate sampling",Status::Unknown,"Composition exceeded the per-sample evaluation budget.");return;}
-        if(value.state!=CoordinateEvaluation::Value){
-            if(undefined.empty())undefined=value.state==CoordinateEvaluation::IntermediateDomain?
-                "At x = "+vectorText(x)+", intermediate vector "+vectorText(value.output)+" is outside map #"+std::to_string(value.stage)+"'s domain.":
-                "Undefined/nonfinite evaluation at x = "+vectorText(x)+" in map #"+std::to_string(value.stage)+".";
+        int budget=4096;auto value=w.evaluateCoordinateResult(id,x,budget);
+        if(value.status==EvaluationStatus::Budget){add(r,"Coordinate sampling",Status::Unknown,"Composition exceeded the per-sample evaluation budget.");return;}
+        if(value.status==EvaluationStatus::TargetDomain&&!value.intermediate){
+            ++finiteValues;
+            if(rangeFailure.empty())rangeFailure="x = "+vectorText(x)+" gives y = "+vectorText(value.sample)+", outside the modeled target.";
+            continue;
+        }
+        if(value.status!=EvaluationStatus::Value){
+            if(undefined.empty())undefined=value.status==EvaluationStatus::SourceDomain||value.status==EvaluationStatus::TargetDomain?
+                "At x = "+vectorText(x)+", intermediate vector "+vectorText(value.sample)+" is outside map #"+std::to_string(value.arrow)+"'s modeled carrier.":
+                "Undefined/nonfinite evaluation at x = "+vectorText(x)+" in map #"+std::to_string(value.arrow)+".";
             continue;
         }
         ++finiteValues;
-        if(!allowsCoordinates(b,value.output)){
-            if(rangeFailure.empty())rangeFailure="x = "+vectorText(x)+" gives y = "+vectorText(value.output)+", outside the modeled target.";
-            continue;
-        }
         ++passed;
-        auto [it,inserted]=seen.emplace(value.output,x);
-        if(!inserted&&collision.empty())collision="Equal sampled vectors at x = "+vectorText(it->second)+" and x = "+vectorText(x)+" (y = "+vectorText(value.output)+").";
+        auto [it,inserted]=seen.emplace(value.sample,x);
+        if(!inserted&&collision.empty())collision="Equal sampled vectors at x = "+vectorText(it->second)+" and x = "+vectorText(x)+" (y = "+vectorText(value.sample)+").";
     }
     add(r,"Defined on sampled domain",undefined.empty()?Status::Numerical:Status::NumericalViolation,undefined.empty()?scope+" All evaluations finite.":undefined+" "+scope);
     add(r,"Sampled target membership",!rangeFailure.empty()?Status::NumericalViolation:b.base=="Q"||finiteValues<int(points.size())?Status::Unknown:Status::Numerical,

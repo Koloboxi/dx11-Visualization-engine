@@ -665,7 +665,7 @@ inline void scroll(auto& state,bool hold,bool wheel){
 using MapPlot::puncturedReal;
 inline bool realCarrier(const Group& g,NumberDomain label=NumberDomain::None,const S& name=""){
     return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.form!=Form::Category&&
-           (g.form==Form::Interval||g.realLine()||label==NumberDomain::Real||puncturedReal(g.tex)||puncturedReal(name));
+           (g.form==Form::Interval||g.realLine()||label==NumberDomain::Real||puncturedReal(g.tex));
 }
 inline void realRow(auto& c,auto& v,Strip& a,int id,float width,float hh,const Group* interval=nullptr,bool excludeZero=false){
     a.realAxis=true;a.excludeZero=excludeZero;a.boundedAxis=interval!=nullptr;a.numeric=NumberDomain::Real;
@@ -887,7 +887,7 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
             // Infinite and non-enumerable factors use horizontal ribbons,
             // not a fabricated finite circle. Real factors remain continuous.
             layer.horizontal=true;
-            auto domain=factor->numbers(layer.title);
+            auto domain=factor->numbers();
             layer.continuous=realCarrier(*factor,domain,layer.title);
             auto& shift=v.scroll[{id,-100-j}];
             if(hot==j&&!io.KeyCtrl&&io.MouseWheel)shift.goal=std::clamp(shift.goal-io.MouseWheel,-100000.f,100000.f);
@@ -1131,7 +1131,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(int id:s.objects){
         auto& g=w.objects.at(id);
         strips[id].cells=elements(g);
-        strips[id].numeric=g.numbers(name(id));
+        strips[id].numeric=g.numbers();
         strips[id].groupPresentation=GroupRibbon::preview(w,id);
         if(derived&&derived->contains(id)){
             auto [key,kernel]=derived->at(id);
@@ -1456,7 +1456,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             }else if(railBases.contains(key(id))){
                 basisRow(c,view,a,w,railBases.at(key(id)),width,hh);
             }else if(realCarrier(g,a.numeric,name(key(id)))){
-                realRow(c,view,a,id,width,hh,g.form==Form::Interval?&g:nullptr,puncturedReal(g.tex)||puncturedReal(name(key(id))));
+                realRow(c,view,a,id,width,hh,g.form==Form::Interval?&g:nullptr,puncturedReal(g.tex));
                 if(c.hit((a.axisLeft+a.axisRight)*.5f,a.y,std::max(5.f,(a.axisRight-a.axisLeft)*.5f),hh)){
                     double value=a.axisRight==a.axisLeft?a.axisLo:a.valueAt(c.mouse.x);
                     // Exact probe of the coordinate at the pointer, not a grid index.
