@@ -4406,9 +4406,17 @@ class MathSandbox final : public Panel, private MathDocument {
         windows.clear();for(auto& v:out.extra)windows.emplace(++serial,std::move(v));
         h.baseline=static_cast<const MathDocument&>(*this);h.gesture=false;
     }
+    static constexpr std::array<const char*,11> demoTitles={"Finite groups and quotient","Rings and fields","Exact modules and splitting",
+        "Infinite carriers and functions","Free objects and their bases","Spatial graphs and projections",
+        "Products, projections and universal maps","Free products and group presentations","A finite functor and its pullback",
+        "Tensor, symmetric and exterior powers","Sequences, curves, surfaces and graph objects"};
     static LoadedScene demoScene(const Str& title){
         using namespace Algebra;using namespace AtlasSemantics;
         AtlasSemantics::Scene s;LoadedScene out;Map chain;
+        int focus=0,focusArrow=0,initialMode=Diagram;bool rich=false,analysisPlot=false;
+        std::map<int,MapPlot::Options> initialPlots;
+        auto locate=[&](int id,float x,float y,Str label){auto& g=s.w.objects.at(id);g.x=x;g.y=y;s.nodes[id]=std::move(label);};
+        auto probe=[&](int id,ElementProbes::Value value){if(!ElementProbes::toggle(out.doc.elementPins,s.w,id,std::move(value)))throw std::logic_error("Invalid demo probe");};
         if(title=="Finite groups and quotient"){
             s=quotientProduct(true);out.claim="Representative independence in the quotient C6 / {0,3}.";
             auto& projection=s.w.arrows.at(3);projection.type=Morph::Group;
@@ -4470,6 +4478,140 @@ class MathSandbox final : public Panel, private MathDocument {
             s.step({h},"Integer pairs evaluate to a discrete point cloud, not an interpolated surface.",Evidence::Numerical);
             s.step({k},"Choose three coordinates of a five-dimensional graph and hold the remaining input coordinates fixed.",Evidence::Numerical);
             out.claim="Real and discrete graphs, including a projected higher-dimensional graph.";
+        }else if(title=="Products, projections and universal maps"){
+            int a=s.object({Kind::Cyclic,3,1},"C_3",.18f,.18f),b=s.object({Kind::Cyclic,4,1},"C_4",.50f,.18f),
+                c=s.object({Kind::Cyclic,2,1},"C_2",.82f,.18f),x=s.object({Kind::Cyclic,12,1},"C_{12}",.50f,.86f);
+            auto p=Categorical::construct(s.w,{a,b,c},Categorical::Product,{"C_3","C_4","C_2"});
+            locate(p.object,.50f,.48f,"C_3\\times C_4\\times C_2");
+            Map legs;for(int j=0;j<3;j++){
+                int k=std::array{a,b,c}[j],n=s.w.objects.at(k).size();s.edges[p.arrows[j]]="\\pi_{"+std::to_string(j+1)+"}";
+                legs.push_back(s.table(x,k,"f_{"+std::to_string(j+1)+"}",[n](int i){return i%n;},Relation::Map,Morph::Group));
+            }
+            auto mediator=Categorical::universal(s.w,p.object,legs);
+            if(!mediator||!mediator->exact())throw std::logic_error("Product mediator must be a finite map");
+            int u=Categorical::addMediator(s.w,*mediator);s.edges[u]="u";
+            s.step({u},"The unique map sends x to (x mod 3, x mod 4, x mod 2); all twelve images are computed.");
+            for(int j=0;j<3;j++){
+                int cmp=s.composite(u,p.arrows[j],"\\pi_{"+std::to_string(j+1)+"}u");
+                s.compare(cmp,legs[j],"The corresponding projection recovers the original map on all twelve elements.",true);
+            }
+            probe(x,{{5},{},{}});probe(p.object,{{Categorical::encodeTuple({2,3,0},{3,4,2})},{},{}});
+            focus=p.object;rich=true;initialMode=Ribbons;
+            out.claim="Three differently sized cyclic factors. Follow the pinned element through the unique universal map and projections.";
+        }else if(title=="Free products and group presentations"){
+            int a=s.object({Kind::Cyclic,3,1},"C_3",.14f,.22f),b=s.object({Kind::Cyclic,2,1},"C_2",.40f,.22f);
+            auto cop=Categorical::construct(s.w,{a,b},Categorical::Coproduct,{"C_3","C_2"});locate(cop.object,.25f,.53f,"C_3*C_2");
+            auto prod=Categorical::construct(s.w,{a,b},Categorical::Product,{"C_3","C_2"});locate(prod.object,.25f,.84f,"C_3\\times C_2");
+            for(int j=0;j<2;j++){s.edges[cop.arrows[j]]="i_{"+std::to_string(j+1)+"}";s.edges[prod.arrows[j]]="\\pi_{"+std::to_string(j+1)+"}";}
+            int bset=s.carrier("S=\\{a,b\\}",{"a","b"},.86f,.12f);
+            int gen=s.w.freeGroup(bset),free=s.w.arrows.at(gen).to;locate(free,.67f,.22f,"F_2");s.edges[gen]="\\iota";
+            out.doc.ownedBasis[bset]=free;out.doc.shownBasis.insert(bset);out.doc.properties[gen]=Mono;
+            auto group=GroupConstructions::presented(2,GroupConstructions::parseRelations("a^3,b^2,baba",2));
+            if(group.abstract()||group.size()!=6)throw std::logic_error("Expected a concrete six-element dihedral presentation");
+            int dihedral=s.object(group,"D_3",.72f,.84f);
+            std::vector<Map> columns;for(int i:group.presentedGenerators)columns.push_back({i});
+            int q=s.w.byRule(free,dihedral,Morph::Group,columns);s.w.arrows.at(q).relation=Relation::Projection;s.edges[q]="q_D";out.doc.properties[q]=Epi;
+            for(const auto& relation:group.relators)if(s.w.evaluate(q,relation)!=std::optional<Map>{Map{0}})throw std::logic_error("Presentation relator is not killed");
+            Group normal{Kind::Abstract,1,1};normal.form=Form::Group;normal.parent=free;normal.alias="Normal closure of the presentation relators";
+            int kernel=s.object(normal,"\\langle a^3,b^2,baba\\rangle^{F_2}",.90f,.50f);
+            int inc=s.w.byRule(kernel,free,Morph::Group,{}, {"r\\mapsto r"});s.w.arrows.at(inc).relation=Relation::Inclusion;s.edges[inc]="\\iota";
+            out.doc.ends[q]={inc,0,true,false};out.doc.auxiliary[kernel]=q;out.doc.derived[kernel]={q,true};out.doc.properties[inc]=Mono;
+            int qfree=s.w.byRule(free,cop.object,Morph::Group,{}, {"a\\mapsto i_1(a)","b\\mapsto i_2(b)"});
+            s.w.arrows.at(qfree).relation=Relation::Projection;s.edges[qfree]="q_*";out.doc.properties[qfree]=Epi;
+            int qprod=s.w.byRule(free,prod.object,Morph::Group,{{1},{3}});s.w.arrows.at(qprod).relation=Relation::Projection;s.edges[qprod]="q_{ab}";out.doc.properties[qprod]=Epi;
+            int aa=s.table(a,dihedral,"a^j",[&](int i){return group.power(group.presentedGenerators[0],i);},Relation::Inclusion,Morph::Group),
+                bb=s.table(b,dihedral,"b^j",[&](int i){return group.power(group.presentedGenerators[1],i);},Relation::Inclusion,Morph::Group);
+            auto m=Categorical::universal(s.w,cop.object,{aa,bb});if(!m)throw std::logic_error("Missing coproduct mediator");
+            int u=Categorical::addMediator(s.w,*m);s.edges[u]="\\bar q_D";
+            s.step({qfree},"The free product is F(a,b) with only a³=b²=1 imposed. The coproduct carrier and its map are symbolic, not a finite group table.");
+            s.step({q,inc},"The additional relation baba=1 yields D₃. All reduced relators evaluate to the identity under the actual generator-image rule.");
+            s.step({qprod},"Imposing commutation instead yields C₃×C₂. Both finite quotients have six elements, but only the direct product is abelian.");
+            s.step({aa,bb,u},"The two factor embeddings into D₃ specify a unique map from the free product (symbolic universal rule)." );
+            probe(free,{{2,1,2},{},{}});probe(dihedral,{{group.presentedGenerators[0]},{},{}});
+            focus=free;rich=true;initialMode=Diagram;
+            out.claim="One free group, three different quotients: the free product, the commuting product, and a dihedral presentation.";
+        }else if(title=="A finite functor and its pullback"){
+            int a=s.carrier("A",{"a_0","a_1","a_2","a_3"},.20f,.57f),b=s.carrier("B",{"b_0","b_1","b_2"},.80f,.57f),
+                c=s.carrier("C",{"c_0","c_1"},.50f,.85f),x=s.carrier("X",{"x_0","x_1","x_2"},.12f,.18f);
+            int f=s.map(a,c,"f",{0,0,1,1}),g=s.map(b,c,"g",{0,1,1});
+            auto cat=CategoryDiagram::preset(2);cat.name="J";
+            auto functor=CategoryDiagram::createFunctor(cat,0);functor.name="F";functor.objects={a,b,c};functor.arrows={f,g};
+            if(CategoryDiagram::validate(s.w,cat,functor).evidence!=CategoryDiagram::Checked)throw std::logic_error("Functors must be checked finite");
+            out.doc.categories.categories.push_back(cat);out.doc.categories.functors.push_back(functor);
+            auto l=FiniteDiagram::buildLimit(s.w,{{a,b,c},{{0,2,f},{1,2,g}}},Morph::Function, {"A","B","C"});
+            locate(l.object,.48f,.18f,"A\\times_C B");
+            for(int j=0;j<3;j++)s.edges[l.arrows[j]]="p_{"+std::to_string(j+1)+"}";
+            auto product=Categorical::construct(s.w,{a,b},Categorical::Product,{"A","B"});locate(product.object,.86f,.18f,"A\\times B");
+            for(int j=0;j<2;j++)s.edges[product.arrows[j]]="\\pi_{"+std::to_string(j+1)+"}";
+            auto embedding=Categorical::universal(s.w,product.object,{l.arrows[0],l.arrows[1]});
+            if(!embedding||!embedding->exact())throw std::logic_error("Pullback embeds into full product");
+            int embed=Categorical::addMediator(s.w,*embedding);s.edges[embed]="j";
+            int u=s.map(x,a,"u",{0,2,3}),v=s.map(x,b,"v",{0,1,2});
+            auto mediation=FiniteDiagram::universal(s.w,l.object,{u,v});
+            if(!mediation||!mediation->exact)throw std::logic_error("Pullback mediator must be exact");
+            int h=FiniteDiagram::addMediator(s.w,*mediation);s.edges[h]="h";
+            int left=s.composite(l.arrows[0],f,"fp_1"),right=s.composite(l.arrows[1],g,"gp_2");
+            s.step({f,g},"The Categories panel contains the actual finite index cospan J and the checked functor F:J→Set.");
+            s.compare(left,right,"The pullback contains exactly six compatible triples; the third coordinate is determined by the first two.",true);
+            s.step({embed},"The map j includes those six compatible pairs into the full twelve-element product.");
+            s.compare(s.composite(h,l.arrows[0],"p_1h"),u,"The unique map from X lifts both compatible legs.",true);
+            s.compare(s.composite(h,l.arrows[1],"p_2h"),v,"The other projection also recovers the entire given finite map.",true);
+            probe(x,{{1},{},{}});focus=l.object;rich=true;initialMode=Diagram;
+            out.claim="A checked functor from a finite indexing category, its limit, the ambient product, and a concrete compatible cone.";
+        }else if(title=="Tensor, symmetric and exterior powers"){
+            int m=s.object(TensorAlgebra::freeModule(3,2),"M=\\mathbb{F}_3^{\\oplus 2}",.20f,.18f);
+            auto t=TensorAlgebra::power(s.w,m,2,TensorAlgebra::Tensor);
+            TensorAtlas::layTensor(s,t,"M\\times M","M^{\\otimes 2}",.24f,.54f,.50f,.33f);
+            for(int j=0;j<2;j++)s.edges[t.sourceProjections[j]]="\\pi_{"+std::to_string(j+1)+"}";
+            auto sym=TensorAtlas::sharedQuotient(s,t,m,TensorAlgebra::Symmetric,"\\mathrm{Sym}^2 M",.84f,.18f),
+                ext=TensorAtlas::sharedQuotient(s,t,m,TensorAlgebra::Exterior,"\\Lambda^2 M",.82f,.53f);
+            int r=s.object(TensorAlgebra::freeModule(3,1),"R=\\mathbb{F}_3",.82f,.85f);
+            int determinant=s.table(t.source,r,"\\det",[](int i){auto a=TensorAlgebra::decode(i%9,3,2),b=TensorAlgebra::decode(i/9,3,2);
+                return TensorAlgebra::residue(a[0]*b[1]-a[1]*b[0],3);},Relation::Operation);
+            auto factor=TensorAlgebra::factor(s.w,ext,determinant,r);if(!factor)throw std::logic_error("Determinant must factor through the exterior power");
+            s.edges[*factor]="\\overline{\\det}";
+            int kernel=s.w.inclusion(ext.projection,true);s.edges[kernel]="\\iota";locate(s.w.arrows.at(kernel).from,.49f,.12f,"\\ker q_\\Lambda");
+            s.step({t.arrow},"The rank-two free module over F₃ has 9 elements. The tensor basis has four words, hence 81 elements.");
+            s.step({sym.projection,sym.arrow},"The symmetric quotient has rank 3 (27 elements); it identifies permuted basis words.");
+            s.step({ext.projection,kernel},"The alternating quotient has rank 1 (3 elements). Its actual kernel has 27 elements.");
+            s.compare(s.composite(ext.arrow,*factor,"\\overline{\\det}\\circ\\wedge"),determinant,"The determinant factors through the exterior product on all 81 pairs of vectors.",true);
+            int swap=TensorAtlas::swapFirst(s,t);s.compare(sym.arrow,s.composite(swap,sym.arrow,"\\odot\\sigma"),"Symmetric multiplication agrees after switching both inputs on all 81 pairs.",true);
+            TensorAtlas::labelDefault(s);
+            probe(t.source,{{1+9*3},{},{}});probe(ext.object,{{2},{},{}});
+            focus=t.source;rich=true;initialMode=Diagram;
+            out.claim="A common tensor module, its two quotient powers, the alternating kernel, and the determinant factorization.";
+        }else if(title=="Sequences, curves, surfaces and graph objects"){
+            auto number=[&](Str base,int rank,float x,float y,Str label){
+                int k=s.symbol(std::move(label),Form::Set,x,y);auto& g=s.w.objects.at(k);g.base=base;g.rank=rank;g.alias=base+"^"+std::to_string(rank);return k;};
+            int n=number("N",1,.12f,.20f,"\\mathbb{N}"),r=number("R",1,.36f,.20f,"\\mathbb{R}"),
+                plane=number("R",2,.66f,.20f,"\\mathbb{R}^2"),space=number("R",3,.88f,.50f,"\\mathbb{R}^3"),
+                y=number("R",1,.37f,.79f,"\\mathbb{R}_y");
+            int seq=s.map(n,r,"x_n",{},Relation::Sequence);s.w.arrows.at(seq).formula=RealMath::Formula("1/(x+1)");
+            int scalar=s.map(r,y,"g");s.w.arrows.at(scalar).formula=RealMath::Formula("sin(x)+x*x/4");
+            auto coordinates=[&](int a,int b,Str label,std::initializer_list<Str> formulas){
+                int k=s.w.byRule(a,b,Morph::Function,{});s.edges[k]=std::move(label);
+                for(auto& text:formulas)s.w.arrows.at(k).coordinateFormulas.emplace_back(text,s.w.objects.at(a).rank);
+                return k;
+            };
+            int circle=coordinates(r,plane,"c",{"cos(x1)","sin(x1)"}),surface=coordinates(plane,space,"s",{"x1","x2","sin(x1)*cos(x2)"}),
+                norm=coordinates(plane,y,"\\rho",{"x1*x1+x2*x2"});
+            int gseq=s.composite(seq,scalar,"gx_n"),curve=s.composite(circle,surface,"sc"),one=s.composite(circle,norm,"\\rho c");
+            auto spatialSurface=MapPlot::defaults(s.w,surface);spatialSurface.space.axes={2,3,4};initialPlots[surface]=spatialSurface;
+            auto spatialCurve=MapPlot::defaults(s.w,curve);spatialCurve.space.axes={1,2,3};initialPlots[curve]=spatialCurve;
+            auto graph=FiniteDiagram::graph(s.w,scalar,"g","\\mathbb{R}","\\mathbb{R}_y");
+            locate(graph.object,.13f,.64f,"\\Gamma_g");locate(graph.product,.62f,.80f,"\\mathbb{R}\\times\\mathbb{R}_y");
+            s.edges[graph.first]="p_1";s.edges[graph.second]="p_2";s.edges[graph.inclusion]="\\iota";
+            auto& p=s.w.objects.at(graph.product);for(int j=0;j<2;j++)s.edges[p.constructionArrows[j]]="\\pi_{"+std::to_string(j+1)+"}";
+            s.step({seq,gseq},"The natural sequence xₙ=1/(n+1), followed by g, gives a sampled sequence tending to zero.",Evidence::Numerical);
+            s.step({circle,norm,one},"The circle parameterization obeys ρ(c(t))=1. Samples illustrate, but do not formally prove, the trigonometric identity.",Evidence::Numerical);
+            s.step({surface,curve},"The curve lies on the parametric surface. Choose three graph coordinates in the spatial plot; the full graph can have more dimensions.",Evidence::Numerical);
+            s.step({scalar,graph.first,graph.second,graph.inclusion},"The graph Γ_g is an actual parameterized subset and its projections evaluate the original function.",Evidence::Numerical);
+            out.doc.analysisLab=AnalysisLab::bind(s.w,scalar,AnalysisLab::Riemann);out.doc.analysisLab.left=-1;out.doc.analysisLab.right=2;out.doc.analysisLab.count=12;
+            probe(n,{{3},{},{}});probe(r,{{},.75,{}});probe(plane,{{},{},{.5,-.4}});
+            // The hybrid view shows the selected spatial surface alongside
+            // Γ_g's own curve/Riemann overlay, not just another scalar plot.
+            focus=plane;focusArrow=surface;rich=true;initialMode=Ribbons;analysisPlot=true;
+            out.claim="A discrete sequence, a planar curve, a surface, an actual graph object, and an editable Riemann-sum investigation linked by real maps.";
         }else throw std::runtime_error("Unknown demo");
         auto& d=out.doc;d.w=std::move(s.w);d.nodeTex=std::move(s.nodes);d.edgeTex=std::move(s.edges);d.bindings=std::move(s.steps);d.chain=std::move(chain);
         d.layout=3;d.views[0]={Ribbons};d.views[0].whole=true;d.views[1]={Proof};d.views[2]={Diagram};d.views[3]={Cayley};
@@ -4477,6 +4619,13 @@ class MathSandbox final : public Panel, private MathDocument {
         if(title=="Spatial graphs and projections"){
             d.layout=0;d.views[0].whole=false;d.views[0].plotMode=MapPlot::Plot;
             d.arrow=d.w.arrows.begin()->first;auto& arrow=d.w.arrows.at(d.arrow);d.object=arrow.from;d.target=arrow.to;d.edges={d.arrow};
+        }
+        if(rich){
+            d.layout=0;d.views[0]={initialMode};d.views[0].whole=initialMode==Ribbons;d.views[0].stackedProducts=true;
+            d.views[1]={initialMode==Diagram?Ribbons:Diagram};d.views[1].whole=true;d.views[2]={Proof};d.views[3]={Cayley};
+            d.object=focus?focus:d.object;d.target=d.object;d.nodes={d.object};
+            if(focusArrow){auto& f=d.w.arrows.at(focusArrow);d.object=f.from;d.target=f.to;d.arrow=focusArrow;d.edges={focusArrow};d.nodes.clear();}
+            if(analysisPlot){d.views[0].plotMode=MapPlot::Hybrid;d.views[0].plotOptions=std::move(initialPlots);d.views[1]={Diagram};}
         }
         for(auto& step:d.bindings)out.proof.push_back({step.witness,"",0,step.arrows.empty()?0:step.arrows.front()});
         if(out.proof.empty())out.proof.push_back({"Inspect the diagram.","",0,0});
@@ -4517,10 +4666,12 @@ class MathSandbox final : public Panel, private MathDocument {
             catch(const std::exception& e){sceneMessage=e.what();}
         }
         ImGui::SeparatorText("Ready-made scenes");
-        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases","Spatial graphs and projections"}){
+        ImGui::BeginChild("demo-scenes",{420,std::min(260.f,ImGui::GetTextLineHeightWithSpacing()*float(demoTitles.size())+12)},true);
+        for(auto title:demoTitles){
             if(ImGui::Selectable(title)){try{auto out=demoScene(title);installScene(std::move(out));sceneName=title;sceneMessage="Opened: "+sceneName;ImGui::CloseCurrentPopup();}
                 catch(const std::exception& e){sceneMessage=e.what();}}
         }
+        ImGui::EndChild();
         if(!sceneMessage.empty())ImGui::TextWrapped("%s",sceneMessage.c_str());
         ImGui::EndPopup();
     }
@@ -4535,7 +4686,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Right-click a map to create its graph as an object, with its two projections and inclusion into the ambient product. Select parallel arrows for equalizer/coequalizer, or arrows with a shared target/source for pullback/pushout. A cone or cocone family can induce a checked unique morphism; symbolic rules remain unchecked.");
             ImGui::TextWrapped("Select multiple objects, then right-click a selected object (or empty diagram space) to construct their product or coproduct in the largest common supported category. Select a matching family of arrows and right-click for a unique universal morphism. Dashed arrows with an existence/uniqueness label are mediators; their context menu distinguishes checked finite maps from symbolic universal rules.");
             ImGui::TextWrapped("Wheel over a number strip or real number line scrolls independently; Ctrl+wheel changes the rational sample or real line scale, or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Alt+click an element, graph point or table entry to fix a colored probe; repeat on the same element to remove it. Probes panel also supports entering a full coordinate tuple, removing pins or clearing all. Alt+click on a real coordinate ribbon selects that coordinate with other coordinates zero; Alt+click a plotted point to pin its complete tuple, including fixed slice coordinates. Traces follow forward and reverse compositions separately; numerical inverse search is bounded and not a proof. General multidimensional inverse solving is not inferred from a projection. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
-            ImGui::TextWrapped("Products display ordered factor drums. Scroll a finite drum to rotate its cells; the front cells determine the current tuple. Hover a component to trace the resulting tuple; Alt+click pins the complete finite tuple. Ctrl+wheel moves through factor rows, and scrolling below the drums moves the tuple window. An ellipsis on a distant arc denotes omitted elements, not a component. Infinite factors are horizontal scrollable rows; real factors are continuous. Symbolic factor stacks do not infer element maps. Free products display tagged reduced words; quotient representatives may coincide when no finite evaluator is available. Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
+            ImGui::TextWrapped("Products display ordered factor drums with equal-sized cells and compact stacking; the upper drum is in front where they overlap. Scroll a finite drum to rotate its cells; the front cells determine the current tuple. Hover a component to trace the resulting tuple; Alt+click pins the complete finite tuple. Ctrl+wheel moves through factor rows, and scrolling below the drums moves the tuple window. An ellipsis on a distant arc denotes omitted elements, not a component. Infinite factors are horizontal scrollable rows; real factors are continuous. Symbolic factor stacks do not infer element maps. Free products display tagged reduced words; quotient representatives may coincide when no finite evaluator is available. Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
             ImGui::SeparatorText("Categories and functors");
             ImGui::TextWrapped("Open Categories to create a finite free DAG index category or a one-object relation preset. Identities and composites are generated; a directed cycle in a free graph is rejected. Assign each object and generating morphism to a real object/map in the selected workspace category, or to another finite category. Matching relations are checked; symbolic workspace maps are explicitly unchecked. Find limit/colimit builds a cone in Diagram for supported workspace targets, or checks all cones and unique mediators in a finite target category within a search budget. The finite cospan example creates a ready-to-use functor.");
             ImGui::SeparatorText("Mathematical properties");

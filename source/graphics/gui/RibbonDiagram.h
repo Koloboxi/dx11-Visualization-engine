@@ -235,36 +235,39 @@ struct DrumGeometry {
     std::vector<ProductSlot> slots;
 };
 inline int wrapProduct(int i,int n){return (i%n+n)%n;}
-inline float drumRadius(int n,float width){
-    return std::min(std::max(8.f,width*.5f-24.f),20.f+11.f*std::min(n,12));
+// The projected circle is measured in ordinary cell pitches. For any
+// rotation phase, adjacent slots are separated by at least one standard
+// horizontal or vertical pitch. Cell dimensions never depend on depth.
+inline constexpr int drumMaxSlots=10;
+inline float productPitch(float width){return std::min(52.f,std::max(12.f,width/7.6f));}
+inline float productRowPitch(float hh){return 2*hh+4;}
+inline float drumScale(int n){
+    if(n<=1)return 0;
+    int divisions=n>drumMaxSlots?drumMaxSlots+2:n;
+    return .70710678118f/std::sin(3.14159265359f/divisions);
 }
-inline float drumDepth(float radius,float hh){
-    return std::clamp(radius*.28f,hh+3.f,hh+20.f);
-}
+inline float drumDepth(int n,float hh){return drumScale(n)*productRowPitch(hh);}
 inline DrumGeometry productDrum(int n,int center,float phase,float x,float y,float width,float hh){
     DrumGeometry out;
     if(n<=0)return out;
-    constexpr int maxSlots=10;
     constexpr float tau=6.28318530718f;
-    // At most ten actual elements plus the far-side omission. For small
-    // carriers the entire circumference is populated, including the back.
-    const bool truncated=n>maxSlots;
-    int divisions=truncated?maxSlots+2:n;
-    out.radius=drumRadius(n,width);
-    out.depth=drumDepth(out.radius,hh);
+    // Small finite carriers populate the entire circumference. Larger
+    // carriers reserve the center of the far arc for an omission marker.
+    const bool truncated=n>drumMaxSlots;
+    int divisions=truncated?drumMaxSlots+2:n;
+    float pitch=productPitch(width);
+    out.radius=drumScale(n)*pitch;
+    out.depth=drumDepth(n,hh);
     auto add=[&](int value,float angle){
         float depth=std::cos(angle),opacity=.62f+.38f*(depth+1)*.5f;
-        float halfWidth=std::clamp(out.radius*std::sin(tau/(2*std::max(2,divisions)))*.76f,8.f,22.f);
         ProductSlot slot;slot.value=value;slot.x=x+out.radius*std::sin(angle);
         slot.y=y+out.depth*depth;slot.depth=depth;slot.alpha=opacity;
-        slot.hw=halfWidth*(.46f+.54f*std::abs(depth))*(.88f+.12f*(depth+1)*.5f);
-        // At the sideways parts of the ellipse the projected vertical
-        // spacing is smallest; thinner cells avoid hiding neighbors.
-        slot.hh=hh*(.50f+.50f*std::abs(depth))*(.86f+.14f*(depth+1)*.5f);
+        slot.hw=pitch*.47f;
+        slot.hh=hh;
         out.slots.push_back(slot);
     };
     if(n==1){
-        // A singleton still has a well-defined front; no fake rear value.
+        // A singleton degenerates to one ordinary cell.
         add(0,0);
     }else if(!truncated){
         for(int j=0;j<n;++j)add(wrapProduct(center+j,n),tau*(j-phase)/n);
@@ -784,15 +787,20 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
     auto& io=ImGui::GetIO();
     a.productWidth=std::clamp(width-68.f,42.f,420.f);
     a.productCenter=a.x+std::min(22.f,width*.09f);
-    a.productHH=std::max(5.f,std::min(hh,12.f));
+    a.productHH=std::max(5.f,hh);a.pitch=productPitch(a.productWidth);
     float maxDepth=0;
-    for(int j=0;j<spec.count();++j)if(spec.cyclic||!w.objects.at(spec.factors[j]).abstract()||w.objects.at(spec.factors[j]).form==Form::Zero)
-        maxDepth=std::max(maxDepth,drumDepth(drumRadius(spec.sizes[j],a.productWidth),a.productHH));
-    // Two rows occupy distinct projected circles rather than intersecting
-    // as flat strips. Scroll vertically for additional factors.
-    float rowStep=2*(a.productHH+maxDepth)+(maxDepth>0?8.f:20.f);
+    std::vector<float> depths(spec.count());
+    for(int j=0;j<spec.count();++j)if(spec.cyclic||!w.objects.at(spec.factors[j]).abstract()||w.objects.at(spec.factors[j]).form==Form::Zero){
+        depths[j]=drumDepth(spec.sizes[j],a.productHH);
+        maxDepth=std::max(maxDepth,depths[j]);
+    }
+    // The front cells of each factor align with the ordinary module row
+    // pitch, even when factors have different radii or are infinite.
+    // The larger depth of a lower drum extends behind the upper one;
+    // upper factor cells paint on top with matching hit priority.
+    float rowStep=productRowPitch(a.productHH);
     a.productRowStep=rowStep;
-    int shown=std::clamp(int((height+7)/rowStep),1,std::min(8,spec.count()));
+    int shown=std::clamp(1+int((height-2*(a.productHH+maxDepth))/rowStep),std::min(2,spec.count()),std::min(8,spec.count()));
     a.half=(shown-1)*rowStep*.5f+a.productHH+maxDepth;
     bool over=c.hit(a.x,a.y+6,width*.5f,a.half+19);v.rowHover|=over;
     auto ease=[&](auto& step){
@@ -803,13 +811,36 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
     if(over&&io.KeyCtrl&&io.MouseWheel)rows.goal-=io.MouseWheel;
     auto [first,length]=productWindow(spec.count(),shown,int(std::round(rows.goal)));
     rows.offset=rows.goal=float(first);a.productLayerFirst=first;
+    auto frontY=[&](int factor){return a.y+maxDepth+(factor-first-(length-1)*.5f)*rowStep;};
+    auto axisY=[&](int factor){return frontY(factor)-depths[factor];};
     const auto& g=w.objects.at(key);
     const int total=spec.finite?g.size():0;
     a.productTotal=total;
     int hot=-1;
-    for(int j=first;j<first+length;j++){
-        float y=a.y+(j-first-(length-1)*.5f)*rowStep;
-        if(c.hit(a.productCenter,y,a.productWidth*.5f,rowStep*.5f-3))hot=j;
+    // Wheel events use the currently drawn cell, not merely its axis y.
+    // A front cell of the upper drum can lie over the lower axis.
+    Map priorFocus;
+    if(spec.finite&&total)priorFocus=productTuple(w,spec,wrapProduct(int(std::round(v.scroll[{id,-80}].offset)),total));
+    for(int j=first;j<first+length&&hot<0;j++){
+        float y=axisY(j);
+        const Group* factor=spec.cyclic?nullptr:&w.objects.at(spec.factors[j]);
+        if(!factor||!factor->abstract()||factor->form==Form::Zero){
+            int n=spec.sizes[j];
+            if(!n)continue;
+            float offset=v.scroll[{id,-100-j}].offset;
+            int integer=int(std::round(offset));
+            int center=wrapProduct((priorFocus.empty()?0:priorFocus[j])+integer,n);
+            auto ring=productDrum(n,center,offset-integer,a.productCenter,y,a.productWidth,a.productHH);
+            if(std::any_of(ring.slots.rbegin(),ring.slots.rend(),[&](const auto& cell){
+                return c.hit(cell.x,cell.y,cell.hw,cell.hh);
+            }))hot=j;
+        }else if(c.hit(a.productCenter,y,a.productWidth*.5f,a.productHH))hot=j;
+    }
+    // Empty space along the axis also rotates its own layer. Outside the
+    // stack (the tuple footer) wheel still steps through actual tuples.
+    if(hot<0)for(int j=first;j<first+length;j++){
+        float y=frontY(j);
+        if(c.hit(a.productCenter,y,a.productWidth*.5f,rowStep*.5f-2)){hot=j;break;}
     }
     Map turn(spec.count());
     std::vector<float> drift(spec.count());
@@ -835,9 +866,8 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
         a.chosenTuple=int(selected.goal)-1;
         if(a.chosenTuple>=total)a.chosenTuple=-1;
     }
-    a.pitch=std::min(52.f,std::max(12.f,a.productWidth/7.6f));
     for(int j=first;j<first+length;j++){
-        float y=a.y+(j-first-(length-1)*.5f)*rowStep;
+        float y=axisY(j);
         S title=spec.cyclic?"C_{"+std::to_string(spec.sizes[j])+"}":name(spec.factors[j]);
         Strip::ProductLayer layer{j,std::move(title),y};
         const Group* factor=spec.cyclic?nullptr:&w.objects.at(spec.factors[j]);
@@ -872,7 +902,7 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
             }else if(!layer.continuous){
                 auto add=[&](S label,float dx,float alpha){
                     ProductSlot slot;slot.label=std::move(label);slot.x=a.productCenter+dx*a.pitch;slot.y=y;
-                    slot.hw=a.pitch*.45f;slot.hh=a.productHH;slot.alpha=alpha;layer.slots.push_back(std::move(slot));
+                    slot.hw=a.pitch*.47f;slot.hh=a.productHH;slot.alpha=alpha;layer.slots.push_back(std::move(slot));
                 };
                 if(domain!=NumberDomain::None||factor->lattice()){
                     int start=int(std::floor(shift.offset));
@@ -1346,7 +1376,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                         auto hit=std::find_if(row.slots.rbegin(),row.slots.rend(),[&](const auto& cell){
                             return cell.alpha>.21f&&c.hit(cell.x,cell.y,cell.hw,cell.hh);
                         });
-                        if(hit==row.slots.rend()||hit->tuple<0)continue;
+                        if(hit==row.slots.rend())continue;
+                        // An omitted rear cell still occludes the lower
+                        // drum. It is not an element or a link target.
+                        if(hit->tuple<0)break;
                         hover=id;index=hit->tuple;
                         bool taken=interact(key(id),a.values[index],hit->x,hit->y,loop?(id?1:2):0,-1);
                         if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
@@ -1902,18 +1935,22 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     for(int k=0;k<spec.count();++k)images[k].insert(tuple[k]);
                 }
             }
-            for(auto& row:a.productLayers){
-                // Keep factor labels next to the leftmost extent of
-                // their variable-sized, projected circular rail.
-                float labelX=a.productCenter-(row.radius?row.radius+44:a.productWidth*.5f+25);
-                if(row.horizontal&&!row.continuous&&!row.slots.empty()){
-                    float leftmost=row.slots.front().x-row.slots.front().hw;
-                    for(const auto& slot:row.slots)leftmost=std::min(leftmost,slot.x-slot.hw);
-                    labelX=leftmost-28;
-                }
-                text(labelX,row.y,row.title,54,head,13);
+            // Reserve a shared label column outside the widest visible
+            // factor. A lower drum of larger radius may extend behind
+            // a smaller upper factor, but never covers its name.
+            float leftmost=a.productCenter;
+            for(const auto& row:a.productLayers){
+                if(row.continuous)leftmost=std::min(leftmost,a.productCenter-a.productWidth*.5f);
+                for(const auto& slot:row.slots)leftmost=std::min(leftmost,slot.x-slot.hw);
+            }
+            float labelX=leftmost-32.f;
+            // Paint the lower drum first; cells of the upper drum
+            // occlude it. Within each drum, back cells are painted first.
+            for(auto layer=a.productLayers.rbegin();layer!=a.productLayers.rend();++layer){
+                auto& row=*layer;
+                text(labelX,row.y+row.depth,row.title,54,head,13);
                 C base=spec.cyclic?tint(real):tint(spec.factors[row.factor]);
-                if(!row.sampleCaption.empty())c.text(a.productCenter,row.y+a.productHH+8,row.sampleCaption,muted,9);
+                if(!row.sampleCaption.empty())c.text(labelX,row.y+13,row.sampleCaption,muted,9);
                 if(row.continuous){
                     float l=a.productCenter-a.productWidth*.5f,r=a.productCenter+a.productWidth*.5f;
                     auto& factor=w.objects.at(spec.factors[row.factor]);
@@ -1936,12 +1973,6 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     }
                     continue;
                 }
-                if(row.radius>0){
-                    // Rear and front cells lie on the same ellipse. Leave
-                    // the inside transparent so none of the back rail is
-                    // hidden by an opaque cylinder.
-                    c.dl->AddEllipse(c.at(a.productCenter,row.y),{row.radius*c.z,row.depth*c.z},fade(base,85),0,48,1.3f*c.z);
-                }
                 if(row.slots.empty()&&!row.horizontal)text(a.productCenter,row.y,"\\varnothing",45,muted,14);
                 for(auto& slot:row.slots){
                     float x=slot.x,y=slot.y,opacity=slot.alpha;
@@ -1954,7 +1985,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     // The rear ring is dimmer, not translucent through
                     // the front cell. Neutral backing also keeps math text
                     // readable when its morphism ribbon passes behind it.
-                    if(!row.horizontal)c.dl->AddRectFilled(c.at(x-slot.hw,y-slot.hh),c.at(x+slot.hw,y+slot.hh),MathCanvasStyle::shade(255),3*c.z);
+                    c.dl->AddRectFilled(c.at(x-slot.hw,y-slot.hh),c.at(x+slot.hw,y+slot.hh),MathCanvasStyle::shade(row.horizontal?int(opacity*255):255),3*c.z);
                     if(omitted){
                         c.box(x,y,slot.hw,slot.hh,fade(base,20),fade(base,70));
                         text(x,y,"\\cdots",slot.hw*1.9f,fade(white,160),13);

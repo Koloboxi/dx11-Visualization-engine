@@ -191,11 +191,38 @@ struct SandboxTest {
             auto data=s.sceneJson();auto loaded=s.decodeScene(Json::parse(data.dump()));
             assert(loaded.doc.w.sameState(s.w));assert(loaded.doc.names==s.names&&loaded.doc.nodeTex==s.nodeTex);
             assert(loaded.doc.ownedBasis==s.ownedBasis&&loaded.doc.shownBasis==s.shownBasis);
+            assert(loaded.doc.categories==s.categories&&loaded.doc.elementPins==s.elementPins&&loaded.doc.analysisLab==s.analysisLab);
             assert(loaded.claim==s.statement&&loaded.lean==s.leanDraft&&loaded.proof.size()==s.draft.size());
             return data;
         };
-        for(auto title:{"Finite groups and quotient","Rings and fields","Exact modules and splitting","Infinite carriers and functions","Free objects and their bases","Spatial graphs and projections"}){
+        int demoIndex=0;
+        assert(s.demoTitles.size()==11);
+        for(auto title:s.demoTitles){
             s.installScene(s.demoScene(title));frame(s);auto data=roundtrip();
+            if(demoIndex++>=6){
+                assert(s.w.objects.size()>=5&&s.w.arrows.size()>=9&&!s.elementPins.empty());
+                for(const auto& [id,f]:s.w.arrows)if(!f.image.empty()||f.emptyMap)
+                    assert(validMap(s.w.objects.at(f.from),s.w.objects.at(f.to),f.image,f.type));
+                for(const auto& step:s.bindings)if(step.equality.first)assert(step.status(s.w)==AtlasSemantics::Evidence::Exact);
+                for(const auto& [id,g]:s.w.objects)if(g.constructionKind){
+                    if(g.constructionKind==FiniteDiagram::Graph)assert(FiniteDiagram::validGraph(s.w,id));
+                    else if(g.constructionKind>=FiniteDiagram::Limit)assert(FiniteDiagram::validDiagramConstruction(s.w,id));
+                    else assert(Categorical::validConstruction(s.w,id));
+                }
+                for(const auto& f:s.categories.functors)assert(CategoryDiagram::validate(s.w,s.categories.categories[f.index],f).evidence==CategoryDiagram::Checked);
+                if(s.analysisLab.arrow){
+                    assert(AnalysisLab::derive(s.w,s.analysisLab).sum.has_value()&&s.views[0].plotMode==MapPlot::Hybrid);
+                    auto plot=MapPlot::build(s.w,s.arrow,s.views[0].plotOptions.at(s.arrow));assert(plot.spatial&&!plot.points.empty());
+                    // On small canvases the Whole renderer may omit a card
+                    // rather than overlap a carrier. The same saved surface
+                    // must render in its isolated plot at every viewport.
+                    auto whole=s.views[0];s.views[0].whole=false;s.views[0].plotMode=MapPlot::Plot;frame(s);
+                    assert(s.views[0].plotRects.contains(s.arrow));s.views[0]=whole;frame(s);
+                }
+                auto originalView=s.views[0];s.views[0]={MathDocument::Ribbons};s.views[0].whole=true;s.views[0].stackedProducts=true;
+                frame(s);frame(s);s.views[0]={MathDocument::Diagram};frame(s);s.views[0]=originalView;frame(s);
+                data=roundtrip();
+            }
             assert(s.w.objects.size()>=2&&s.w.arrows.size()>=1);
             s.names[s.object]=R"(Проверка \alpha)";s.statement="Утверждение";s.leanDraft="-- пользовательская заметка";
             s.draft[0].reason="Причина";s.draft[0].tex=R"(x\to y)";auto before=roundtrip();
@@ -217,7 +244,7 @@ struct SandboxTest {
             std::filesystem::remove(path);std::filesystem::remove(path.parent_path());
         }
         s.helpOpen=true;frame(s);s.helpOpen=false;frame(s);
-        std::puts("Scene documents: 6 demos, JSON round-trips, exact UTF-8 notes, malformed graph/proof rejection, atomic overwrite OK");
+        std::puts("Scene documents: 11 demos, connected rich scenes, finite equality and construction checks, pins/categories/analysis JSON round-trips, actual Diagram and Ribbons rendering, UTF-8 notes, malformed graph/proof rejection, atomic overwrite OK");
     }
     static void freeGraphOverview(MathSandbox& s,auto& frame){
         using namespace Algebra;using namespace RibbonVisual;

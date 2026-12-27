@@ -56,12 +56,22 @@ struct SandboxTest {
         assert(largeValues.contains(12));
         auto turned=productDrum(37,13,0,0,0,330,12);assert(turned.slots.back().value==13);
         assert(productDrum(4,0,0,0,0,330,12).radius<big.radius);
+        // Ordinary dimensions and gaps are invariant through rotation.
+        // Any neighboring cells on the same ellipse remain distinct.
+        for(int n:{2,3,4,6,10,37})for(float phase:{-.49f,-.2f,0.f,.2f,.49f}){
+            auto drum=productDrum(n,0,phase,0,0,338,12);
+            for(auto& c:drum.slots){
+                assert(c.hw==productPitch(338)*.47f&&c.hh==12);
+                for(auto& d:drum.slots)if(&d!=&c)
+                    assert(std::abs(c.x-d.x)+.001f>=productPitch(338)||std::abs(c.y-d.y)+.001f>=productRowPitch(12));
+            }
+        }
         auto& io=ImGui::GetIO();std::optional<ElementProbes::Value> pinned;
         MathDocument::View v{MathDocument::Ribbons};v.stackedProducts=true;v.scroll[{r.object,-80}]={5,5};
         Slice slice;slice.objects.insert(r.object);
         auto label=[&](int i){return i==r.object?std::string("A\\times B"):i==a?std::string("A"):std::string("B");};
         float width=338.f; // same width as the isolated one-node layout
-        ImVec2 hit,footerHit;
+        ImVec2 hit,footerHit,overlapHit;Map overlapTuple;
         auto frame=[&](bool inspect=false){
             ImGui::NewFrame();
             ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({900,700});
@@ -74,9 +84,24 @@ struct SandboxTest {
                 assert(product.productLayers.size()==2&&product.values.front()==Map{5});
                 assert(product.productLayers[0].slots.size()==4&&product.productLayers[1].slots.size()==6);
                 assert(product.productLayers[0].radius<product.productLayers[1].radius);
+                assert(product.productRowStep==2*product.productHH+4);
+                assert(std::abs(product.productLayers[1].y+product.productLayers[1].depth-product.productLayers[0].y-product.productLayers[0].depth-product.productRowStep)<1e-4);
+                // Compact upper and lower drum footprints overlap.
+                // Find a genuine overlap and click through the normal live
+                // diagram below: upper z-order must win.
+                for(auto& upper:product.productLayers[0].slots)for(auto& lower:product.productLayers[1].slots){
+                    float l=std::max(upper.x-upper.hw,lower.x-lower.hw),r=std::min(upper.x+upper.hw,lower.x+lower.hw);
+                    float t=std::max(upper.y-upper.hh,lower.y-lower.hh),b=std::min(upper.y+upper.hh,lower.y+lower.hh);
+                    if(r-l>3&&b-t>3&&overlapTuple.empty()){
+                        overlapHit=c.at((l+r)*.5f,(t+b)*.5f);
+                        overlapTuple=product.values[upper.tuple];
+                    }
+                }
+                assert(!overlapTuple.empty());
                 for(auto& row:product.productLayers){
                     std::set<int> seen;bool front=false,back=false;
                     for(auto& cell:row.slots){
+                        assert(cell.hw==product.pitch*.47f&&cell.hh==product.productHH);
                         assert(seen.insert(cell.value).second);
                         auto tuple=productTuple(w,*p,product.values[cell.tuple][0]);
                         assert(tuple[row.factor]==cell.value);
@@ -101,6 +126,9 @@ struct SandboxTest {
                 stackedRow(c,v,partiallyFinite,w,mixedFinite.object,mixedFinite.object,*mixedSpec,338,18,340,label);
                 assert(!partiallyFinite.productLayers[0].horizontal&&partiallyFinite.productLayers[0].radius>0);
                 assert(partiallyFinite.productLayers[0].slots.size()==4&&partiallyFinite.productLayers[1].horizontal);
+                // Mixed finite/continuous front rows stay visibly distinct.
+                assert(std::abs(partiallyFinite.productLayers[1].y-partiallyFinite.productLayers[0].y-
+                    partiallyFinite.productLayers[0].depth-partiallyFinite.productRowStep)<1e-4);
                 Strip freeProduct;freeProduct.x=54;freeProduct.y=8;
                 v.scroll[{freeMix.object,-101}]={7,7};
                 stackedRow(c,v,freeProduct,w,freeMix.object,freeMix.object,*freeSpec,338,18,340,label);
@@ -128,6 +156,13 @@ struct SandboxTest {
             ImGui::End();ImGui::Render();assert(ImGui::GetDrawData()->TotalVtxCount>0);
         };
         frame(true);frame();
+        io.AddMousePosEvent(overlapHit.x,overlapHit.y);frame();
+        io.AddKeyEvent(ImGuiMod_Alt,true);frame();
+        io.AddMouseButtonEvent(0,true);frame();
+        io.AddMouseButtonEvent(0,false);frame();
+        io.AddKeyEvent(ImGuiMod_Alt,false);frame();
+        assert(pinned&&pinned->coordinates==overlapTuple);
+        pinned.reset();
         io.AddMousePosEvent(hit.x,hit.y);frame();
         io.AddKeyEvent(ImGuiMod_Alt,true);frame();
         io.AddMouseButtonEvent(0,true);frame();
@@ -136,6 +171,7 @@ struct SandboxTest {
         assert(pinned&&pinned->coordinates==Map{7}); // click the rear first-layer cell pins the full tuple
         auto tr=ElementProbes::trace(w,{r.object,0,*pinned});
         assert(tr.find(a,{{3},{}})&&tr.find(b,{{1},{}})); // other actual paths are allowed in the extended graph
+        io.AddMousePosEvent(overlapHit.x,overlapHit.y);frame();
         io.AddMouseWheelEvent(0,-2);frame();auto spin=v.scroll.at({r.object,-100});
         assert(spin.goal==2&&spin.offset>0&&spin.offset<spin.goal);
         assert(v.scroll.at({r.object,-101}).goal==0);

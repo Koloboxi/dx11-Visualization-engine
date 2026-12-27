@@ -309,10 +309,16 @@ middle button and reset with **Fit**.
   workspace can also be restored from Scenes after a successful load.
   The scene format is bounded and rejects unknown versions, malformed data,
   missing references, invalid finite operations, and inconsistent composites.
-- Six ready-made Scenes cover a finite quotient and representative
+- Eleven ready-made Scenes cover a finite quotient and representative
   independence, polynomial evaluation through a ring map, a split exact
   module sequence, infinite sequences and real functions, finite and
   symbolic free groups with a free module/basis, and spatial graphs and projections.
+  Five larger workspaces combine three cyclic product factors with universal
+  maps and pinned elements; free and direct products with a dihedral
+  presentation and its normal closure; a finite functor, pullback and
+  compatible cone; tensor, symmetric and exterior powers with determinant
+  factorization; and a sequence, curve, surface, graph object and Riemann lab.
+  Each opens as an editable graph, preserving the initial views and probes.
 - Numeric sets can have one to 26 coordinates. Choose a Function between
   numeric products and enter one computable expression per real output in
   `x1`, `x2`, and so on. In Plot or Hybrid, use the **3D** toggle for eligible
@@ -456,8 +462,9 @@ generate just the new Chapter IV masks. The new proof panels state when
 Lean has not been formalized.
 
 Map Ribbons stacks the factors of explicit products automatically. Finite
-factors are individually projected circular drums, with rear cells shaded
-and visible. Larger factors omit the distant arc with an ellipsis; infinite
+factors are individually projected circular drums, with equally sized
+front and shaded rear cells, ordinary gaps, and no circular guide. The
+stack is compact, and upper drums occlude lower drums where they overlap. Larger factors omit the distant arc with an ellipsis; infinite
 factors instead retain horizontal scrollable rows (real factors are continuous).
 Scroll a drum to rotate that factor, or the footer to move within the tuple
 window. The front elements determine the current tuple; hovering a component
