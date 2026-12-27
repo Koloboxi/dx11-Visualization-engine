@@ -56,15 +56,19 @@ struct SandboxTest {
         assert(largeValues.contains(12));
         auto turned=productDrum(37,13,0,0,0,330,12);assert(turned.slots.back().value==13);
         assert(productDrum(4,0,0,0,0,330,12).radius<big.radius);
-        // Ordinary dimensions and gaps are invariant through rotation.
-        // Any neighboring cells on the same ellipse remain distinct.
-        for(int n:{2,3,4,6,10,37})for(float phase:{-.49f,-.2f,0.f,.2f,.49f}){
-            auto drum=productDrum(n,0,phase,0,0,338,12);
+        // A complete rotation never raises a rear slot by more than
+        // half a cell height. Front and back can overlap at the same x.
+        for(float hh:{5.f,12.f,18.f})for(int n:{1,2,3,4,6,10,37})
+        for(float phase:{-.49f,-.2f,0.f,.2f,.49f}){
+            auto drum=productDrum(n,0,phase,0,17,338,hh);
+            assert(drum.depth==(n==1?0.f:hh*.5f));
+            float front=17+drum.depth;
             for(auto& c:drum.slots){
-                assert(c.hw==productPitch(338)*.47f&&c.hh==12);
-                for(auto& d:drum.slots)if(&d!=&c)
-                    assert(std::abs(c.x-d.x)+.001f>=productPitch(338)||std::abs(c.y-d.y)+.001f>=productRowPitch(12));
+                assert(c.hw==productPitch(338)*.47f&&c.hh==hh);
+                assert(front-c.y>=-.001f&&front-c.y<=hh+.001f);
             }
+            if(n>1&&n%2==0&&phase==0)
+                assert(std::abs(drum.slots.back().y-drum.slots.front().y-hh)<.001f);
         }
         auto& io=ImGui::GetIO();std::optional<ElementProbes::Value> pinned;
         MathDocument::View v{MathDocument::Ribbons};v.stackedProducts=true;v.scroll[{r.object,-80}]={5,5};
@@ -89,7 +93,9 @@ struct SandboxTest {
                 // Compact upper and lower drum footprints overlap.
                 // Find a genuine overlap and click through the normal live
                 // diagram below: upper z-order must win.
-                for(auto& upper:product.productLayers[0].slots)for(auto& lower:product.productLayers[1].slots){
+                auto& upperSlots=product.productLayers[0].slots;
+                for(auto it=upperSlots.rbegin();it!=upperSlots.rend();++it)for(auto& lower:product.productLayers[1].slots){
+                    const auto& upper=*it;
                     float l=std::max(upper.x-upper.hw,lower.x-lower.hw),r=std::min(upper.x+upper.hw,lower.x+lower.hw);
                     float t=std::max(upper.y-upper.hh,lower.y-lower.hh),b=std::min(upper.y+upper.hh,lower.y+lower.hh);
                     if(r-l>3&&b-t>3&&overlapTuple.empty()){
@@ -148,7 +154,8 @@ struct SandboxTest {
                 // the second factor remains the current focus.
                 auto slot=product.productLayers[0].cell(3);assert(slot&&slot->depth<0);
                 assert(product.values[slot->tuple]==Map{7});
-                hit=c.at(slot->x,slot->y);footerHit=c.at(product.productCenter,product.y+product.half+12);
+                // The nearest cell covers the lower half of the rear cell.
+                hit=c.at(slot->x,slot->y-slot->hh*.5f);footerHit=c.at(product.productCenter,product.y+product.half+12);
             }
             diagram(c,w,slice,r.object,0,label,[](int i){return std::to_string(i);},
                 [](int){return mint;},[](int){},v,[](int,const Map&,float,float,int,int){return false;},[](int){},

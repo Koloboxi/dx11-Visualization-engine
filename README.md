@@ -463,8 +463,9 @@ Lean has not been formalized.
 
 Map Ribbons stacks the factors of explicit products automatically. Finite
 factors are individually projected circular drums, with equally sized
-front and shaded rear cells, ordinary gaps, and no circular guide. The
-stack is compact, and upper drums occlude lower drums where they overlap. Larger factors omit the distant arc with an ellipsis; infinite
+front and shaded rear cells. The back rises at most half a cell height
+above the front, regardless of factor size. Upper drums occlude lower
+drums where they overlap. Larger factors omit the distant arc with an ellipsis. Infinite
 factors instead retain horizontal scrollable rows (real factors are continuous).
 Scroll a drum to rotate that factor, or the footer to move within the tuple
 window. The front elements determine the current tuple; hovering a component

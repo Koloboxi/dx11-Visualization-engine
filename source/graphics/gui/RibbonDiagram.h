@@ -235,9 +235,9 @@ struct DrumGeometry {
     std::vector<ProductSlot> slots;
 };
 inline int wrapProduct(int i,int n){return (i%n+n)%n;}
-// The projected circle is measured in ordinary cell pitches. For any
-// rotation phase, adjacent slots are separated by at least one standard
-// horizontal or vertical pitch. Cell dimensions never depend on depth.
+// Only the horizontal radius grows with the number of visible slots.
+// The full rise from front to back is two vertical radii, capped at hh
+// (half the cell height). A singleton stays flat.
 inline constexpr int drumMaxSlots=10;
 inline float productPitch(float width){return std::min(52.f,std::max(12.f,width/7.6f));}
 inline float productRowPitch(float hh){return 2*hh+4;}
@@ -246,7 +246,7 @@ inline float drumScale(int n){
     int divisions=n>drumMaxSlots?drumMaxSlots+2:n;
     return .70710678118f/std::sin(3.14159265359f/divisions);
 }
-inline float drumDepth(int n,float hh){return drumScale(n)*productRowPitch(hh);}
+inline float drumDepth(int n,float hh){return n>1?hh*.5f:0.f;}
 inline DrumGeometry productDrum(int n,int center,float phase,float x,float y,float width,float hh){
     DrumGeometry out;
     if(n<=0)return out;
@@ -796,8 +796,8 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
     }
     // The front cells of each factor align with the ordinary module row
     // pitch, even when factors have different radii or are infinite.
-    // The larger depth of a lower drum extends behind the upper one;
-    // upper factor cells paint on top with matching hit priority.
+    // Rear cells can extend behind the preceding row. Upper factor
+    // cells paint on top with matching hit priority.
     float rowStep=productRowPitch(a.productHH);
     a.productRowStep=rowStep;
     int shown=std::clamp(1+int((height-2*(a.productHH+maxDepth))/rowStep),std::min(2,spec.count()),std::min(8,spec.count()));
@@ -818,7 +818,7 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
     a.productTotal=total;
     int hot=-1;
     // Wheel events use the currently drawn cell, not merely its axis y.
-    // A front cell of the upper drum can lie over the lower axis.
+    // The exposed part of a rear cell belongs to its own drum.
     Map priorFocus;
     if(spec.finite&&total)priorFocus=productTuple(w,spec,wrapProduct(int(std::round(v.scroll[{id,-80}].offset)),total));
     for(int j=first;j<first+length&&hot<0;j++){
@@ -1974,7 +1974,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     continue;
                 }
                 if(row.slots.empty()&&!row.horizontal)text(a.productCenter,row.y,"\\varnothing",45,muted,14);
-                for(auto& slot:row.slots){
+                for(auto it=row.slots.begin();it!=row.slots.end();++it){
+                    auto& slot=*it;
                     float x=slot.x,y=slot.y,opacity=slot.alpha;
                     bool omitted=slot.value<0&&!row.horizontal;
                     int strength=spec.finite&&!omitted?intensities[row.factor][slot.value]:0;
@@ -1986,13 +1987,26 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     // the front cell. Neutral backing also keeps math text
                     // readable when its morphism ribbon passes behind it.
                     c.dl->AddRectFilled(c.at(x-slot.hw,y-slot.hh),c.at(x+slot.hw,y+slot.hh),MathCanvasStyle::shade(row.horizontal?int(opacity*255):255),3*c.z);
+                    // Center text in the exposed band. Never leave clipped
+                    // fragments behind a nearer cell as the drum rotates.
+                    auto caption=[&](const S& label,C color){
+                        if(row.horizontal){text(x,y,label,slot.hw*1.88f,color,13);return;}
+                        float top=y-slot.hh,bottom=y+slot.hh;
+                        float halfText=std::min(slot.hw*.94f,MathNotation::label(nullptr,{},13,color,label)*.5f);
+                        auto overlaps=[&](const ProductSlot& s){return std::abs(x-s.x)<s.hw+halfText+1;};
+                        for(auto front=std::next(it);front!=row.slots.end();++front)
+                            if(overlaps(*front))bottom=std::min(bottom,front->y-front->hh);
+                        if(auto upper=std::next(layer);upper!=a.productLayers.rend())
+                            for(auto& s:upper->slots)if(overlaps(s))top=std::max(top,s.y+s.hh);
+                        if(bottom-top>=9.f)text(x,(top+bottom)*.5f,label,slot.hw*1.88f,color,std::min(13.f,bottom-top-2));
+                    };
                     if(omitted){
                         c.box(x,y,slot.hw,slot.hh,fade(base,20),fade(base,70));
-                        text(x,y,"\\cdots",slot.hw*1.9f,fade(white,160),13);
+                        caption("\\cdots",fade(white,160));
                         continue;
                     }
                     c.box(x,y,slot.hw,slot.hh,fade(col,int(opacity*(strength?120:45))),fade(col,int(opacity*(strength?255:185))));
-                    text(x,y,slot.label,slot.hw*1.88f,fade(white,int(255*opacity)),13);
+                    caption(slot.label,fade(white,int(255*opacity)));
                     if(focus)c.dl->AddRect(c.at(x-slot.hw-2,y-slot.hh-2),c.at(x+slot.hw+2,y+slot.hh+2),gold,4*c.z,0,1.8f*c.z);
                     if(spec.finite&&slot.value>=0){
                         // Preserve exact pinned tuple markers on each
