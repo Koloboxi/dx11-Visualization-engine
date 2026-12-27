@@ -1,4 +1,5 @@
 #pragma once
+#include "MathCanvasStyle.h"
 #include "../Algebra.h"
 #include "StudyVisual.h"
 #include "SpatialPlot.h"
@@ -396,7 +397,7 @@ inline void draw(auto& c,const Workspace& w,const Data& d,Box b,const S& source,
     if(b.w<90||b.h<80)return;
     auto r=axes(b);float l=r.l,t=r.t;
     auto a=c.at(b.x-b.w*.5f,b.y-b.h*.5f),z=c.at(b.x+b.w*.5f,b.y+b.h*.5f);
-    c.dl->AddRectFilled(a,z,IM_COL32(17,26,41,250),7*c.z);
+    c.dl->AddRectFilled(a,z,MathCanvasStyle::plot,7*c.z);
     c.dl->AddRect(a,z,selected?fade(gold,180):fade(blue,110),7*c.z,0,1.2f*c.z);
     c.dl->PushClipRect(a,z,true);
     auto line=[&](float x,float y,float a,float q,C col,float width=1.f){c.dl->AddLine(c.at(x,y),c.at(a,q),col,std::max(.7f,width*c.z));};

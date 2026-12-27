@@ -455,12 +455,19 @@ The original Lean catalogue and prior formula masks are preserved. Run
 generate just the new Chapter IV masks. The new proof panels state when
 Lean has not been formalized.
 
-Map Ribbons stacks the factors of explicit products automatically. Each
-column in a finite product is one tuple. Scroll a row to rotate that factor,
-or scroll the footer to move the column window. Click a column to trace its
-projections. Alt+click pins the complete tuple. Abstract products with known
-factors show their coordinate rows or schematic strips. Moving objects in
-Diagram preserves their size in Whole diagram.
+Map Ribbons stacks the factors of explicit products automatically. Finite
+factors are individually projected circular drums, with rear cells shaded
+and visible. Larger factors omit the distant arc with an ellipsis; infinite
+factors instead retain horizontal scrollable rows (real factors are continuous).
+Scroll a drum to rotate that factor, or the footer to move within the tuple
+window. The front elements determine the current tuple; hovering a component
+traces its projections, and Alt+click pins the complete resulting finite tuple.
+Symbolic products with known factors do not imply a computed element map.
+Free products display tagged alternating reduced words; presentations and
+group colimits show representative classes and their relations, with unchecked
+word equality clearly distinguished from finite computed carriers. Moving
+objects in Diagram preserves their size in Whole diagram. Both canvases use
+a subtle square dot grid on a neutral background.
 
 ### Map families and group presentations
 

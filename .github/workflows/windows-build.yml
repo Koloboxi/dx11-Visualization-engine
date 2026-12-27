@@ -34,4 +34,4 @@ jobs:
           cl /nologo /c /TC %CRT% lapi.c lauxlib.c lbaselib.c lcode.c lcorolib.c lctype.c ldblib.c ldebug.c ldo.c ldump.c lfunc.c lgc.c linit.c liolib.c llex.c lmathlib.c lmem.c loadlib.c lobject.c lopcodes.c loslib.c lparser.c lstate.c lstring.c lstrlib.c ltable.c ltablib.c ltm.c lundump.c lutf8lib.c lvm.c lzio.c || exit /b 1
           lib /nologo /out:"%GITHUB_WORKSPACE%\libs\${{ matrix.configuration }}\lua54.lib" *.obj || exit /b 1
           popd
-          msbuild dx11-Visualization-engine.sln /m /t:Rebuild /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 /verbosity:minimal || exit /b 1
+          msbuild dx11-Visualization-engine.sln /m /t:Rebuild /p:Configuration=${{ matrix.configuration }} /p:Platform=x64 /p:PlatformToolset=v143 /verbosity:minimal || exit /b 1

@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "MathNotation.h"
+#include "MathCanvasStyle.h"
 #include "../RealFormula.h"
 #include <cmath>
 #include <cstdio>
@@ -46,8 +47,9 @@ struct Paint {
     float width=ImGui::GetContentRegionAvail().x,height;
     explicit Paint(float h):height(h){
         ImGui::Dummy({width,h});
-        dl->AddRectFilled(origin,pt(1,1),IM_COL32(13,22,36,255),7);
+        dl->AddRectFilled(origin,pt(1,1),MathCanvasStyle::dark,7);
         dl->PushClipRect(origin,pt(1,1),true);
+        MathCanvasStyle::dots(dl,origin,pt(1,1),pt(.5f,.5f),1.f,false);
     }
     ~Paint(){dl->PopClipRect();}
     P pt(float x,float y)const{return {origin.x+x*width,origin.y+y*height};}

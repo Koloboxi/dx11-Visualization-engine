@@ -146,7 +146,6 @@ base = data/'Formulae.bin'
 if not args.supplement_only and not args.chapter_iv_only and not args.presentations_only:
     bake(formulas,base)
 seen = cache_keys(base)
-assert formulas <= seen, formulas-seen
 for prefix, additions in supplements.items():
     missing = additions-seen
     path = data/(prefix+'Formulae.bin')
@@ -190,6 +189,9 @@ for prefix, additions in supplements.items():
     assert keys==missing, missing-keys
     seen.update(keys)
 
+# Small notation corrections to older proof detail lines may be supplied by a
+# supplemental mask instead of rebuilding the entire legacy texture.
+assert formulas <= seen, formulas-seen
 # Guard the production texture mask limit; every prior and new authored key
 # must fit rather than being silently dropped by the renderer.
 mask_keys=set()

@@ -3,6 +3,7 @@
 #include "../imgui/imgui_internal.h"
 #include <filesystem>
 #include <string>
+#include <string_view>
 #include <algorithm>
 #include <vector>
 #include <fstream>
@@ -108,7 +109,7 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
         }
         return w;
     }
-    struct Run {ImFont* font;float size,x,y,width;std::string value;bool nested,bar,hat;float sumRadius;};
+    struct Run {ImFont* font;float size,x,y,width;std::string value;bool nested,bar,hat;float sumRadius;char script;float inkOffset=0;};
     std::vector<Run> runs;
     float x=0;
     for(size_t i=0;i<tex.size();) {
@@ -201,8 +202,59 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
         // cross. Draw the same operator at text and script sizes.
         float radius=word=="⊕"?.35f*px:word=="⨁"?.49f*px:0;
         float width=word=="|"?px*.22f:radius?2*radius+px*.26f:nested?label(nullptr,{},px,color,word):font->CalcTextSizeA(px,FLT_MAX,0,word.c_str()).x;
-        runs.push_back({font,px,x,shift,width,word,nested,bar,hat,radius});
+        runs.push_back({font,px,x,shift,width,word,nested,bar,hat,radius,script});
         x+=width;
+    }
+    // Inline dynamic labels do not go through TeX's math atom spacing. A raw
+    // separator space after a control word (e.g. "\\times C") is not a
+    // typographic space. Lay out infix operators with the same gap left and
+    // right, even when the source has differently placed delimiter spaces.
+    // Do not pad unary signs, exponent stars, or an operator standing alone.
+    if(runs.size()>2){
+        std::vector<float> gaps(runs.size());
+        for(size_t i=0;i<runs.size();++i)
+            gaps[i]=runs[i].x-(i?runs[i-1].x+runs[i-1].width:0.f);
+        float ending=x-(runs.empty()?0.f:runs.back().x+runs.back().width);
+        auto blank=[](const Run& r){return !r.nested&&!r.value.empty()&&r.value.find_first_not_of(" \t\n\r")==std::string::npos;};
+        auto in=[](std::string_view value,std::string_view list){
+            if(value.empty())return false;
+            auto at=list.find(value);
+            while(at!=std::string_view::npos){
+                if(at>0&&at+value.size()<list.size()&&list[at-1]=='|'&&list[at+value.size()]=='|')return true;
+                at=list.find(value,at+1);
+            }
+            return false;
+        };
+        const char* binary="|∗|⋆|×|⊗|⊙|⊕|∪|∩|∧|∨|⊔|∐|⋊|⋉|⋅|+|−|/|";
+        const char* relation="|→|←|↦|⇒|⇔|∈|∉|⊂|⊆|⊇|⊃|≅|≃|∼|≈|≡|≠|≤|≥|=|<|>|";
+        auto infix=[&](const Run& r){return !r.nested&&!r.script&&(in(r.value,binary)||in(r.value,relation));};
+        for(size_t i=0;i<runs.size();++i){
+            auto& op=runs[i];if(!infix(op)||i==0)continue;
+            size_t a=i,b=i+1;
+            while(a>0&&blank(runs[a-1]))--a;
+            while(b<runs.size()&&(blank(runs[b])||runs[b].script))++b;
+            if(!a||b==runs.size()||infix(runs[a-1])||in(runs[a-1].value,"|(|[|{|⟨|,|:|;|")||in(runs[b].value,"|)|]|}|⟩|,|:|;|"))continue;
+            const float gap=size*(in(op.value,relation)?.24f:.19f);
+            for(size_t j=a;j<=i;++j){gaps[j]=0;if(j<i)runs[j].width=0;}
+            gaps[i]=gap;
+            for(size_t j=i+1;j<=b;++j){gaps[j]=0;if(j<b&&blank(runs[j]))runs[j].width=0;}
+            gaps[b]=gap;
+            // Match the gap to the glyph's ink, not an asymmetric font bearing.
+            unsigned cp=0;
+            if(!op.sumRadius&&ImTextCharFromUtf8(&cp,op.value.data(),op.value.data()+op.value.size())==int(op.value.size())){
+                if(auto glyph=op.font->FindGlyphNoFallback(ImWchar(cp))){
+                    float scale=op.size/op.font->FontSize;
+                    op.inkOffset=-glyph->X0*scale;
+                    op.width=(glyph->X1-glyph->X0)*scale;
+                }
+            }else if(op.sumRadius){
+                // Its ink is explicitly drawn below; the same gap surrounds it.
+                op.width=2*op.sumRadius;
+            }
+        }
+        x=0;
+        for(size_t i=0;i<runs.size();++i){x+=gaps[i];runs[i].x=x;x+=runs[i].width;}
+        x+=ending;
     }
     if(dl) for(auto& run:runs){
         float left=center.x-x*.5f+run.x,y=center.y+run.y;
@@ -216,7 +268,7 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
             dl->AddLine({mid-r,y},{mid+r,y},color,pen);
             dl->AddLine({mid,y-r},{mid,y+r},color,pen);
         }else if(run.nested)label(dl,{left+run.width*.5f,y},run.size,color,run.value);
-        else dl->AddText(run.font,run.size,{left,y-run.size*.5f},color,run.value.c_str());
+        else dl->AddText(run.font,run.size,{left+run.inkOffset,y-run.size*.5f},color,run.value.c_str());
         if(run.hat&&run.width>0){
             float top=y-run.size*.35f;
             dl->AddLine({left,top},{left+.5f*run.width,top-.12f*run.size},color);
@@ -225,6 +277,55 @@ inline float label(ImDrawList* dl,ImVec2 center,float size,ImU32 color,const std
         if(run.bar && run.width>0)dl->AddLine({left,y-run.size*.43f},{left+run.width,y-run.size*.43f},color);
     }
     return x;
+}
+
+// Break a formula only at top-level punctuation/delimiters or infix control
+// words, never inside a grouped exponent, a control word, or a TeX glyph.
+// A genuinely indivisible oversized atom is left to the caller's fit policy.
+inline std::vector<std::string> wrapLabel(const std::string& tex,float size,float width){
+    if(label(nullptr,{},size,0,tex)<=width)return {tex};
+    struct Break {size_t end;bool primary;};
+    std::vector<Break> breaks;
+    auto offer=[&](size_t end,bool primary){
+        while(end<tex.size()&&tex[end]==' ')++end;
+        if(end>=tex.size())return;
+        // Never leave a lone closing delimiter, punctuation or a script on
+        // the next row. Keep those with the operand they belong to.
+        if(std::string_view(")]},;^_").find(tex[end])!=std::string_view::npos||
+           tex.compare(end,7,"\\rangle")==0||tex.compare(end,6,"\\right")==0)return;
+        if(!breaks.empty()&&breaks.back().end==end)breaks.back().primary|=primary;
+        else breaks.push_back({end,primary});
+    };
+    int braces=0;
+    for(size_t i=0;i<tex.size();++i){
+        char c=tex[i];
+        if(c=='\\'){
+            auto begin=i+1;while(i+1<tex.size()&&std::isalpha((unsigned char)tex[i+1]))++i;
+            if(i+1==begin&&i+1<tex.size()){++i;continue;}
+            if(!braces){auto cmd=tex.substr(begin,i+1-begin);if(cmd=="times"||cmd=="ast"||cmd=="oplus"||cmd=="otimes"||cmd=="circ"||cmd=="to"||cmd=="mapsto"||cmd=="sqcup")offer(i+1,true);}
+        }else if(c=='{')++braces;
+        else if(c=='}')--braces;
+        else if(!braces&&(c==','||c=='='||c=='*'||c=='+'||c==';'))offer(i+1,true);
+        else if(!braces&&(c=='('||c==')'))offer(i+1,false);
+    }
+    breaks.push_back({tex.size(),true});
+    std::vector<std::string> lines;
+    auto trim=[](std::string value){auto a=value.find_first_not_of(' ');if(a==std::string::npos)return std::string{};return value.substr(a,value.find_last_not_of(' ')-a+1);};
+    for(size_t start=0;start<tex.size();){
+        size_t best=start,strong=start;
+        for(auto [end,primary]:breaks)if(end>start){
+            auto candidate=trim(tex.substr(start,end-start));
+            float w=label(nullptr,{},size,0,candidate);
+            if(w<=width){best=end;if(primary&&w>=width*.55f)strong=end;}
+            else {if(best==start)best=end;break;}
+        }
+        // Prefer a natural argument or operation boundary over splitting a
+        // parenthesized name, unless the natural break would waste the row.
+        if(best!=tex.size()&&strong>start)best=strong;
+        if(best==start)best=tex.size();
+        lines.push_back(trim(tex.substr(start,best-start)));start=best;
+    }
+    return lines;
 }
 
 inline void expression(const std::string& tex,float size=20) {

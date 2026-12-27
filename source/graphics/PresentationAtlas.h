@@ -53,7 +53,7 @@ inline AtlasSemantics::Scene build(const S& id,bool example){
     auto& p=s.w.objects.at(quotient);
     if(example)for(int x:p.presentedGenerators)s.w.arrows.at(q).columns.push_back({x});
     if(definition){
-        int n=abstractGroup("\\langle\\!\\langle R\\rangle\\!\\rangle",.23f,.65f);
+        int n=abstractGroup(GroupConstructions::normalClosureLabel("R","F(S)"),.23f,.65f);
         int inclusion=rule(n,free,"i",Morph::Group,Relation::Inclusion);
         auto& f=s.w.arrows.at(inclusion);
         f.representatives=example?std::vector<std::pair<S,S>>{{"r_1","a^3"},{"r_2","b^2"},{"r_3","baba"}}:

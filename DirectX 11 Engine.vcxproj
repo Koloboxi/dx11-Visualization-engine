@@ -284,6 +284,7 @@
     <ClInclude Include="source\graphics\gui\Panel.h" />
     <ClInclude Include="source\graphics\gui\MathSandbox.h" />
     <ClInclude Include="source\graphics\gui\RibbonDiagram.h" />
+    <ClInclude Include="source\graphics\gui\GroupRibbon.h" />
     <ClInclude Include="source\graphics\gui\MapPlot.h" />
     <ClInclude Include="source\graphics\gui\ElementProbes.h" />
     <ClInclude Include="source\graphics\gui\AnalysisLab.h" />
@@ -294,6 +295,7 @@
     <ClInclude Include="source\graphics\gui\MathNotation.h" />
     <ClInclude Include="source\graphics\gui\StudyAtlas.h" />
     <ClInclude Include="source\graphics\gui\StudyVisual.h" />
+    <ClInclude Include="source\graphics\gui\MathCanvasStyle.h" />
     <None Include="Data\Math\Atlas.lean" />
     <None Include="Data\Math\Scenes.tsv" />
     <None Include="Data\Math\Models.tsv" />

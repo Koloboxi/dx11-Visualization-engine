@@ -28,6 +28,15 @@ struct SandboxTest {
         auto n=numeric("N"),real=numeric("R");int ni=w.add(n),ri=w.add(real),ri2=w.add(real);
         auto mix=Categorical::construct(w,{ni,ri},Categorical::Product);
         auto symbolic=productSpec(w,mix.object);assert(symbolic&&!symbolic->finite&&!symbolic->coordinate);
+        auto mixedFinite=Categorical::construct(w,{a,ri},Categorical::Product);
+        auto mixedSpec=productSpec(w,mixedFinite.object);assert(mixedSpec&&!mixedSpec->finite&&!mixedSpec->coordinate);
+        auto freeKnownArrow=w.freeGroup(ni);
+        int freeKnown=w.arrows.at(freeKnownArrow).to;
+        Algebra::Group any=finite(1);any.kind=Kind::Abstract;any.tex="S";
+        auto freeUnknownArrow=w.freeGroup(w.add(any));
+        int freeUnknown=w.arrows.at(freeUnknownArrow).to;
+        auto freeMix=Categorical::construct(w,{freeUnknown,freeKnown},Categorical::Product);
+        auto freeSpec=productSpec(w,freeMix.object);assert(freeSpec&&!freeSpec->finite);
         auto cart=FiniteDiagram::buildLimit(w,{{ri,ri2},{}},Morph::Function);
         auto coord=productSpec(w,cart.object);assert(coord&&coord->coordinate&&!coord->finite);
 
@@ -37,12 +46,22 @@ struct SandboxTest {
         assert(loaded.doc.views[0].stackedProducts&&loaded.doc.views[0].scroll.at({r.object,-80}).goal==5);
         auto saved=MathSandbox::saveView(s.views[0]);saved.erase("stackedProducts");assert(MathSandbox::loadView(saved).stackedProducts);
 
+        // Large carriers replace only the remote arc with a single
+        // non-element ellipsis, while phase scrolling changes real labels.
+        auto big=productDrum(37,12,0,0,0,330,12);
+        assert(big.slots.size()<37&&big.slots.front().value<0);
+        assert(std::abs(big.slots.front().x)<1e-3&&big.slots.front().y<0);
+        std::set<int> largeValues;
+        for(auto& slot:big.slots)if(slot.value>=0)assert(largeValues.insert(slot.value).second);
+        assert(largeValues.contains(12));
+        auto turned=productDrum(37,13,0,0,0,330,12);assert(turned.slots.back().value==13);
+        assert(productDrum(4,0,0,0,0,330,12).radius<big.radius);
         auto& io=ImGui::GetIO();std::optional<ElementProbes::Value> pinned;
         MathDocument::View v{MathDocument::Ribbons};v.stackedProducts=true;v.scroll[{r.object,-80}]={5,5};
         Slice slice;slice.objects.insert(r.object);
         auto label=[&](int i){return i==r.object?std::string("A\\times B"):i==a?std::string("A"):std::string("B");};
         float width=338.f; // same width as the isolated one-node layout
-        ImVec2 hit;
+        ImVec2 hit,footerHit;
         auto frame=[&](bool inspect=false){
             ImGui::NewFrame();
             ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({900,700});
@@ -53,11 +72,42 @@ struct SandboxTest {
                 Strip product;product.x=54;product.y=8;
                 stackedRow(c,v,product,w,r.object,r.object,*p,width,18,340,label);
                 assert(product.productLayers.size()==2&&product.values.front()==Map{5});
-                for(int i=0;i<int(product.values.size());i++){
-                    int x=product.values[i][0];auto t=productTuple(w,*p,x);
-                    assert(product.productLayers[0].labels[i]==w.objects.at(a).label(t[0]));
-                    assert(product.productLayers[1].labels[i]==w.objects.at(b).label(t[1]));
+                assert(product.productLayers[0].slots.size()==4&&product.productLayers[1].slots.size()==6);
+                assert(product.productLayers[0].radius<product.productLayers[1].radius);
+                for(auto& row:product.productLayers){
+                    std::set<int> seen;bool front=false,back=false;
+                    for(auto& cell:row.slots){
+                        assert(seen.insert(cell.value).second);
+                        auto tuple=productTuple(w,*p,product.values[cell.tuple][0]);
+                        assert(tuple[row.factor]==cell.value);
+                        const auto& factor=w.objects.at(p->factors[row.factor]);
+                        assert(cell.label==factor.label(cell.value));
+                        float ellipse=std::pow((cell.x-product.productCenter)/row.radius,2)+std::pow((cell.y-row.y)/row.depth,2);
+                        assert(std::abs(ellipse-1)<1e-4);
+                        front|=cell.y>row.y+1;back|=cell.y<row.y-1;
+                    }
+                    assert(front&&back&&seen.size()==size_t(p->sizes[row.factor]));
                 }
+
+                // Mixed finite/infinite products keep the finite circle
+                // and a continuous horizontal real-number ribbon.
+                Strip mixed;mixed.x=54;mixed.y=8;
+                stackedRow(c,v,mixed,w,mix.object,mix.object,*symbolic,338,18,340,label);
+                assert(mixed.productLayers[0].horizontal&&!mixed.productLayers[0].continuous);
+                assert(mixed.productLayers[1].horizontal&&mixed.productLayers[1].continuous);
+                assert(mixed.productLayers[0].radius==0&&mixed.productLayers[1].radius==0);
+                assert(mixed.values.empty()); // no fabricated tuples
+                Strip partiallyFinite;partiallyFinite.x=54;partiallyFinite.y=8;
+                stackedRow(c,v,partiallyFinite,w,mixedFinite.object,mixedFinite.object,*mixedSpec,338,18,340,label);
+                assert(!partiallyFinite.productLayers[0].horizontal&&partiallyFinite.productLayers[0].radius>0);
+                assert(partiallyFinite.productLayers[0].slots.size()==4&&partiallyFinite.productLayers[1].horizontal);
+                Strip freeProduct;freeProduct.x=54;freeProduct.y=8;
+                v.scroll[{freeMix.object,-101}]={7,7};
+                stackedRow(c,v,freeProduct,w,freeMix.object,freeMix.object,*freeSpec,338,18,340,label);
+                assert(freeProduct.productLayers[0].horizontal&&freeProduct.productLayers[0].sampleCaption=="schematic words");
+                assert(freeProduct.productLayers[1].horizontal&&freeProduct.productLayers[1].sampleCaption=="generator samples");
+                assert(std::any_of(freeProduct.productLayers[1].slots.begin(),freeProduct.productLayers[1].slots.end(),[](auto& cell){return cell.label=="[6]";}));
+                assert(freeProduct.values.empty());
                 Strip target;target.cells=elements(w.objects.at(a));
                 auto flow=connect(w,r.arrows[0],product,target);assert(flow.paths.size()==product.values.size());
                 for(auto path:flow.paths)assert(path.to==product.values[path.from][0]%4);
@@ -66,7 +116,11 @@ struct SandboxTest {
                 int h=w.link(a,r.object,{5,6,7,8},false,Morph::Function);Strip origin;origin.cells=elements(w.objects.at(a));
                 flow=connect(w,h,origin,product);assert(flow.paths.size()==4);
                 for(auto path:flow.paths)assert(product.values[path.to]==Map{path.from+5});
-                auto pos=product.pos(2);hit=c.at(pos.x,product.productLayers[1].y);
+                // Select a real back-facing cell on the first drum;
+                // the second factor remains the current focus.
+                auto slot=product.productLayers[0].cell(3);assert(slot&&slot->depth<0);
+                assert(product.values[slot->tuple]==Map{7});
+                hit=c.at(slot->x,slot->y);footerHit=c.at(product.productCenter,product.y+product.half+12);
             }
             diagram(c,w,slice,r.object,0,label,[](int i){return std::to_string(i);},
                 [](int){return mint;},[](int){},v,[](int,const Map&,float,float,int,int){return false;},[](int){},
@@ -79,13 +133,13 @@ struct SandboxTest {
         io.AddMouseButtonEvent(0,true);frame();
         io.AddMouseButtonEvent(0,false);frame();
         io.AddKeyEvent(ImGuiMod_Alt,false);frame();
-        assert(pinned&&pinned->coordinates==Map{7}); // click on second layer pins whole tuple, not just component 1
+        assert(pinned&&pinned->coordinates==Map{7}); // click the rear first-layer cell pins the full tuple
         auto tr=ElementProbes::trace(w,{r.object,0,*pinned});
         assert(tr.find(a,{{3},{}})&&tr.find(b,{{1},{}})); // other actual paths are allowed in the extended graph
-        io.AddMouseWheelEvent(0,-2);frame();auto spin=v.scroll.at({r.object,-101});
+        io.AddMouseWheelEvent(0,-2);frame();auto spin=v.scroll.at({r.object,-100});
         assert(spin.goal==2&&spin.offset>0&&spin.offset<spin.goal);
-        assert(v.scroll.at({r.object,-100}).goal==0);
-        io.AddMousePosEvent(hit.x,350+8+29+12);frame();io.AddMouseWheelEvent(0,-2);frame();
+        assert(v.scroll.at({r.object,-101}).goal==0);
+        io.AddMousePosEvent(footerHit.x,footerHit.y);frame();io.AddMouseWheelEvent(0,-2);frame();
         auto shift=v.scroll.at({r.object,-80});assert(shift.goal==7&&shift.offset>5&&shift.offset<7);
         // Same renderer under actual whole/Hybrid product UI, save/load and
         // a symbolic product, preserving discrete and continuous semantics.
@@ -96,7 +150,7 @@ struct SandboxTest {
         s.views[0].whole=false;s.views[0].plotMode=MapPlot::Bands;full();
         s.selectNode(mix.object);full();s.selectNode(cart.object);full();
         s.views[0].stackedProducts=false;full();
-        std::cout<<"Stacked products: ordered and repeated factors; actual projected tuple links and pinned column click; scroll; symbolic/coordinate carriers; Whole/Hybrid/isolated and scene roundtrip passed\n";
+        std::cout<<"Stacked products: ordered and repeated factors; actual projected tuple links and rear-cell whole tuple pin; scroll; symbolic/coordinate carriers; Whole/Hybrid/isolated and scene roundtrip passed\n";
     }
 };
 int main(){

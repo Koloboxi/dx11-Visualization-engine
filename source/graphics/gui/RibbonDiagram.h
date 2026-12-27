@@ -4,6 +4,7 @@
 #include "../FiniteDiagram.h"
 #include "StudyVisual.h"
 #include "FreeCayley.h"
+#include "GroupRibbon.h"
 #include "MapPlot.h"
 #include "ElementProbes.h"
 #include "AnalysisLabVisual.h"
@@ -221,6 +222,62 @@ inline Map productTuple(const Workspace& w,const ProductSpec& spec,int value){
 inline std::pair<int,int> productWindow(int total,int extent,int start){
     int length=std::min(total,std::max(1,extent));return {std::clamp(start,0,std::max(0,total-length)),length};
 }
+// An individual cell on a factor's projected circular rail. The front
+// half is near the viewer (positive y); the back half is darker but remains
+// readable and selectable. The ellipsis is not an element or a link target.
+struct ProductSlot {
+    int value=-1,tuple=-1;
+    S label;
+    float x=0,y=0,depth=0,alpha=1,hw=0,hh=0;
+};
+struct DrumGeometry {
+    float radius=0,depth=0;
+    std::vector<ProductSlot> slots;
+};
+inline int wrapProduct(int i,int n){return (i%n+n)%n;}
+inline float drumRadius(int n,float width){
+    return std::min(std::max(8.f,width*.5f-24.f),20.f+11.f*std::min(n,12));
+}
+inline float drumDepth(float radius,float hh){
+    return std::clamp(radius*.28f,hh+3.f,hh+20.f);
+}
+inline DrumGeometry productDrum(int n,int center,float phase,float x,float y,float width,float hh){
+    DrumGeometry out;
+    if(n<=0)return out;
+    constexpr int maxSlots=10;
+    constexpr float tau=6.28318530718f;
+    // At most ten actual elements plus the far-side omission. For small
+    // carriers the entire circumference is populated, including the back.
+    const bool truncated=n>maxSlots;
+    int divisions=truncated?maxSlots+2:n;
+    out.radius=drumRadius(n,width);
+    out.depth=drumDepth(out.radius,hh);
+    auto add=[&](int value,float angle){
+        float depth=std::cos(angle),opacity=.62f+.38f*(depth+1)*.5f;
+        float halfWidth=std::clamp(out.radius*std::sin(tau/(2*std::max(2,divisions)))*.76f,8.f,22.f);
+        ProductSlot slot;slot.value=value;slot.x=x+out.radius*std::sin(angle);
+        slot.y=y+out.depth*depth;slot.depth=depth;slot.alpha=opacity;
+        slot.hw=halfWidth*(.46f+.54f*std::abs(depth))*(.88f+.12f*(depth+1)*.5f);
+        // At the sideways parts of the ellipse the projected vertical
+        // spacing is smallest; thinner cells avoid hiding neighbors.
+        slot.hh=hh*(.50f+.50f*std::abs(depth))*(.86f+.14f*(depth+1)*.5f);
+        out.slots.push_back(slot);
+    };
+    if(n==1){
+        // A singleton still has a well-defined front; no fake rear value.
+        add(0,0);
+    }else if(!truncated){
+        for(int j=0;j<n;++j)add(wrapProduct(center+j,n),tau*(j-phase)/n);
+    }else{
+        // The intermediate long arc is not enumerated. The far center has
+        // exactly one noninteractive omission mark rather than a fake value.
+        for(int j=-4;j<=4;++j)add(wrapProduct(center+j,n),tau*(j-phase)/divisions);
+        add(-1,tau*.5f);
+    }
+    // Draw and hit-test in physical depth order, even while rotating.
+    std::stable_sort(out.slots.begin(),out.slots.end(),[](auto& a,auto& b){return a.depth<b.depth;});
+    return out;
+}
 struct Strip {
     std::vector<S> cells;
     std::vector<double> samples;
@@ -238,10 +295,42 @@ struct Strip {
     float axisLeft=0,axisRight=1;
     std::vector<std::pair<double,double>> axisHighlights;
     std::optional<ProductSpec> product;
-    struct ProductLayer{int factor;S title;std::vector<S> labels;float y;bool continuous=false;double center=0;float phase=0;std::vector<S> back;};
+    std::optional<GroupRibbon::Preview> groupPresentation;
+    std::vector<float> presentationWidths;
+    bool symbolicPresentation()const{return groupPresentation&&!groupPresentation->finiteCarrier;}
+    struct ProductLayer{
+        int factor;S title;float y;bool continuous=false,horizontal=false;
+        double center=0;float radius=0,depth=0;
+        S sampleCaption;
+        std::vector<ProductSlot> slots;
+        const ProductSlot* cell(int value)const{
+            auto it=std::find_if(slots.begin(),slots.end(),[&](const auto& s){return s.value>=0&&s.value==value;});
+            return it==slots.end()?nullptr:&*it;
+        }
+    };
     std::vector<ProductLayer> productLayers;
-    float productHH=0,productWidth=0,productCenter=0;
+    // Each actual finite tuple has one model index even though its
+    // components live on several differently sized circular rails.
+    Map productIndex,productFocus;
+    std::vector<Map> productComponents;
+    std::vector<bool> productSamples;
+    float productHH=0,productWidth=0,productCenter=0,productRowStep=0;
     int productFirst=0,productTotal=0,productLayerFirst=0,chosenTuple=-1;
+    const ProductSlot* productCell(int tuple,int factor=-1)const{
+        if(tuple<0||tuple>=int(productComponents.size()))return nullptr;
+        const auto& components=productComponents[tuple];
+        const ProductSlot* result=nullptr;
+        for(auto& row:productLayers){
+            if(factor>=0&&row.factor!=factor)continue;
+            if(auto slot=row.cell(components[row.factor])){
+                if(factor>=0)return slot;
+                // General-map endpoints prefer a changed coordinate;
+                // canonical projections always use their own factor.
+                if(!result||components[row.factor]!=productFocus[row.factor])result=slot;
+            }
+        }
+        return result;
+    }
     bool productStack=false;
     bool functionGraph=false; int graphSource=0; std::vector<double> graphY;
     std::vector<std::vector<double>> graphInputs,graphOutputs;
@@ -299,6 +388,84 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
     auto link=[&](int x,int y,C color){
         if(x>=0&&y>=0&&x<int(a.cells.size())&&y<int(b.cells.size()))flow.paths.push_back({x,y,color});
     };
+    // A structured symbolic group uses representative words rather than
+    // element indices. Only canonical legs and evaluable representative
+    // images get paths; a guessed positional bijection would be false.
+    if(a.symbolicPresentation()||b.symbolicPresentation()){
+        const auto& src=w.objects.at(f.from);const auto& dst=w.objects.at(f.to);
+        auto point=[&](const Strip& row,const Group& group,int k)->std::optional<Map>{
+            if(k<0||k>=int(row.cells.size())||row.cells[k]=="\\cdots"||row.symbolicGraph)return {};
+            if(row.symbolicPresentation())return {};
+            if(k<int(row.values.size()))return row.values[k];
+            if(!group.abstract())return Map{k};
+            return {};
+        };
+        auto identity=[&](int k){
+            if(auto x=point(a,src,k)){
+                if(src.freeWord)return x->empty();
+                return !x->empty()&&std::all_of(x->begin(),x->end(),[](int v){return v==0;});
+            }
+            return a.cells[k]=="1"&&a.freeGraph||a.cells[k]=="e"||a.cells[k]=="0"||
+                a.symbolicPresentation()&&k==0&&
+                    (a.groupPresentation->kind==GroupRibbon::Kind::FreeProduct||a.groupPresentation->kind==GroupRibbon::Kind::GroupColimit||
+                     a.groupPresentation->kind==GroupRibbon::Kind::GroupLimit||a.groupPresentation->kind==GroupRibbon::Kind::Presentation||
+                     a.groupPresentation->kind==GroupRibbon::Kind::NormalClosure);
+        };
+        if(b.symbolicPresentation()){
+            const auto& preview=*b.groupPresentation;
+            if(preview.kind==GroupRibbon::Kind::FreeProduct||preview.kind==GroupRibbon::Kind::GroupColimit){
+                auto leg=std::find(preview.legs.begin(),preview.legs.end(),i);
+                if(leg!=preview.legs.end()){
+                    int factor=int(leg-preview.legs.begin());
+                    for(int k=0;k<int(a.cells.size());++k){
+                        if(identity(k)){link(k,0,gold);continue;}
+                        for(int j=1;j<int(preview.samples.size());++j){
+                            const auto& sample=preview.samples[j];
+                            if(sample.syllables.size()!=1)continue;
+                            const auto& term=sample.syllables.front();if(term.factor!=factor)continue;
+                            auto x=point(a,src,k);
+                            if(term.value&&x&&*term.value==*x)link(k,j,mint);
+                            // The symbolic free graph's generator names and
+                            // the syllable text come from the same basis.
+                            else if(src.symbolicFree&&term.label==a.cells[k])link(k,j,mint);
+                        }
+                    }
+                }
+            }else if(preview.kind==GroupRibbon::Kind::Presentation&&GroupRibbon::canonicalProject(w,i)){
+                for(int k=0;k<int(a.cells.size());++k)if(auto x=point(a,src,k)){
+                    bool relator=x->empty();
+                    for(const auto& r:dst.relators){
+                        auto word=GroupRibbon::reduced(r);
+                        Map inv;for(auto it=word.rbegin();it!=word.rend();++it)inv.push_back(-*it);
+                        relator|=*x==word||*x==inv;
+                    }
+                    if(relator){link(k,0,gold);continue;}
+                    for(int j=1;j<int(preview.samples.size());++j)
+                        if(preview.samples[j].word==x)link(k,j,mint);
+                }
+            }else if(f.from==f.to&&f.path.empty()){
+                for(int k=0;k<int(a.cells.size());++k)if(a.cells[k]!="\\cdots"&&a.cells[k]==b.cells[k])link(k,k,mint);
+            }
+        }else if(a.symbolicPresentation()){
+            const auto& preview=*a.groupPresentation;
+            if(preview.kind==GroupRibbon::Kind::NormalClosure&&f.type==Morph::Group&&f.relation==Relation::Inclusion&&
+               w.arrows.contains(preview.sourceProjection)&&w.arrows.at(preview.sourceProjection).from==f.to&&dst.freeWord){
+                for(int k=0;k<int(preview.samples.size());++k)if(auto word=preview.samples[k].word)
+                    for(int j=0;j<int(b.values.size());++j)if(b.values[j]==*word)link(k,j,word->empty()?gold:mint);
+            }else if(preview.kind==GroupRibbon::Kind::Presentation&&!dst.abstract()&&f.type==Morph::Group){
+                // The finite homomorphism specified on the presented
+                // generators is valid only when all defining relations vanish.
+                bool valid=f.columns.size()==size_t(src.presentationRank)&&
+                    std::all_of(f.columns.begin(),f.columns.end(),[&](const Map& x){return x.size()==1&&x[0]>=0&&x[0]<dst.size();});
+                if(valid)for(auto& r:src.relators)if(w.evaluate(i,r)!=std::optional<Map>{Map{0}}){valid=false;break;}
+                if(valid)for(int k=0;k<int(preview.samples.size());++k)if(auto word=preview.samples[k].word)
+                    if(auto x=w.evaluate(i,*word);x&&x->size()==1)
+                        for(int j=0;j<int(b.cells.size());++j)
+                            if(point(b,dst,j)==x)link(k,j,x->front()==0?gold:mint);
+            }
+        }
+        return flow;
+    }
     if(f.generatorInclusion&&w.objects.at(f.to).symbolicFree){
         for(int k=0;k<int(a.cells.size());++k){
             auto j=std::find(b.cells.begin(),b.cells.end(),"["+a.cells[k]+"]");
@@ -356,7 +523,9 @@ inline Flow connect(const Workspace& w,int i,const Strip& a,const Strip& b){
             int source=a.basisIndexed&&k<int(a.values.size())&&!a.values[k].empty()?a.values[k][0]:k;
             if(source<0||source>=int(f.image.size()))continue;
             int y=f.image[source];C color=y==0&&f.type!=Morph::Function?gold:mint;
-            if(b.basisIndexed){for(int j=0;j<int(b.values.size());j++)if(b.values[j]==Map{y})link(k,j,color);}
+            if(b.productStack&&b.product&&b.product->finite){
+                if(y>=0&&y<int(b.productIndex.size()))link(k,b.productIndex[y],color);
+            }else if(b.basisIndexed){for(int j=0;j<int(b.values.size());j++)if(b.values[j]==Map{y})link(k,j,color);}
             else link(k,y,color);
         }
     }else if(w.objects.at(f.from).form==Form::Zero&&f.type!=Morph::Function){
@@ -605,18 +774,26 @@ inline void moduleRows(auto& c,auto& v,Strip& a,int id,const Group& g,float widt
         }
     }
 }
-// Tuple columns are only a view of actual elements. A repeated factor
-// value is not a repeated tuple; every column has a unique model index.
+// Separate finite factor drums. The front cells form the current tuple;
+// a clicked component replaces just that coordinate. All represented
+// tuples are indexed by their actual mixed-radix carrier elements.
 inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int key,
                        const ProductSpec& spec,float width,float hh,float height,auto name){
     a.product=spec;a.productStack=true;a.basisIndexed=spec.finite;a.numeric=NumberDomain::None;
     a.cells.clear();a.values.clear();a.positions.clear();a.samples.clear();a.coordinates.clear();
     auto& io=ImGui::GetIO();
-    a.productWidth=std::max(42.f,width-68.f);
-    a.productCenter=a.x+std::min(28.f,width*.12f);
-    a.productHH=std::max(5.f,std::min(hh,13.f));float rowStep=2*a.productHH+6;
-    int shown=std::clamp(int((height-4)/rowStep),1,std::min(8,spec.count()));
-    a.half=(shown-1)*rowStep*.5f+a.productHH;
+    a.productWidth=std::clamp(width-68.f,42.f,420.f);
+    a.productCenter=a.x+std::min(22.f,width*.09f);
+    a.productHH=std::max(5.f,std::min(hh,12.f));
+    float maxDepth=0;
+    for(int j=0;j<spec.count();++j)if(spec.cyclic||!w.objects.at(spec.factors[j]).abstract()||w.objects.at(spec.factors[j]).form==Form::Zero)
+        maxDepth=std::max(maxDepth,drumDepth(drumRadius(spec.sizes[j],a.productWidth),a.productHH));
+    // Two rows occupy distinct projected circles rather than intersecting
+    // as flat strips. Scroll vertically for additional factors.
+    float rowStep=2*(a.productHH+maxDepth)+(maxDepth>0?8.f:20.f);
+    a.productRowStep=rowStep;
+    int shown=std::clamp(int((height+7)/rowStep),1,std::min(8,spec.count()));
+    a.half=(shown-1)*rowStep*.5f+a.productHH+maxDepth;
     bool over=c.hit(a.x,a.y+6,width*.5f,a.half+19);v.rowHover|=over;
     auto ease=[&](auto& step){
         step.offset+=(step.goal-step.offset)*(1-std::exp(-18.f*io.DeltaTime));
@@ -627,89 +804,166 @@ inline void stackedRow(auto& c,auto& v,Strip& a,const Workspace& w,int id,int ke
     auto [first,length]=productWindow(spec.count(),shown,int(std::round(rows.goal)));
     rows.offset=rows.goal=float(first);a.productLayerFirst=first;
     const auto& g=w.objects.at(key);
-    int total=spec.finite?g.size():0;
+    const int total=spec.finite?g.size():0;
     a.productTotal=total;
-    int count=std::max(1,std::min(16,int(a.productWidth/38.f)));
-    std::vector<Map> tuples;
+    int hot=-1;
+    for(int j=first;j<first+length;j++){
+        float y=a.y+(j-first-(length-1)*.5f)*rowStep;
+        if(c.hit(a.productCenter,y,a.productWidth*.5f,rowStep*.5f-3))hot=j;
+    }
+    Map turn(spec.count());
     std::vector<float> drift(spec.count());
     if(spec.finite&&total){
-        int hot=-1;
-        for(int j=first;j<first+length;j++){
-            float y=a.y+(j-first-(length-1)*.5f)*rowStep;
-            if(c.hit(a.productCenter,y,a.productWidth*.5f,a.productHH+2))hot=j;
+        auto& offset=v.scroll[{id,-80}];
+        auto& selected=v.scroll[{id,-82}];
+        if(over&&hot<0&&!io.KeyCtrl&&io.MouseWheel){
+            offset.goal=std::clamp(offset.goal-io.MouseWheel,-99999.f,99999.f);
+            selected.offset=selected.goal=0;
         }
-        // A drum rotates one factor in every tuple, a permutation of the
-        // product. The footer scrolls through the entire mixed-radix list.
-        Map turn(spec.count());
+        ease(offset);
+        a.productFocus=productTuple(w,spec,wrapProduct(int(std::round(offset.offset)),total));
         for(int j=0;j<spec.count();j++){
             auto& wheel=v.scroll[{id,-100-j}];
-            if(hot==j&&!io.KeyCtrl&&io.MouseWheel)wheel.goal=std::clamp(wheel.goal-io.MouseWheel,-99999.f,99999.f);
+            if(hot==j&&!io.KeyCtrl&&io.MouseWheel){
+                wheel.goal=std::clamp(wheel.goal-io.MouseWheel,-99999.f,99999.f);
+                selected.offset=selected.goal=0;
+            }
             ease(wheel);turn[j]=int(std::round(wheel.offset));drift[j]=wheel.offset-turn[j];
+            a.productFocus[j]=wrapProduct(a.productFocus[j]+turn[j],spec.sizes[j]);
         }
-        auto& offset=v.scroll[{id,-80}];
-        if(over&&hot<0&&!io.KeyCtrl&&io.MouseWheel)offset.goal=std::clamp(offset.goal-io.MouseWheel,-99999.f,99999.f);
-        ease(offset);
-        auto& selected=v.scroll[{id,-82}];a.chosenTuple=int(selected.goal)-1;
-        count=std::min(total,std::max(3,std::min(11,count)));
-        int firstCol=int(std::floor(offset.offset));float phase=offset.offset-firstCol;
-        a.pitch=std::min(52.f,a.productWidth/count);
-        for(int col=0;col<count+(count<total&&phase>.001f);col++){
-            int element=((firstCol+col)%total+total)%total;
-            Map tuple=productTuple(w,spec,element);
-            for(int j=0;j<spec.count();++j)tuple[j]=((tuple[j]+turn[j])%spec.sizes[j]+spec.sizes[j])%spec.sizes[j];
-            element=Categorical::encodeTuple(tuple,spec.sizes);
-            tuples.push_back(tuple);a.cells.push_back(g.label(element));a.values.push_back({element});
-            float t=col-(count-1)*.5f-phase;
-            if(count==total&&t<-count*.5f)t+=count;
-            float angle=std::clamp(t*2/count,-1.f,1.f);
-            float depth=angle*angle;
-            float opacity=1-.76f*depth;
-            if(count<total)opacity*=std::clamp((count+1)*.5f-std::abs(t),0.f,1.f);
-            a.positions.push_back({a.productCenter+a.pitch*t*(1-.12f*depth),a.y-depth*10,opacity});
-        }
-        a.productFirst=a.values.front()[0];
+        a.productFirst=Categorical::encodeTuple(a.productFocus,spec.sizes);
+        a.chosenTuple=int(selected.goal)-1;
+        if(a.chosenTuple>=total)a.chosenTuple=-1;
     }
+    a.pitch=std::min(52.f,std::max(12.f,a.productWidth/7.6f));
     for(int j=first;j<first+length;j++){
         float y=a.y+(j-first-(length-1)*.5f)*rowStep;
         S title=spec.cyclic?"C_{"+std::to_string(spec.sizes[j])+"}":name(spec.factors[j]);
-        Strip::ProductLayer layer{j,std::move(title),{},y,false};
-        if(spec.finite){
-            layer.phase=drift[j];
-            auto label=[&](int k){return spec.cyclic?std::to_string(k):w.objects.at(spec.factors[j]).label(k);};
-            for(auto& tuple:tuples){
-                int value=tuple[j],size=spec.sizes[j];
-                layer.labels.push_back(label(value));
-                layer.back.push_back(label((value+(layer.phase<0?-1:1)+size)%size));
+        Strip::ProductLayer layer{j,std::move(title),y};
+        const Group* factor=spec.cyclic?nullptr:&w.objects.at(spec.factors[j]);
+        if(!factor||!factor->abstract()||factor->form==Form::Zero){
+            int n=spec.sizes[j],center=0;float phase=0;
+            if(spec.finite&&total){center=a.productFocus[j];phase=drift[j];}
+            else if(n){
+                auto& shift=v.scroll[{id,-100-j}];
+                if(hot==j&&!io.KeyCtrl&&io.MouseWheel)shift.goal=std::clamp(shift.goal-io.MouseWheel,-99999.f,99999.f);
+                ease(shift);int step=int(std::round(shift.offset));center=wrapProduct(step,n);phase=shift.offset-step;
             }
+            auto drum=productDrum(n,center,phase,a.productCenter,y,a.productWidth,a.productHH);
+            layer.radius=drum.radius;layer.depth=drum.depth;layer.slots=std::move(drum.slots);
+            for(auto& s:layer.slots)s.label=s.value<0?"\\cdots":factor?(factor->form==Form::Zero?"0":factor->label(s.value)):std::to_string(s.value);
         }else{
-            const auto& factor=w.objects.at(spec.factors[j]);
-            layer.continuous=realCarrier(factor,factor.numbers(layer.title),layer.title)&&factor.form!=Form::Interval;
-            // Each schematic row shows its own carrier, never claims a
-            // synchronized tuple or computed projection. Bound the sample.
-            auto domain=factor.numbers(layer.title);
-            bool rowHover=over&&c.hit(a.productCenter,y,a.productWidth*.5f,a.productHH+2);
+            // Infinite and non-enumerable factors use horizontal ribbons,
+            // not a fabricated finite circle. Real factors remain continuous.
+            layer.horizontal=true;
+            auto domain=factor->numbers(layer.title);
+            layer.continuous=realCarrier(*factor,domain,layer.title);
             auto& shift=v.scroll[{id,-100-j}];
-            if(rowHover&&!io.KeyCtrl&&io.MouseWheel)shift.goal=std::clamp(shift.goal-io.MouseWheel,-100000.f,100000.f);
-            if(layer.continuous){
-                ease(shift);layer.center=shift.offset;
-            }else if(!factor.abstract()){
-                auto window=productWindow(factor.size(),std::min(10,count),int(std::round(shift.goal)));
-                shift.goal=float(window.first);ease(shift);window.first=int(std::round(shift.offset));layer.phase=shift.offset-window.first;
-                for(int k=0;k<window.second;k++)layer.labels.push_back(factor.label(window.first+k));
-            }else if(domain==NumberDomain::Natural||domain==NumberDomain::Integer||domain==NumberDomain::Rational||domain==NumberDomain::Complex){
-                if(domain==NumberDomain::Natural)shift.goal=std::max(0.f,shift.goal);
-                ease(shift);int start=int(std::round(shift.offset));layer.phase=shift.offset-start;
-                for(int k=0;k<std::min(7,count);k++){
-                    double value=start+k;S label=decimal(domain==NumberDomain::Rational?value*.5:value);
-                    if(domain==NumberDomain::Complex)label+="+0i";
-                    layer.labels.push_back(std::move(label));
+            if(hot==j&&!io.KeyCtrl&&io.MouseWheel)shift.goal=std::clamp(shift.goal-io.MouseWheel,-100000.f,100000.f);
+            int factorId=spec.factors[j];
+            auto generatorRail=factor->symbolicFree?FreeCayley::railSpec(w,factorId):std::nullopt;
+            if(domain==NumberDomain::Natural||generatorRail){
+                float hi=generatorRail&&generatorRail->total>=0?float(generatorRail->total):100000.f;
+                shift.goal=std::clamp(shift.goal,0.f,hi);shift.offset=std::clamp(shift.offset,0.f,hi);
+            }
+            ease(shift);layer.center=shift.offset;
+            if(layer.continuous&&factor->form==Form::Interval){
+                layer.center=(factor->lo+factor->hi)*.5;
+            }else if(!layer.continuous){
+                auto add=[&](S label,float dx,float alpha){
+                    ProductSlot slot;slot.label=std::move(label);slot.x=a.productCenter+dx*a.pitch;slot.y=y;
+                    slot.hw=a.pitch*.45f;slot.hh=a.productHH;slot.alpha=alpha;layer.slots.push_back(std::move(slot));
+                };
+                if(domain!=NumberDomain::None||factor->lattice()){
+                    int start=int(std::floor(shift.offset));
+                    for(int i=start-4;i<=start+4;++i){
+                        if(domain==NumberDomain::Natural&&i<0)continue;
+                        float dx=i-shift.offset,alpha=std::clamp((3.8f-std::abs(dx))*.85f,0.f,1.f);
+                        if(alpha<.01f)continue;
+                        S label=domain==NumberDomain::Rational&&i%2?std::to_string(i)+"/2":
+                            decimal(domain==NumberDomain::Rational?i*.5:i*(factor->lattice()?factor->integerStep:1));
+                        if(domain==NumberDomain::Complex)label+="+0i";
+                        if(factor->lattice()&&(factor->rank>1||factor->rank<0))
+                            label=i?label+"e_1":"0";
+                        add(std::move(label),dx,alpha);
+                    }
+                }else if(factor->symbolicFree){
+                    // A free group on a known countable/finite basis
+                    // has actual generating symbols. Scroll the same
+                    // enumeration as its ordinary basis ribbon. For a
+                    // generic abstract basis, show formal word patterns
+                    // only: there is no fabricated enumeration of S.
+                    int start=int(std::floor(shift.offset));
+                    auto basis=w.objects.find(factor->freeBasis);
+                    auto basisDomain=basis==w.objects.end()?NumberDomain::None:basis->second.numbers();
+                    bool numericSample=basisDomain==NumberDomain::Real||basisDomain==NumberDomain::Complex;
+                    layer.sampleCaption=generatorRail||numericSample?"generator samples":"schematic words";
+                    for(int i=start-4;i<=start+4;++i){
+                        float dx=i-shift.offset,alpha=std::clamp((3.8f-std::abs(dx))*.85f,0.f,1.f);
+                        if(alpha<.01f)continue;
+                        S label;
+                        if(generatorRail){
+                            if(i<0||(generatorRail->total>=0&&i>generatorRail->total))continue;
+                            label=i==0?"1":FreeCayley::railName(w,*generatorRail,i-1,true);
+                        }else if(numericSample){
+                            label="["+std::to_string(i)+(basisDomain==NumberDomain::Complex?"+0i":"")+"]";
+                        }else{
+                            label=i==0?"1":i==1?"[s]":"[s]^{"+std::to_string(i)+"}";
+                        }
+                        add(std::move(label),dx,alpha);
+                    }
+                }else if(factor->freeWord&&factor->rank>0){
+                    layer.sampleCaption="generator powers (sample)";
+                    // A horizontal moving window of real reduced words
+                    // (powers of the first generator), not periodic cells.
+                    int start=int(std::floor(shift.offset));
+                    for(int i=start-4;i<=start+4;++i){
+                        float dx=i-shift.offset,alpha=std::clamp((3.8f-std::abs(dx))*.85f,0.f,1.f);
+                        if(alpha<.01f)continue;
+                        S label=!i?"e":i==1?"a":"a^{"+std::to_string(i)+"}";
+                        add(std::move(label),dx,alpha);
+                    }
+                }else{
+                    auto labels=elements(*factor);if(labels.size()>7){labels.resize(6);labels.push_back("\\cdots");}
+                    for(int i=0;i<int(labels.size());++i){
+                        float dx=i-(labels.size()-1)*.5f;
+                        add(labels[i],dx,std::clamp((4.f-std::abs(dx))*.64f,0.f,1.f));
+                    }
                 }
-            }else{
-                auto values=elements(factor);if(values.size()>10){values.resize(9);values.push_back("\\cdots");}layer.labels=std::move(values);
             }
         }
         a.productLayers.push_back(std::move(layer));
     }
+    if(!spec.finite||!total)return;
+    // Enumerate only tuples whose displayed components occur on these
+    // visible drums. Offscreen factor coordinates stay at the focus.
+    // The existing 4096-element model bound caps this traversal.
+    a.productIndex.assign(total,-1);
+    auto represent=[&](int element){
+        if(element<0||element>=total||a.productIndex[element]>=0)return;
+        auto tuple=productTuple(w,spec,element);
+        // Keep the focus first for keyboard/wheel state and stable labels.
+        for(int j=0;j<spec.count();++j){
+            auto row=std::find_if(a.productLayers.begin(),a.productLayers.end(),[&](auto& r){return r.factor==j;});
+            if(row==a.productLayers.end()){if(tuple[j]!=a.productFocus[j])return;}
+            else if(!row->cell(tuple[j]))return;
+        }
+        int index=int(a.cells.size());
+        a.productIndex[element]=index;
+        a.cells.push_back(g.label(element));a.values.push_back({element});a.productComponents.push_back(std::move(tuple));
+        const auto* cell=a.productCell(index);
+        a.positions.push_back(cell?Strip::Position{cell->x,cell->y,cell->alpha}:Strip::Position{a.productCenter,a.y,1});
+        a.productSamples.push_back(false);
+    };
+    represent(a.productFirst);
+    a.productSamples.front()=true;
+    // Each front-relative component selection has an exact model tuple.
+    for(auto& row:a.productLayers)for(auto& cell:row.slots)if(cell.value>=0){
+        auto tuple=a.productFocus;tuple[row.factor]=cell.value;
+        int element=Categorical::encodeTuple(tuple,spec.sizes);
+        represent(element);cell.tuple=a.productIndex[element];a.productSamples[cell.tuple]=true;
+    }
+    for(int i=0;i<total;++i)represent(i);
 }
 inline int wordAnchor(Strip& a,const FreeCayley::Anchor& anchor){
     for(int k=0;k<int(a.values.size());k++)if(a.values[k]==anchor.word){
@@ -822,6 +1076,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         auto& g=w.objects.at(id);
         strips[id].cells=elements(g);
         strips[id].numeric=g.numbers(name(id));
+        strips[id].groupPresentation=GroupRibbon::preview(w,id);
         if(derived&&derived->contains(id)){
             auto [key,kernel]=derived->at(id);
             if(kernel&&w.arrows.contains(key)){
@@ -834,6 +1089,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                         if(cells.size()>=6)break;
                     }
                     if(cells.size()>1)cells.push_back("\\cdots");
+                    if(g.abstract()&&GroupRibbon::canonicalProject(w,key))
+                        strips[id].groupPresentation=GroupRibbon::normalClosure(w,key);
                 }
             }
         }
@@ -931,7 +1188,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             return g.abstract()&&!g.rank&&(g.form==Form::Set||g.form==Form::Group||
                 g.form==Form::Ring||g.form==Form::Module||g.form==Form::Zero);
         };
-        if(strips[id].numeric!=NumberDomain::None||strips[f.to].numeric!=NumberDomain::None||!simple(a)||!simple(b)||prepared.contains(f.to)||a.form==Form::Zero||b.form==Form::Zero)continue;
+        if(strips[id].symbolicPresentation()||strips[f.to].symbolicPresentation()||
+           strips[id].numeric!=NumberDomain::None||strips[f.to].numeric!=NumberDomain::None||!simple(a)||!simple(b)||prepared.contains(f.to)||a.form==Form::Zero||b.form==Form::Zero)continue;
         auto& src=strips.at(id).cells;auto& dst=strips.at(f.to).cells;
         usedSources.insert(id);
         if(generated.insert(f.to).second&&!usedSources.contains(f.to)){
@@ -958,6 +1216,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         auto& row=strips[id].cells;
         if(w.objects.at(id).form==Form::Cyclic&&!row.empty())row.insert(row.end()-1,"\\cdots");
         else row.push_back("\\cdots");
+    }
+    for(auto& [id,row]:strips)if(row.symbolicPresentation()){
+        row.cells.clear();row.samples.clear();
+        for(auto& sample:row.groupPresentation->samples)row.cells.push_back(sample.label);
     }
     // A selected endomorphism needs distinct source and target bands.
     bool loop=!whole&&s.arrows.size()==1&&s.objects.size()==1;
@@ -997,10 +1259,36 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             }
             if(whole){
                 space=g.freeWord||g.symbolicFree?std::max(310.f,156.f*((g.rank+2)/3)):
+                    a.groupPresentation?std::max(410.f,60.f*std::min<size_t>(8,a.cells.size())):
                     productSpec(w,key(id))?434.f:std::max(314.f,36.f*std::min(16,g.size())+14);
             }
             float width=std::max(48.f,space-(whole?14:24));
             a.pitch=std::min(single?72.f:whole&&a.cells.size()>=6?39.f:48.f,width/std::max<size_t>(1,a.cells.size()));
+            if(a.groupPresentation){
+                // Reserve enough room for both factor-tagged words and their
+                // semantic caption. Large exact carriers retain their real indices.
+                if(a.symbolicPresentation()){
+                    const auto& preview=*a.groupPresentation;
+                    std::vector<float> weights;float total=0;
+                    for(const auto& sample:preview.samples){
+                        // Longer reduced words have more physical room per
+                        // syllable instead of squeezing all syllables into
+                        // an identical element box.
+                        float weight=sample.label=="\\cdots"?.65f:
+                            sample.syllables.empty()?std::max(.9f,std::min(2.4f,MathNotation::label(nullptr,{},16,white,sample.label)/42.f)):
+                            std::max(1.05f,float(sample.syllables.size()));
+                        weights.push_back(weight);total+=weight;
+                    }
+                    a.pitch=std::min(single?65.f:46.f,width/std::max(1.f,total));
+                    a.presentationWidths.clear();a.positions.clear();
+                    float x=a.x-total*a.pitch*.5f;
+                    for(float weight:weights){
+                        float w=weight*a.pitch;a.presentationWidths.push_back(w);
+                        a.positions.push_back({x+w*.5f,a.y,1});x+=w;
+                    }
+                }
+                a.graphWidth=width;a.half=hh+20.f;
+            }
             if(g.form==Form::Category){a.cells.clear();a.half=17;continue;}
             if(g.graphOf&&w.arrows.contains(g.graphOf)&&MapPlot::kind(w,g.graphOf)!=MapPlot::Kind::None){
                 auto& f=w.arrows.at(g.graphOf);
@@ -1048,20 +1336,30 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     // evaluation and pin semantics. Skip the following
                     // alternative layout branches but reuse cell interaction.
                 }else{
-                    float height=whole?275.f:
-                        std::min(275.f,std::max(38.f,dy*.75f));
+                    float height=whole?340.f:
+                        std::min(360.f,std::max(96.f,dy*.93f));
                     if(!whole&&s.objects.size()==1)height=std::min(340.f,c.height-48);
                     stackedRow(c,view,a,w,id,key(id),*p,width,hh,height,name);
-                    for(int i=0;i<int(a.cells.size());++i){
-                        auto q=a.pos(i);
-                        for(auto& row:a.productLayers)if(q.alpha>.21f&&c.hit(q.x,row.y+q.y-a.y,a.pitch*(.31f+.14f*q.alpha),a.productHH)){
-                            hover=id;index=i;
-                            bool taken=interact(key(id),a.values[i],q.x,row.y,loop?(id?1:2):0,-1);
-                            if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
-                                auto& focus=view.scroll[{id,-82}];a.chosenTuple=a.values[i][0];
-                                focus.offset=focus.goal=float(a.chosenTuple+1);
-                            }
+                    // Reverse drawing order so the frontmost physical
+                    // cell wins any overlap with a cell on the back rail.
+                    for(auto& row:a.productLayers){
+                        auto hit=std::find_if(row.slots.rbegin(),row.slots.rend(),[&](const auto& cell){
+                            return cell.alpha>.21f&&c.hit(cell.x,cell.y,cell.hw,cell.hh);
+                        });
+                        if(hit==row.slots.rend()||hit->tuple<0)continue;
+                        hover=id;index=hit->tuple;
+                        bool taken=interact(key(id),a.values[index],hit->x,hit->y,loop?(id?1:2):0,-1);
+                        if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
+                            auto& focus=view.scroll[{id,-82}];a.chosenTuple=a.values[index][0];
+                            focus.offset=focus.goal=float(a.chosenTuple+1);
+                            // Select the clicked component, then make it
+                            // the new front so later row choices compose.
+                            int n=p->sizes[row.factor],delta=wrapProduct(hit->value-a.productFocus[row.factor],n);
+                            if(delta>n/2)delta-=n;
+                            auto& shift=view.scroll[{id,-100-row.factor}];
+                            shift.goal=std::round(shift.offset)+delta;
                         }
+                        break;
                     }
                     if(a.cells.empty()&&c.hit(a.x,a.y,width*.5f,a.half)&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(key(id));
                     continue;
@@ -1108,7 +1406,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             }
             for(int i=0;i<int(a.cells.size());i++){
                 auto p=a.pos(i);
-                if(!c.hit(p.x,p.y,a.pitch*.5f,hh)||a.cells[i]=="\\cdots")continue;
+                float hitWidth=a.symbolicPresentation()&&i<int(a.presentationWidths.size())?a.presentationWidths[i]:a.pitch;
+                if(!c.hit(p.x,p.y,hitWidth*.5f,hh)||a.cells[i]=="\\cdots")continue;
                 hover=id;index=i;
                 bool taken=false;
                 if(!g.abstract()||!a.values.empty())
@@ -1259,6 +1558,23 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     }
     for(int k:s.arrows){
         auto& f=w.arrows.at(k);auto& a=strips.at(f.from);auto& b=strips.at(loop?0:f.to);
+        // Make canonical relators visible in the actual Cayley chart when
+        // they fall within the displayed depth. The quotient then shows
+        // the collapse to identity without requiring a mouse hover.
+        if(a.freeGraph&&!a.symbolicGraph&&b.groupPresentation&&
+           b.groupPresentation->kind==GroupRibbon::Kind::Presentation&&GroupRibbon::canonicalProject(w,k)){
+            for(const auto& sample:b.groupPresentation->samples)if(sample.word)addVisibleWord(a,w,f.from,*sample.word);
+            const auto& quotient=w.objects.at(f.to);
+            for(size_t j=0;j<std::min<size_t>(8,quotient.relators.size());++j)
+                addVisibleWord(a,w,f.from,GroupRibbon::reduced(quotient.relators[j]));
+        }
+        // A normal-closure representative is a genuine free-group word
+        // in its recorded ambient group. Add only visible anchors.
+        if(b.freeGraph&&!b.symbolicGraph&&a.symbolicPresentation()&&a.groupPresentation->kind==GroupRibbon::Kind::NormalClosure&&
+           f.relation==Relation::Inclusion&&f.type==Morph::Group&&w.arrows.contains(a.groupPresentation->sourceProjection)&&
+           w.arrows.at(a.groupPresentation->sourceProjection).from==f.to){
+            for(const auto& sample:a.groupPresentation->samples)if(sample.word)addVisibleWord(b,w,f.to,*sample.word);
+        }
         // Add only mathematically evaluated images that lie on visible charts.
         if(b.freeGraph&&!b.symbolicGraph&&!a.symbolicGraph){
             int count=std::min(96,int(a.cells.size()));
@@ -1322,7 +1638,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     if(view.plotMode!=MapPlot::Bands){
         std::vector<MapPlot::Box> blocked;
         for(auto& [id,a]:strips){
-            if(a.freeGraph||a.functionGraph){blocked.push_back({a.x,a.y,a.graphWidth+12,2*a.half+40});continue;}
+            if(a.freeGraph||a.functionGraph||a.groupPresentation){blocked.push_back({a.x,a.y-15,a.graphWidth+12,2*a.half+54});continue;}
             if(a.realAxis){blocked.push_back({a.x,a.y,a.axisRight-a.axisLeft+20,64});continue;}
             // The samples' bounds already include row displacement;
             // don't add the full stack half-height to every displaced cell.
@@ -1467,17 +1783,29 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             if((a.functionGraph||b.functionGraph)&&!strength&&pinned.empty()&&j%std::max(1,int((flow.paths.size()+9)/10)))continue;
             float width=std::min(a.pitch,b.pitch)*.27f/bundle.size();
             if((a.freeGraph&&!a.generatorPorts[path.from])||(b.freeGraph&&!b.generatorPorts[path.to]))width=std::min(2.5f,width);
+            const ProductSlot* sourceCell=a.productStack&&a.product&&a.product->finite?
+                a.productCell(path.from,a.product->projection(i)):nullptr;
+            const ProductSlot* targetCell=b.productStack&&b.product&&b.product->finite?b.productCell(path.to):nullptr;
+            // Keep every real tuple path for exact forward/inverse hover.
+            // Draw the front-relative sample for ordinary, unhighlighted
+            // beams; otherwise many paths would overpaint one factor cell.
+            bool projectedFactor=sourceCell&&a.product->projection(i)>=0;
+            if(!strength&&pinned.empty()&&
+               ((sourceCell&&(projectedFactor?sourceCell->tuple!=path.from:!a.productSamples[path.from]))||
+                (targetCell&&!b.productSamples[path.to])))continue;
             auto p=a.pos(path.from),q=b.pos(path.to);
-            auto trim=[&](const Strip& row,int cell,auto& pos,float side){
+            auto trim=[&](const Strip& row,int cell,auto& pos,float side,const ProductSlot* anchor){
                 if(row.productStack){
-                    pos.y+=side*(row.half-row.productHH*.22f*(1-pos.alpha)+1);
+                    if(anchor){pos={anchor->x,anchor->y+side*(anchor->hh+1),anchor->alpha};}
+                    else pos.y+=side*(row.half+1);
                 }else if(row.freeGraph){
                     pos.y+=side*(row.generatorPorts[cell]?(row.rollingBasis?hh:9.f)+1:4.f);
                 }else if(!row.functionGraph&&!row.realAxis&&!row.realCoordinates&&!row.sampleWitnesses.contains(cell)){
                     pos.x+=lane*width*2;pos.y+=side*(hh+1.f);
                 }
             };
-            trim(a,path.from,p,dir);trim(b,path.to,q,arch?dir:-dir);
+            trim(a,path.from,p,dir,sourceCell);trim(b,path.to,q,arch?dir:-dir,targetCell);
+            if(sourceCell||targetCell)width=std::min(width,strength?6.f:3.5f);
             if(sparseMap)width=std::min(width,strength?3.f:1.75f);
             if(a.functionGraph||b.functionGraph)width=std::min(width,.7f);
             if(a.realAxis||b.realAxis||a.realCoordinates||b.realCoordinates||a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,4.f);
@@ -1520,7 +1848,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         if(hom){
             auto& ids=groups.at({f.from,f.to});
             float width=std::min(c.width*.72f,std::max(116.f,48.f*(ids.size()+1)));
-            c.box(x,y,width/2,31,IM_COL32(23,34,51,255),fade(blue,130));
+            c.box(x,y,width/2,31,MathCanvasStyle::card,fade(blue,130));
             text(x,y-14,"\\mathrm{Hom}("+name(f.from)+","+name(f.to)+")",width-6,white,18);
             float pitch=(width-8)/(ids.size()+1);
             for(int j=0;j<int(ids.size());j++){
@@ -1534,7 +1862,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             text(x+pitch*ids.size()*.5f,y+13,"\\cdots",pitch,muted,17);
         }else{
             C col=i==selectedMap?gold:muted;
-            if(!single||x>0)c.box(x,y,24,11,IM_COL32(19,24,36,246),fade(col,62));
+            if(!single||x>0)c.box(x,y,24,11,MathCanvasStyle::shade(246),fade(col,62));
             text(x,y,edge(i),single?94.f:46.f,col,single?21.f:16.f);
             if(c.hit(x,y,24,11)&&ImGui::IsMouseClicked(0))pickMap(i);
         }
@@ -1556,58 +1884,116 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         if(a.productStack){
             auto& spec=*a.product;
             float labelWidth=std::min(std::max(65.f,a.productWidth),MathNotation::label(nullptr,{},17,head,name(real))+14);
-            c.box(a.x,a.y-a.half-40,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
-            text(a.x,a.y-a.half-40,name(real),labelWidth,head,17);
+            float titleY=a.y-a.half-24;
+            c.box(a.x,titleY,labelWidth/2,10,MathCanvasStyle::shade(247),fade(head,0));
+            text(a.x,titleY,name(real),labelWidth,head,17);
+            int selected=seed.first==id?seed.second:-1;
+            // A tuple is highlighted by its precise component in every
+            // factor, not a column of repeated copies of that factor.
+            std::vector<std::map<int,int>> intensities(spec.count());
+            std::vector<std::set<int>> images(spec.count());
+            if(spec.finite){
+                for(auto& [cell,strength]:lit.intensity)if(cell.first==id&&cell.second>=0&&cell.second<int(a.productComponents.size())){
+                    auto& tuple=a.productComponents[cell.second];
+                    for(int k=0;k<spec.count();++k)intensities[k][tuple[k]]=std::max(intensities[k][tuple[k]],strength);
+                }
+                for(auto cell:imageCells)if(cell.first==id&&cell.second>=0&&cell.second<int(a.productComponents.size())){
+                    auto& tuple=a.productComponents[cell.second];
+                    for(int k=0;k<spec.count();++k)images[k].insert(tuple[k]);
+                }
+            }
             for(auto& row:a.productLayers){
-                float usedWidth=spec.finite?std::max(40.f,a.pitch*float(a.cells.size())):
-                    row.continuous?a.productWidth:std::max(40.f,std::min(52.f,a.productWidth/std::max<size_t>(1,row.labels.size()))*float(row.labels.size()));
-                float labelX=a.productCenter-usedWidth*.5f-29;
+                // Keep factor labels next to the leftmost extent of
+                // their variable-sized, projected circular rail.
+                float labelX=a.productCenter-(row.radius?row.radius+44:a.productWidth*.5f+25);
+                if(row.horizontal&&!row.continuous&&!row.slots.empty()){
+                    float leftmost=row.slots.front().x-row.slots.front().hw;
+                    for(const auto& slot:row.slots)leftmost=std::min(leftmost,slot.x-slot.hw);
+                    labelX=leftmost-28;
+                }
                 text(labelX,row.y,row.title,54,head,13);
                 C base=spec.cyclic?tint(real):tint(spec.factors[row.factor]);
+                if(!row.sampleCaption.empty())c.text(a.productCenter,row.y+a.productHH+8,row.sampleCaption,muted,9);
                 if(row.continuous){
                     float l=a.productCenter-a.productWidth*.5f,r=a.productCenter+a.productWidth*.5f;
-                    drawRealRibbon(c.dl,c.at(l,row.y),c.at(r,row.y),base,6*c.z);
+                    auto& factor=w.objects.at(spec.factors[row.factor]);
+                    if(factor.form==Form::Interval){
+                        // The bounded interval is a horizontal segment,
+                        // with its real endpoints (never an endless rail).
+                        c.dl->AddLine(c.at(l,row.y),c.at(r,row.y),base,3*c.z);
+                        if(factor.tex.starts_with("("))c.dl->AddCircle(c.at(l,row.y),4*c.z,base);
+                        else c.dl->AddCircleFilled(c.at(l,row.y),4*c.z,base);
+                        if(factor.tex.ends_with(")"))c.dl->AddCircle(c.at(r,row.y),4*c.z,base);
+                        else c.dl->AddCircleFilled(c.at(r,row.y),4*c.z,base);
+                        text(l,row.y+10,decimal(factor.lo),44,muted,11);
+                        text(r,row.y+10,decimal(factor.hi),44,muted,11);
+                    }else drawRealRibbon(c.dl,c.at(l,row.y),c.at(r,row.y),base,6*c.z);
                     for(int i=-2;i<=2;++i){
                         float x=a.productCenter+i*a.productWidth/6;
+                        double value=factor.form==Form::Interval?factor.lo+(factor.hi-factor.lo)*(i+3)/6.:row.center+i;
                         c.dl->AddLine(c.at(x,row.y-4),c.at(x,row.y+4),base,1*c.z);
-                        text(x,row.y+10,decimal(row.center+i),40,muted,11);
+                        text(x,row.y+10,decimal(value),40,muted,11);
                     }
                     continue;
                 }
-                float pitch=spec.finite?a.pitch:std::min(52.f,a.productWidth/std::max<size_t>(1,row.labels.size()));
-                for(int i=0;i<int(row.labels.size());++i){
-                    float x=spec.finite?a.pos(i).x:a.productCenter+pitch*(i-(int(row.labels.size())-1)*.5f-row.phase);
-                    float y=row.y+(spec.finite?a.pos(i).y-a.y:0);
-                    float opacity=spec.finite?a.pos(i).alpha:1;
-                    int strength=spec.finite?lit.intensity[{id,i}]:0;
-                    C col=strength?gold:imageCells.contains({id,i})?mint:base;
-                    float rh=a.productHH*(.78f+.22f*opacity);
-                    float rw=pitch*(.31f+.14f*opacity);
-                    c.box(x,y,rw,rh,fade(col,int(opacity*(strength?120:46))),fade(col,int(opacity*(strength?255:190))));
-                    float roll=spec.finite?row.phase:0;
-                    text(x,y-roll*rh,row.labels[i],rw*1.88f,fade(white,int(255*opacity*(1-std::abs(roll)))),13);
-                    if(std::abs(roll)>.01f)text(x,y+(std::copysign(1.f,roll)-roll)*rh,row.back[i],rw*1.88f,fade(white,int(210*opacity*std::abs(roll))),12);
-                    if(spec.finite)if(auto value=cellValue(id,i))
-                        ElementProbes::highlight(c,probes,real,*value,x,y,std::min(rh,pitch*.43f)+2);
+                if(row.radius>0){
+                    // Rear and front cells lie on the same ellipse. Leave
+                    // the inside transparent so none of the back rail is
+                    // hidden by an opaque cylinder.
+                    c.dl->AddEllipse(c.at(a.productCenter,row.y),{row.radius*c.z,row.depth*c.z},fade(base,85),0,48,1.3f*c.z);
+                }
+                if(row.slots.empty()&&!row.horizontal)text(a.productCenter,row.y,"\\varnothing",45,muted,14);
+                for(auto& slot:row.slots){
+                    float x=slot.x,y=slot.y,opacity=slot.alpha;
+                    bool omitted=slot.value<0&&!row.horizontal;
+                    int strength=spec.finite&&!omitted?intensities[row.factor][slot.value]:0;
+                    bool focus=spec.finite&&selected>=0&&selected<int(a.productComponents.size())&&
+                        slot.value==a.productComponents[selected][row.factor];
+                    bool image=spec.finite&&!omitted&&images[row.factor].contains(slot.value);
+                    C col=strength?gold:image?mint:base;
+                    // The rear ring is dimmer, not translucent through
+                    // the front cell. Neutral backing also keeps math text
+                    // readable when its morphism ribbon passes behind it.
+                    if(!row.horizontal)c.dl->AddRectFilled(c.at(x-slot.hw,y-slot.hh),c.at(x+slot.hw,y+slot.hh),MathCanvasStyle::shade(255),3*c.z);
+                    if(omitted){
+                        c.box(x,y,slot.hw,slot.hh,fade(base,20),fade(base,70));
+                        text(x,y,"\\cdots",slot.hw*1.9f,fade(white,160),13);
+                        continue;
+                    }
+                    c.box(x,y,slot.hw,slot.hh,fade(col,int(opacity*(strength?120:45))),fade(col,int(opacity*(strength?255:185))));
+                    text(x,y,slot.label,slot.hw*1.88f,fade(white,int(255*opacity)),13);
+                    if(focus)c.dl->AddRect(c.at(x-slot.hw-2,y-slot.hh-2),c.at(x+slot.hw+2,y+slot.hh+2),gold,4*c.z,0,1.8f*c.z);
+                    if(spec.finite&&slot.value>=0){
+                        // Preserve exact pinned tuple markers on each
+                        // component, even if it is not the front-relative
+                        // tuple obtained by clicking that component now.
+                        int layers=0;
+                        for(auto& tr:probes)if(auto it=tr.nodes.find(real);it!=tr.nodes.end()){
+                            for(auto& h:it->second)if(h.value.coordinates.size()==1&&!h.value.scalar){
+                                int element=h.value.coordinates.front();
+                                if(element<0||element>=a.productTotal)continue;
+                                auto tuple=productTuple(w,spec,element);
+                                if(tuple[row.factor]==slot.value){
+                                    ElementProbes::marker(c,x,y,std::min(slot.hh,slot.hw)+2,tr.pin.slot,h.numerical,layers++);
+                                    break;
+                                }
+                            }
+                        }
+                    }
                 }
             }
             if(spec.finite&&a.productTotal){
-                int selected=seed.first==id?seed.second:-1;
-                if(selected>=0&&selected<int(a.cells.size())){
-                    auto p=a.pos(selected);
-                    c.dl->AddRect(c.at(p.x-a.pitch*.49f,p.y-a.half-2),c.at(p.x+a.pitch*.49f,p.y+a.half+2),gold,4*c.z,0,1.8f*c.z);
-                }
-                int value=selected>=0?a.values[selected][0]:a.chosenTuple;
-                if(value>=a.productTotal)value=-1;
+                int value=selected>=0&&selected<int(a.values.size())?a.values[selected][0]:a.chosenTuple;
+                if(value<0||value>=a.productTotal)value=a.productFirst;
                 auto& group=w.objects.at(real);
-                text(a.x,a.y+a.half+12,value>=0?group.label(value):std::to_string(a.productFirst+1)+" / "+std::to_string(a.productTotal),a.productWidth,value>=0?gold:muted,14);
+                text(a.x,a.y+a.half+12,group.label(value),a.productWidth,selected>=0?gold:muted,14);
             }
-            handle(a.x,a.y-a.half-40,labelWidth);
+            handle(a.x,titleY,labelWidth);
             continue;
         }
         if(a.freeGraph){
             float labelWidth=std::min(a.graphWidth,std::max(65.f,MathNotation::label(nullptr,{},18,head,name(real))+14));
-            c.box(a.x,a.y-a.half-8,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
+            c.box(a.x,a.y-a.half-8,labelWidth/2,10,MathCanvasStyle::shade(247),fade(head,0));
             text(a.x,a.y-a.half-8,name(real),labelWidth,head,18);
             for(int i=0;i<int(a.cells.size());i++){
                 auto p=a.pos(i);int strength=lit.intensity[{id,i}];
@@ -1643,7 +2029,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 for(bool right:{false,true}){
                     float x=right?a.axisRight:a.axisLeft;
                     bool open=a.axisHi==a.axisLo?(a.openLeft||a.openRight):(right?a.openRight:a.openLeft);
-                    if(open){c.dl->AddCircleFilled(c.at(x,a.y),4*c.z,IM_COL32(19,24,36,255));c.dl->AddCircle(c.at(x,a.y),4*c.z,axisColor,14,1.5f*c.z);}
+                    if(open){c.dl->AddCircleFilled(c.at(x,a.y),4*c.z,MathCanvasStyle::shade(255));c.dl->AddCircle(c.at(x,a.y),4*c.z,axisColor,14,1.5f*c.z);}
                     else c.dl->AddCircleFilled(c.at(x,a.y),3.7f*c.z,axisColor);
                 }
             }else{
@@ -1673,7 +2059,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             }
             for(auto [lo,hi]:a.axisHighlights)c.dl->AddLine(c.at(a.xAt(lo),a.y),c.at(a.xAt(hi),a.y),gold,4*c.z);
             if(a.excludeZero&&a.axisLo<=0&&a.axisHi>=0){
-                float x=a.xAt(0);c.dl->AddCircleFilled(c.at(x,a.y),4.5f*c.z,IM_COL32(19,24,36,255));
+                float x=a.xAt(0);c.dl->AddCircleFilled(c.at(x,a.y),4.5f*c.z,MathCanvasStyle::shade(255));
                 c.dl->AddCircle(c.at(x,a.y),4.5f*c.z,axisColor,14,1.5f*c.z);
             }
             bool shown=false;
@@ -1690,15 +2076,59 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         }
         if(a.cells.empty()){
             float width=std::max(48.f,MathNotation::label(nullptr,{},22,head,name(real))+18);
-            c.box(a.x,a.y,width/2,17,IM_COL32(22,33,49,255),fade(head,128));
+            c.box(a.x,a.y,width/2,17,MathCanvasStyle::card,fade(head,128));
             text(a.x,a.y,name(real),width,head,22);
             handle(a.x,a.y,width,17);
             continue;
         }
-        if(single){float x=a.x-left+52-c.width*.5f;text(x,a.y,name(real),90,head,21);handle(x,a.y,90);}
+        if(a.groupPresentation){
+            const auto& preview=*a.groupPresentation;
+            float width=std::max(70.f,a.graphWidth-12);
+            float titleWidth=std::min(width,MathNotation::label(nullptr,{},17,head,name(real))+14);
+            text(a.x,a.y-hh-40,name(real),width,head,17);handle(a.x,a.y-hh-40,titleWidth);
+            text(a.x,a.y-hh-17,preview.formula,width,muted,15);
+            // The caption is informational, never another mathematical object
+            // or an element that can be pinned.
+            float size=12.f;auto measured=ImGui::GetFont()->CalcTextSizeA(size,FLT_MAX,0,preview.caption.c_str());
+            c.text(a.x,a.y+hh+14,preview.caption,muted,size*std::min(1.f,width/std::max(measured.x,1.f)));
+            if(a.symbolicPresentation()){
+                static constexpr C factorColors[]={
+                    IM_COL32(122,201,181,255),IM_COL32(184,158,225,255),IM_COL32(231,181,111,255),
+                    IM_COL32(128,184,224,255),IM_COL32(225,150,178,255),IM_COL32(182,201,132,255)};
+                for(int i=0;i<int(preview.samples.size());++i){
+                    auto& sample=preview.samples[i];auto p=a.pos(i);
+                    int strength=lit.intensity[{id,i}];
+                    C col=strength?gold:colors.contains({id,i})?colors.at({id,i}):tint(real);
+                    if(sample.label=="\\cdots"){
+                        c.formula(p.x,p.y,sample.label,muted,18);continue;
+                    }
+                    float wordWidth=i<int(a.presentationWidths.size())?a.presentationWidths[i]:a.pitch;
+                    c.box(p.x,p.y,wordWidth*.47f,hh,fade(col,strength?100:23),fade(col,strength?255:105));
+                    if(sample.syllables.empty()){
+                        text(p.x,p.y,sample.label,wordWidth*.85f,white,single?19.f:16.f);continue;
+                    }
+                    float cellW=wordWidth*.88f/sample.syllables.size();
+                    for(int j=0;j<int(sample.syllables.size());++j){
+                        auto& term=sample.syllables[j];C band=factorColors[term.factor%IM_ARRAYSIZE(factorColors)];
+                        float x=p.x+(j-(sample.syllables.size()-1)*.5f)*cellW;
+                        c.box(x,p.y,cellW*.47f,hh-3,fade(band,46),fade(band,strength?255:135));
+                        // iota_i is shown as a colored factor tag; a small
+                        // numeral beside the syllable also disambiguates it
+                        // without relying on color alone.
+                        text(x-2,p.y,term.label,cellW*.74f,white,single?18.f:15.f);
+                        float right=x+cellW*.33f;
+                        text(right,p.y+hh-7,std::to_string(term.factor+1),cellW*.25f,band,10);
+                    }
+                    // A quotient class is depicted with an overline; it is
+                    // not a distinct normal word by construction.
+                    if(preview.quotient)c.dl->AddLine(c.at(p.x-wordWidth*.42f,p.y-hh+1),c.at(p.x+wordWidth*.42f,p.y-hh+1),white,std::max(1.f,c.z));
+                }
+                continue;
+            }
+        }else if(single){float x=a.x-left+52-c.width*.5f;text(x,a.y,name(real),90,head,21);handle(x,a.y,90);}
         else{
             float labelWidth=std::min(std::max(a.pitch*a.cells.size(),60.f),MathNotation::label(nullptr,{},17,head,name(real))+14);
-            c.box(a.x,a.y-a.half-34,labelWidth/2,11,IM_COL32(19,24,36,247),fade(head,0));
+            c.box(a.x,a.y-a.half-34,labelWidth/2,11,MathCanvasStyle::shade(247),fade(head,0));
             text(a.x,a.y-a.half-34,name(real),labelWidth,head,17);handle(a.x,a.y-a.half-34,labelWidth);
         }
         for(auto [y,j]:a.rows){
@@ -1732,7 +2162,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 if(direct||strength&&!witnessLabel&&hover!=id){
                     witnessLabel=true;
                     float labelWidth=std::max(44.f,MathNotation::label(nullptr,{},13,white,a.cells[i])+10);
-                    c.box(p.x,p.y-13,labelWidth/2,8,IM_COL32(19,24,36,247),fade(col,160));
+                    c.box(p.x,p.y-13,labelWidth/2,8,MathCanvasStyle::shade(247),fade(col,160));
                     text(p.x,p.y-13,a.cells[i],labelWidth-8,white,13);
                 }
                 continue;

@@ -656,7 +656,7 @@ class MathSandbox final : public Panel, private MathDocument {
     Str sceneName="My scene",sceneMessage;
     bool overwriteScene=false;
     std::optional<MathSceneIO::Json> previousWorkspace;
-    static constexpr Color bg = IM_COL32(19,24,36,255);
+    static constexpr Color bg = MathCanvasStyle::dark;
     static constexpr Color ink = IM_COL32(234,239,250,255);
     static constexpr Color muted = IM_COL32(151,168,195,255);
     static constexpr Color blue = IM_COL32(88,183,255,255);
@@ -1928,7 +1928,7 @@ class MathSandbox final : public Panel, private MathDocument {
             selectArrow(i);
         }
     }
-    Str symbol(int i)const{
+    Str rawSymbol(int i)const{
         auto it=names.find(i);
         if(it!=names.end()&&!it->second.empty())return it->second;
         if(w.objects.contains(i)){
@@ -1940,20 +1940,46 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         return "X_{"+std::to_string(i)+"}";
     }
+    Str closureDisplay(int i,const Str& label)const{
+        const Str prefix="\\langle\\!\\langle",suffix="\\rangle\\!\\rangle";
+        if(!label.starts_with(prefix)||!label.ends_with(suffix))return label;
+        int ambient=0;
+        for(const auto& [key,f]:w.arrows)if(f.from==i&&f.to!=i&&f.relation==Relation::Inclusion&&f.type==Morph::Group&&w.objects.contains(f.to)){
+            if(ambient&&ambient!=f.to)return label;
+            ambient=f.to;
+        }
+        if(!ambient)return label;
+        auto body=label.substr(prefix.size(),label.size()-prefix.size()-suffix.size());
+        auto first=body.find_first_not_of(' ');if(first!=Str::npos)body.erase(0,first);
+        return GroupConstructions::normalClosureLabel(body,rawSymbol(ambient));
+    }
+    Str symbol(int i)const{return closureDisplay(i,rawSymbol(i));}
     bool mathRow(const Str& key,const Str& left,const Str& right,bool selected){
         auto p=ImGui::GetCursorScreenPos();
         float width=ImGui::GetContentRegionAvail().x;
         auto dl=ImGui::GetWindowDrawList();
-        float a=MathNotation::label(nullptr,{},18,ink,left),b=MathNotation::label(nullptr,{},15,muted,right);
-        bool wrap=a+b+22>width;
-        bool pressed=UiTheme::navRow(key.c_str(),selected,{0,wrap?43.f:26.f});
-        auto write=[&](float x,float y,float max,float nominal,float w,Color color,const Str& tex){
-            float scale=std::clamp(max/std::max(w,1.f),.1f,1.f);
-            MathNotation::label(dl,{x+w*scale/2,y},nominal*scale,color,tex);
+        constexpr float nominal=18.f,pad=9.f,pitch=22.f;
+        float available=std::max(1.f,width-2*pad);
+        float a=MathNotation::label(nullptr,{},nominal,ink,left),b=MathNotation::label(nullptr,{},nominal,muted,right);
+        bool split=a+b+12>available;
+        auto lhs=split?MathNotation::wrapLabel(left,nominal,available):std::vector<Str>{left};
+        auto rhs=split?MathNotation::wrapLabel(right,nominal,available):std::vector<Str>{right};
+        bool pressed=UiTheme::navRow(key.c_str(),selected,{0,4.f+pitch*float(split?lhs.size()+rhs.size():1)});
+        auto write=[&](const Str& tex,float y,bool alignRight,Color color){
+            float w=MathNotation::label(nullptr,{},nominal,color,tex);
+            float scale=std::min(1.f,available/std::max(w,1.f));
+            float x=alignRight?p.x+width-pad-w*scale/2:p.x+pad+w*scale/2;
+            MathNotation::label(dl,{x,y},nominal*scale,color,tex);
         };
-        write(p.x+9,p.y+13,width-12,18,a,ImGui::GetColorU32(ImGuiCol_Text),left);
-        write(p.x+(wrap?10:a+15),p.y+(wrap?34:13),width-(wrap?14:a+17),15,b,
-            ImGui::GetStyleColorVec4(ImGuiCol_Text).x>.5f?IM_COL32(165,177,194,255):IM_COL32(87,96,109,255),right);
+        // Both columns use standard math size. For an unusually long Hom-set
+        // use additional right-aligned lines rather than tiny annotation text.
+        float y=p.y+13.f;
+        for(const auto& line:lhs){write(line,y,false,ImGui::GetColorU32(ImGuiCol_Text));y+=pitch;}
+        if(!split)y=p.y+13.f;
+        auto secondary=UiTheme::current().muted;
+        if(selected||ImGui::IsItemHovered())secondary=UiTheme::light()?UiTheme::rgb(79,92,86):UiTheme::rgb(160,172,171);
+        auto annotation=UiTheme::u32(secondary);
+        for(const auto& line:rhs){write(line,y,true,annotation);y+=pitch;}
         return pressed;
     }
     void eraseSelection(){
@@ -2000,7 +2026,7 @@ class MathSandbox final : public Panel, private MathDocument {
             auto assignment=definition(i);
             if(names.contains(i)&&!names.at(i).empty()&&!assignment.empty()&&assignment!=term)term+="="+assignment;
             Str type=g.form==Form::Category?"Obj":g.set()?"Set":g.ring()?"Ring":g.module()?"Mod":g.abstract()&&!g.rank&&(g.form==Form::Auto||g.form==Form::Category)&&!derived.contains(i)?"Obj":"Grp";
-            if(mathRow("##object",term,"\\in\\mathrm{"+type+"}",std::any_of(copies.begin(),copies.end(),[&](int k){return nodes.contains(k); }))){
+            if(mathRow("##object",term,"\\in\\,\\mathrm{"+type+"}",std::any_of(copies.begin(),copies.end(),[&](int k){return nodes.contains(k); }))){
                 selectNode(i);
                 nodes.insert(copies.begin(),copies.end());
             }
@@ -2014,7 +2040,7 @@ class MathSandbox final : public Panel, private MathDocument {
             for(auto& [j,f]:w.arrows)if(std::find(copies.begin(),copies.end(),f.from)!=copies.end()&&!hidden(f.to)){
                 Str label=edge(j);
                 auto ref=[&](int k){return derived.contains(k)?notation(k):symbol(k);};
-                Str kind="\\in\\mathrm{Hom}_{"+Str(typeName(f.type))+"}("+ref(i)+","+ref(f.to)+")";
+                Str kind="\\in\\,\\mathrm{Hom}_{"+Str(typeName(f.type))+"}("+ref(i)+","+ref(f.to)+")";
                 if(mathRow("##arrow"+fid(j),label,kind,arrow==j||edges.contains(j)))pickEdge(j);
                 if(ImGui::BeginPopupContextItem()){
                     ImGui::InputTextWithHint("##rename","Map name (LaTeX)",&edgeTex[j]);
@@ -2558,7 +2584,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(current.form!=Form::Category)return "("+def+","+(current.lattice()?"+":"\\cdot")+")";
             return def;
         }
-        if(names.contains(i)&&!names.at(i).empty())return names.at(i)+(w.objects.at(i).detachedConstruction?Str("^{\\mathrm{old}}"):Str{});
+        if(names.contains(i)&&!names.at(i).empty())return closureDisplay(i,names.at(i))+(w.objects.at(i).detachedConstruction?Str("^{\\mathrm{old}}"):Str{});
         auto def=definition(i);
         return def.empty()?symbol(i):def;
     }
@@ -2579,7 +2605,7 @@ class MathSandbox final : public Panel, private MathDocument {
                         if(!words.empty())words+=",";
                         words+=GroupConstructions::wordLabel(r);
                     }
-                    return "\\langle\\!\\langle "+words+"\\rangle\\!\\rangle";
+                    return GroupConstructions::normalClosureLabel(words,symbol(map.from));
                 }
             }
             if(w.arrows.contains(key)&&(!computed||g.abstract())){
@@ -2594,12 +2620,12 @@ class MathSandbox final : public Panel, private MathDocument {
             return "\\mathbb{"+g.base+"}";
         if(g.abstract()&&g.module()&&g.freeBasis&&g.rank&&!g.base.empty())
             return "\\mathbb{"+g.base+"}"+(g.rank<0?Str("^{\\oplus\\mathbb{N}}"):Str("^{\\oplus ")+std::to_string(g.rank)+"}");
-        if(nodeTex.contains(i) && !nodeTex.at(i).empty()) return nodeTex.at(i);
+        if(nodeTex.contains(i) && !nodeTex.at(i).empty()) return closureDisplay(i,nodeTex.at(i));
         if(g.form==Form::Cosets&&w.objects.contains(g.subgroup)&&w.objects.contains(g.ambient))
             return symbol(g.ambient)+"/"+symbol(g.subgroup);
         if(g.emptySet)return g.graphOf?g.tex+"=\\varnothing":"\\varnothing";
         if(g.abstract() && g.tex.empty())return "";
-        return groupFormula(g);
+        return closureDisplay(i,groupFormula(g));
     }
     static Str groupFormula(const Group& g){
         if(!g.tex.empty())return g.tex;
@@ -2687,6 +2713,21 @@ class MathSandbox final : public Panel, private MathDocument {
         if(f.first && f.second && w.arrows.contains(f.first) && w.arrows.contains(f.second))
             return morphism(f.first)&morphism(f.second);
         return Plain;
+    }
+    // Only an open mathematical hypothesis belongs in the editable Property
+    // selector. Typed inclusions/projections already carry a canonical role,
+    // even when a carrier cannot be enumerated. In a purely formal category,
+    // however, product projections and coproduct injections need not be epi
+    // or mono respectively. Keep hypotheses editable there. The inspector
+    // remains the source of evidence; a role alone proves no stronger property.
+    bool canDeclareMorphismProperty(int id) const {
+        const auto& f=w.arrows.at(id);
+        if(f.type==Morph::Function||!f.image.empty()||f.emptyMap||f.path.empty()||latticeEnds(id))return false;
+        if(f.type!=Morph::Formal&&(f.relation==Relation::Inclusion||f.relation==Relation::Projection))return false;
+        // Symbolic kernel/cokernel links in existing saved scenes can have
+        // Relation::Map; their canonical role is recorded in Ends instead.
+        for(const auto& [map,e]:ends)if(w.arrows.contains(map)&&(e.kernel==id||e.cokernel==id))return false;
+        return true;
     }
     void nameEnds(int id){
         auto& e=ends.at(id);
@@ -2878,16 +2919,14 @@ class MathSandbox final : public Panel, private MathDocument {
                 setFormula("\\im",edgeMenu,targetGroup,image);
                 auto q=Algebra::quotient(targetGroup,Algebra::normalClosure(targetGroup,image));
                 MathNotation::expression("\\coker "+edge(edgeMenu)+"="+groupFormula(q.group),17);
-            }else{
+            }else if(canDeclareMorphismProperty(edgeMenu)){
                 int flags=morphism(edgeMenu);
-                ImGui::BeginDisabled(f.path.empty()||latticeEnds(edgeMenu).has_value());
                 ImGui::SetNextItemWidth(155);
                 int type=flags==Iso?4:flags;
                 if(UiTheme::combo("Property",&type,"Unspecified\0Mono\0Epi\0Mono + epi\0Iso\0")){
                     properties[edgeMenu]=type==4?Iso:type;
                     for(auto& [key,e]:ends)if(w.arrows.contains(key))nameEnds(key);
                 }
-                ImGui::EndDisabled();
             }
             if(f.type!=Morph::Function){
                 const auto state=ends.contains(edgeMenu)?ends.at(edgeMenu):Ends{};
@@ -3285,7 +3324,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 float width=std::min(112.f,std::max(40.f,MathNotation::label(nullptr,{},14,color,label)+10));
                 float side=a.x+rx+width+9<c.width*.5f?1.f:-1.f;
                 float x=a.x+side*(rx+width*.5f+6);
-                c.box(x,yy,width*.5f,8,IM_COL32(19,24,36,246),RibbonVisual::fade(color,120));
+                c.box(x,yy,width*.5f,8,MathCanvasStyle::shade(246),RibbonVisual::fade(color,120));
                 c.formula(x,yy,label,color,14);
             }
             if(c.hit(a.x,a.y,rx,17)){
@@ -4496,7 +4535,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::TextWrapped("Right-click a map to create its graph as an object, with its two projections and inclusion into the ambient product. Select parallel arrows for equalizer/coequalizer, or arrows with a shared target/source for pullback/pushout. A cone or cocone family can induce a checked unique morphism; symbolic rules remain unchecked.");
             ImGui::TextWrapped("Select multiple objects, then right-click a selected object (or empty diagram space) to construct their product or coproduct in the largest common supported category. Select a matching family of arrows and right-click for a unique universal morphism. Dashed arrows with an existence/uniqueness label are mediators; their context menu distinguishes checked finite maps from symbolic universal rules.");
             ImGui::TextWrapped("Wheel over a number strip or real number line scrolls independently; Ctrl+wheel changes the rational sample or real line scale, or complex imaginary slice. Wheel over a countable free module scrolls coefficients; Ctrl+wheel changes its basis rows. Hover elements to trace images and preimages. Alt+click an element, graph point or table entry to fix a colored probe; repeat on the same element to remove it. Probes panel also supports entering a full coordinate tuple, removing pins or clearing all. Alt+click on a real coordinate ribbon selects that coordinate with other coordinates zero; Alt+click a plotted point to pin its complete tuple, including fixed slice coordinates. Traces follow forward and reverse compositions separately; numerical inverse search is bounded and not a proof. General multidimensional inverse solving is not inferred from a projection. Middle drag pans; wheel outside strips zooms; Fit resets view. Right drag rotates free-group charts, including embedded graphs. Scroll over a rank > 3 or countable free-group basis ribbon: its charts and stretched generators move together, fading into their own projected silhouettes at the edges. A visible basis shares the same position; the closed ellipsis silhouette denotes remaining countable generators, not a finite group.");
-            ImGui::TextWrapped("Ribbons projection: Products display ordered factor layers. In a finite stack each column is one complete tuple: The front column is the selected tuple. A symbolic factor stack has no inferred element map. Real coordinate products retain continuous coordinate rows. Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
+            ImGui::TextWrapped("Products display ordered factor drums. Scroll a finite drum to rotate its cells; the front cells determine the current tuple. Hover a component to trace the resulting tuple; Alt+click pins the complete finite tuple. Ctrl+wheel moves through factor rows, and scrolling below the drums moves the tuple window. An ellipsis on a distant arc denotes omitted elements, not a component. Infinite factors are horizontal scrollable rows; real factors are continuous. Symbolic factor stacks do not infer element maps. Free products display tagged reduced words; quotient representatives may coincide when no finite evaluator is available. Bands retains element ribbons; Plot draws a graph on perpendicular axes for an evaluable map; Whole + Plot uses collision-free plot cards in place of each eligible map's normal beam bundle; hovering an element still traces its paths. Hybrid retains ribbon links and a focused plot card. Plot range sets numerical windows, coordinate axes and the remaining coordinates' value. Wheel inside a plot card zooms around the cursor; middle drag pans its numerical viewport. Both rebuild the plotted values, independent of other cards and the diagram canvas. Fit in an isolated Plot resets its range; Fit in Whole/Hybrid resets the canvas. Sample the second coordinate for a cloud. Hover graph points to inspect actual evaluations; click a card to select its map. Graph curves are sampled, may miss narrow discontinuities and do not prove continuity. Finite indices and integer probes are not real-valued extensions. For numeric products, 3D plots select three distinct coordinates of (x,f(x)); remaining input coordinates can be fixed in Plot range. Drag right to rotate the chart, middle to pan, wheel to resample the input window. A projected graph is not a full embedding in higher dimensions and its surface is numerical, not a continuity proof.");
             ImGui::SeparatorText("Categories and functors");
             ImGui::TextWrapped("Open Categories to create a finite free DAG index category or a one-object relation preset. Identities and composites are generated; a directed cycle in a free graph is rejected. Assign each object and generating morphism to a real object/map in the selected workspace category, or to another finite category. Matching relations are checked; symbolic workspace maps are explicitly unchecked. Find limit/colimit builds a cone in Diagram for supported workspace targets, or checks all cones and unique mediators in a finite target category within a search budget. The finite cospan example creates a ready-to-use functor.");
             ImGui::SeparatorText("Mathematical properties");
@@ -4589,7 +4628,8 @@ class MathSandbox final : public Panel, private MathDocument {
         auto dl=ImGui::GetWindowDrawList();
         Point end{p.x+size.x,p.y+size.y};
         dl->PushClipRect(p,end,true);
-        dl->AddRectFilled(p,end,v.mode==Diagram&&ImGui::GetStyleColorVec4(ImGuiCol_Text).x<.5f?IM_COL32(250,249,245,255):bg,5);
+        bool lightCanvas=v.mode==Diagram&&ImGui::GetStyleColorVec4(ImGuiCol_Text).x<.5f;
+        dl->AddRectFilled(p,end,lightCanvas?MathCanvasStyle::paper:bg,5);
         if(v.mode==Diagram||v.mode==Ribbons){
             if(v.mode==Diagram)diagramShortcuts(v,hover);
             if(hover && io.KeyShift && !io.KeyAlt && !io.KeyCtrl && !io.WantTextInput &&
@@ -4605,9 +4645,10 @@ class MathSandbox final : public Panel, private MathDocument {
                 if(!ImGui::IsMouseDown(0))v.ribbonDrag=0;
                 if(w.nextObject!=oldNext){v.whole=true;scope=ribbonSlice(v);}
                 if(v.focusObjects!=scope.objects){v.focusPositions.clear();v.detailOffsets.clear();v.focusObjects=scope.objects;}
-                if(w.objects.empty()){dl->PopClipRect();return;}
+                if(w.objects.empty()){MathCanvasStyle::dots(dl,p,end,{p.x+size.x*.5f+v.pan.x,p.y+size.y*.5f+v.pan.y},v.zoom,false);dl->PopClipRect();return;}
             }
             if(w.objects.empty()){
+                MathCanvasStyle::dots(dl,p,end,{p.x+size.x*.5f+v.pan.x,p.y+size.y*.5f+v.pan.y},v.zoom,lightCanvas);
                 if(hover&&ImGui::IsMouseClicked(1)){v.insertion=diagramCursor(v);ImGui::OpenPopup("blankDiagram");}
                 dl->PopClipRect();diagramMenu(v);return;
             }
@@ -4651,10 +4692,15 @@ class MathSandbox final : public Panel, private MathDocument {
         bool standalonePlot=graphPlot||plotArrow&&v.plotMode==MapPlot::Plot&&!v.whole&&!scope.chain&&scope.arrows.size()==1&&scope.objects.size()<=2;
         bool rollingWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return FreeCayley::railSpec(w,i).has_value();});
         bool stackWindow=v.stackedProducts&&std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){return RibbonVisual::productSpec(w,i).has_value();});
+        bool groupWindow=std::any_of(scope.objects.begin(),scope.objects.end(),[&](int i){
+            if(GroupRibbon::preview(w,i))return true;
+            if(auto it=derived.find(i);it!=derived.end()&&it->second.second)return GroupRibbon::canonicalProject(w,it->second.first);
+            return false;
+        });
         bool basisWindow=std::any_of(scope.arrows.begin(),scope.arrows.end(),[&](int k){
             auto& f=w.arrows.at(k);return !f.basisRule.empty()||(f.first&&Algebra::basisEndpoints(w.objects.at(f.from),w.objects.at(f.to)));
         });
-        bool infinite=!basisWindow&&!stackWindow&&!plotArrow&&!symbolicWindow&&!rollingWindow&&!realWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
+        bool infinite=!basisWindow&&!stackWindow&&!groupWindow&&!plotArrow&&!symbolicWindow&&!rollingWindow&&!realWindow&&v.mode==Ribbons&&(!numericWindow||moduleWindow)&&!v.whole&&!scope.chain&&scope.arrows.size()<=1&&
             scope.objects.size()<=(arrow?2:1)&&complexStrip;
         if (v.mode==Ribbons) {
             if(infinite||((plotArrow&&v.plotMode==MapPlot::Hybrid||realWindow)&&!v.whole&&moduleWindow)){
@@ -4669,8 +4715,12 @@ class MathSandbox final : public Panel, private MathDocument {
             auto displayCount=[&](int id){const auto& obj=w.objects.at(id);return v.stackedProducts&&RibbonVisual::productSpec(w,id)?std::min(obj.size(),16):obj.size();};
             int count=displayCount(object);
             if (v.mode==Ribbons && arrow) count=std::max(count,displayCount(w.arrows.at(arrow).to));
+            if(groupWindow&&!v.whole){
+                minWidth=std::max(minWidth,570.f);
+                minSize=std::max(minSize,scope.objects.size()==1?150.f:315.f);
+            }
             if(stackWindow&&!v.whole){int stackedRows=0;for(int id:scope.objects)if(auto p=RibbonVisual::productSpec(w,id))stackedRows+=std::min(8,p->coordinate?w.objects.at(id).rank:p->count());
-                minSize=std::max(minSize,40.f*stackedRows+80.f);}
+                minSize=std::max(minSize,72.f*stackedRows+80.f);}
             if(v.whole){
                 minWidth=560;
                 for(int id:scope.objects){
@@ -4684,6 +4734,7 @@ class MathSandbox final : public Panel, private MathDocument {
         Point center{p.x+size.x*.5f+v.pan.x,p.y+size.y*.5f+v.pan.y};
         Canvas c{dl,center,{(io.MousePos.x-center.x)/z,(io.MousePos.y-center.y)/z},
             size.x*v.zoom/z,size.y*v.zoom/z,z,hover};
+        if(v.mode==Diagram||v.mode==Ribbons)MathCanvasStyle::dots(dl,p,end,center,z,lightCanvas);
         if(standalonePlot){
             auto& options=v.plotOptions.try_emplace(plotArrow,MapPlot::defaults(w,plotArrow)).first->second;
             auto data=MapPlot::build(w,plotArrow,options);

@@ -1,4 +1,5 @@
 #include "../source/graphics/gui/UiTheme.h"
+#include "../source/graphics/gui/MathCanvasStyle.h"
 #include "../source/graphics/gui/TabStripWindow.h"
 #include "../source/graphics/imgui/imgui_internal.h"
 #include <cassert>
@@ -18,6 +19,25 @@ int main(){
         assert(contrast(p.accentText,p.tint)>4.5f&&contrast(p.accent,p.base)>4.5f);
         assert(s.FramePadding.x==7&&s.FramePadding.y==4);
     }
+    // The dot lattice is a real clipped draw-list primitive, independent of
+    // element labels and of the stock ImGui theme. Both palettes stay neutral.
+    for(float z:{.05f,.25f,1.f,2.f,5.f,16.f}){
+        float spacing=MathCanvasStyle::gridStep(z);assert(spacing>=18.f&&spacing<=50.f);
+    }
+    auto dotLattice=[&](ImVec2 origin,bool light){
+        ImGui::NewFrame();
+        auto* dl=ImGui::GetBackgroundDrawList();
+        MathCanvasStyle::dots(dl,{0,0},{224,168},origin,1.f,light);
+        assert(dl->VtxBuffer.Size>0&&dl->VtxBuffer.Size<2000);
+        bool hasDot=false;
+        ImU32 color=light?IM_COL32(168,167,160,103):IM_COL32(108,110,105,95);
+        for(const auto& v:dl->VtxBuffer){assert(v.pos.x>=0&&v.pos.x<=224&&v.pos.y>=0&&v.pos.y<=168);hasDot|=v.col==color;}
+        assert(hasDot);
+        auto first=dl->VtxBuffer[0].pos;
+        ImGui::Render();return first;
+    };
+    auto first=dotLattice({14,14},false),shift=dotLattice({19,17},true);
+    assert(std::abs(shift.x-first.x-5)<.01f&&std::abs(shift.y-first.y-3)<.01f);
     int selected=0;bool enabled=false;ImVec2 comboMin,comboMax,toggleMin,toggleMax;
     auto frame=[&](){
         ImGui::NewFrame();ImGui::SetNextWindowPos({0,0});ImGui::SetNextWindowSize({1280,800});

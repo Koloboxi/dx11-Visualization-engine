@@ -74,6 +74,31 @@ void testTabs() {
 }
 
 struct SandboxTest {
+    static void notationRows(MathSandbox& s){
+        auto width=[](const std::string& tex){return MathNotation::label(nullptr,{},18,0,tex);};
+        ImGui::NewFrame();
+        assert(std::abs(width("(U)\\times(V)")-width("(U) \\times (V)"))<.01f);
+        assert(std::abs(width("(U)\\times_{B}(V)")-width("(U) \\times_{B} (V)"))<.01f);
+        assert(std::abs(width("(U)*(V)")-width("(U) * (V)"))<.01f);
+        assert(MathNotation::formulae.contains("\\langle R\\rangle^{F(S)}"));
+        auto h=std::string("\\in\\,\\mathrm{Hom}_{Grp}(\\langle a^3,b^2,baba\\rangle^{F(S)},F(S))");
+        auto rows=MathNotation::wrapLabel(h,18,width(h)-2.f);assert(rows.size()>1);
+        for(size_t i=1;i<rows.size();++i)assert(!rows[i].empty()&&std::string(")]},;").find(rows[i][0])==std::string::npos);
+        ImGui::SetNextWindowPos({40,60});ImGui::SetNextWindowSize({350,360});
+        ImGui::Begin("Notation rows",nullptr,ImGuiWindowFlags_NoDecoration|ImGuiWindowFlags_NoSavedSettings);
+        auto dl=ImGui::GetWindowDrawList();auto col=UiTheme::u32(UiTheme::current().muted);
+        auto annotationEnd=[&](auto begin){float right=0;for(int j=begin;j<dl->VtxBuffer.Size;j++)if(dl->VtxBuffer[j].col==col)right=std::max(right,dl->VtxBuffer[j].pos.x);return right;};
+        int start=dl->VtxBuffer.Size;s.mathRow("##one","X","\\in\\mathrm{Set}",false);float r1=annotationEnd(start);
+        ImGui::Indent(20);
+        start=dl->VtxBuffer.Size;s.mathRow("##two","Y","\\in\\mathrm{Grp}",false);float r2=annotationEnd(start);
+        assert(r1>300&&std::abs(r1-r2)<2.5f);
+        auto a=ImGui::GetCursorScreenPos();
+        start=dl->VtxBuffer.Size;
+        s.mathRow("##long","\\pi_1","\\in\\,\\mathrm{Hom}_{Grp}(F(S_1)\\times F(S_2)\\times F(S_3)\\times F(S_4),F(S_5))",false);
+        float r3=annotationEnd(start);
+        assert(std::abs(r1-r3)<3.f&&ImGui::GetCursorScreenPos().y-a.y>40.f);
+        ImGui::Unindent(20);ImGui::End();ImGui::Render();
+    }
     static void initialChrome(MathSandbox& s,auto& frame){
         auto& io=ImGui::GetIO();auto click=[&](ImVec2 a,ImVec2 b){
             io.AddMousePosEvent((a.x+b.x)*.5f,(a.y+b.y)*.5f);frame(s);
@@ -583,7 +608,17 @@ struct SandboxTest {
         assert(proj);s.toggleEnds(proj,true,false);
         int kernel=s.w.arrows.at(s.ends.at(proj).kernel).from;
         assert(!s.hidden(kernel)&&!s.ends.at(proj).cokernel);
-        assert(s.notation(kernel)=="\\langle\\!\\langle a^{3},b^{2},baba\\rangle\\!\\rangle");
+        assert(s.notation(kernel)=="\\langle a^{3},b^{2},baba\\rangle^{"+s.symbol(free)+"}");
+        s.names[free]="L";assert(s.notation(kernel)=="\\langle a^{3},b^{2},baba\\rangle^{L}");s.names.erase(free);
+        // Persisted presentation scenes from before the notation revision still
+        // display the closure in the unique ambient of its canonical inclusion.
+        const std::string legacy="\\langle\\!\\langle R\\rangle\\!\\rangle";
+        Group old{Kind::Abstract,1,1};old.structure=Structure::Group;old.form=Form::Group;old.tex=legacy;
+        int saved=s.w.add(old);int inc=s.w.byRule(saved,free,Morph::Group,{});s.w.arrows.at(inc).relation=Relation::Inclusion;
+        assert(s.symbol(saved)=="\\langle R\\rangle^{"+s.symbol(free)+"}");
+        s.names[free]=legacy;int cycle=s.w.byRule(free,saved,Morph::Group,{});s.w.arrows.at(cycle).relation=Relation::Inclusion;
+        assert(s.symbol(saved)=="\\langle R\\rangle^{"+legacy+"}");s.names.erase(free);
+        s.w.remove(saved,0);
         s.toggleEnds(proj,false,true);
         int cokernel=s.w.arrows.at(s.ends.at(proj).cokernel).to;
         assert(!s.hidden(kernel)&&!s.hidden(cokernel));s.toggleEnds(proj,true,false);
@@ -1147,6 +1182,7 @@ int main() {
     }
     testTabs();
     MathSandbox first, second;
+    SandboxTest::notationRows(first);
     auto frame=[&](MathSandbox& s){
         ImGui::NewFrame();
         s.Draw(28);

@@ -11,6 +11,80 @@ struct SandboxTest {
         if(it==s.propertiesPanel.rows.end())throw std::runtime_error("Missing property "+property);
         return *it;
     }
+    static void propertyMenu(){
+        using namespace Algebra;
+        MathSandbox s;
+        s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
+        s.properties.clear();s.ends.clear();s.auxiliary.clear();s.ownedBasis.clear();s.shownBasis.clear();
+        // Recreate the presentation/normal-closure construction from the
+        // actual menu path, including the legacy symbolic Ends link metadata.
+        int quotient=s.presentGroup(0,2,GroupConstructions::parseRelations("a^3,b^2,baba",2),{.5f,.5f});
+        int q=0;
+        for(const auto& [id,f]:s.w.arrows)if(f.to==quotient&&f.relation==Relation::Projection)q=id;
+        assert(q);s.toggleEnds(q,true,false);int kernel=s.ends.at(q).kernel;
+        assert(kernel&&s.w.arrows.at(kernel).relation==Relation::Map);
+        assert(s.morphism(kernel)==MathDocument::Mono);
+        auto source=s.w.arrows.at(q).from;
+        int identity=s.w.link(source,source,{},true,Morph::Group);
+        Group z{Kind::Abstract,1,1};z.base="Z";z.rank=1;z.form=Form::Group;
+        int a=s.w.add(z),b=s.w.add(z);
+        int computed=s.w.byRule(a,b,Morph::Group,{{2}});
+        assert(s.latticeEnds(computed)&&s.morphism(computed)==MathDocument::Mono);
+        int c=s.w.add({Kind::Cyclic,6,1}),d=s.w.add({Kind::Cyclic,3,1});
+        int finite=s.w.link(c,d,{0,1,2,0,1,2});
+        auto product=Categorical::construct(s.w,{source,a},Categorical::Product);
+        auto coproduct=Categorical::construct(s.w,{source,a},Categorical::Coproduct);
+        int arbitrary=s.w.byRule(source,source,Morph::Group,{}, {"f(a)"});
+        Group generic{Kind::Abstract,1,1};generic.form=Form::Category;
+        int x=s.w.add(generic),y=s.w.add(generic);
+        auto formalProduct=Categorical::construct(s.w,{x,y},Categorical::Product);
+        auto formalCoproduct=Categorical::construct(s.w,{x,y},Categorical::Coproduct);
+        // Non-surjective finite unital ring map: the inspector deliberately
+        // leaves categorical epi unknown (carrier surjectivity is not the
+        // general criterion in Ring). Never substitute our tag for evidence.
+        Group r{Kind::Cyclic,2,1};r.structure=Structure::Ring;
+        int r1=s.w.add(r),r2=s.w.add(r);
+        auto ringProduct=Categorical::construct(s.w,{r1,r2},Categorical::Product);
+        int diagonal=s.w.link(r1,ringProduct.object,{0,3},false,Morph::Ring);
+        auto report=MathProperties::arrow(s.w,diagonal);
+        auto evidence=std::find_if(report.begin(),report.end(),[](auto& row){return row.property=="Epimorphism";});
+        assert(evidence!=report.end()&&evidence->status==MathProperties::Status::Unknown);
+        // A manually supplied hypothesis remains editable; only mathematical
+        // structure can remove the control, not the current selection value.
+        s.properties[arbitrary]=MathDocument::Mono;
+        MathDocument::View view{MathDocument::Diagram};
+        auto frame=[&](bool open){
+            ImGui::NewFrame();
+            ImGui::SetNextWindowPos({40,40});ImGui::SetNextWindowSize({800,700});
+            ImGui::Begin("Property menu fixture",nullptr,ImGuiWindowFlags_NoSavedSettings);
+            if(open)ImGui::OpenPopup("inspectDiagram");
+            s.diagramMenu(view);
+            ImGui::End();ImGui::Render();
+        };
+        auto checkMenu=[&](int id,bool editable){
+            assert(s.canDeclareMorphismProperty(id)==editable);
+            s.selectArrow(id);s.edgeMenu=id;s.nodeMenu=0;s.nodes.clear();s.edges={id};
+            ImGui::GetIO().AddMousePosEvent(140,90);frame(true);frame(false);
+            assert(GImGui->OpenPopupStack.Size==1);
+            auto* popup=GImGui->OpenPopupStack[0].Window;assert(popup&&popup->Active);
+            // Dear ImGui's locate hook clears this ID only if the actual
+            // widget submits it in the popup. This tests UI presence rather
+            // than merely rechecking the guard or comparing menu heights.
+            auto property=popup->GetID("Property");
+            ImGui::DebugLocateItem(property);frame(false);
+            assert((GImGui->DebugLocateId==0)==editable);
+            GImGui->DebugLocateId=0;GImGui->DebugLocateFrames=0;
+            ImGui::ClosePopupToLevel(0,true);
+        };
+        checkMenu(kernel,false);checkMenu(q,false);checkMenu(identity,false);
+        checkMenu(computed,false);checkMenu(finite,false);checkMenu(diagonal,false);
+        for(int p:product.arrows)checkMenu(p,false);
+        for(int i:coproduct.arrows)checkMenu(i,false);
+        checkMenu(arbitrary,true);
+        for(int p:formalProduct.arrows)checkMenu(p,true);
+        for(int i:formalCoproduct.arrows)checkMenu(i,true);
+        std::cout<<"Property popup: hidden for normal-closure kernel, quotient, identity, exact maps, product projections and free-product inclusions; editable for symbolic hypothesis\n";
+    }
     static void run(MathSandbox& s){
         using namespace Algebra;using MathProperties::Status;
         auto& io=ImGui::GetIO();
@@ -68,5 +142,5 @@ int main(){
     io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;
     UiTheme::apply(false);MathNotation::fonts();
     assert(MathNotation::formulae.size()>=600);
-    MathSandbox s;SandboxTest::run(s);ImGui::DestroyContext();
+    MathSandbox s;SandboxTest::run(s);SandboxTest::propertyMenu();ImGui::DestroyContext();
 }
