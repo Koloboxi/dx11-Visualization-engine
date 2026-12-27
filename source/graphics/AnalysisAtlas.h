@@ -45,12 +45,12 @@ inline std::optional<AtlasSemantics::Scene> build(const S& id,const Inputs& p){
     if(!supported(id)||!p.valid())return {};
     AtlasSemantics::Scene s;
     auto line=[&](S label,float x,float y,S base="R"){
-        Group g{Kind::Abstract,1,1};g.structure=Structure::Set;g.form=Form::Set;
-        g.base=base;g.rank=1;return s.object(g,std::move(label),x,y);
+        auto g=Group::numeric(numberDomain(base));g.structure=Structure::Set;g.form=Form::Set;
+        return s.object(g,std::move(label),x,y);
     };
     auto span=[&](double l,double r,float x,float y,S label="",bool open=false,int parent=0){
-        Group g{Kind::Abstract,1,1};g.structure=Structure::Set;g.form=Form::Interval;
-        g.base="R";g.rank=1;g.lo=l;g.hi=r;g.parent=parent;g.tex=intervalName(l,r,open);
+        auto g=Group::realInterval(l,r,open,open);
+        g.parent=parent;g.tex=intervalName(l,r,open);
         return s.object(g,label.empty()?g.tex:std::move(label),x,y);
     };
     auto arrow=[&](int a,int b,S label,S expr,Relation relation=Relation::Map){

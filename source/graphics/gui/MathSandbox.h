@@ -29,6 +29,7 @@
 #include "../MathHistory.h"
 #include "../MathSceneNavigation.h"
 #include "../MathConstruction.h"
+#include "../MathEndpointRefresh.h"
 #include "../MathAtlasDocument.h"
 #include "../MathPresentation.h"
 
@@ -128,6 +129,7 @@ class MathSandbox final : public Panel, private MathDocument {
     void captureHistory(){
         auto& h=histories[active];auto& self=static_cast<MathDocumentModel&>(*this);
         categories.prune(w);
+        std::erase_if(historicalEnds,[&](int i){return !w.objects.contains(i);});
         ElementProbes::prune(elementPins,w);
         if(analysisLab.arrow&&!w.arrows.contains(analysisLab.arrow))analysisLab.arrow=0;
         h.observe(self,ImGui::IsMouseDown(0));
@@ -136,6 +138,17 @@ class MathSandbox final : public Panel, private MathDocument {
         auto& self=static_cast<MathDocumentModel&>(*this);
         auto step=lastStep;
         auto pins=std::move(elementPins);
+        std::erase_if(pins,[&](const auto& pin){
+            int id=pin.object;if(!self.w.objects.contains(id)||!snapshot.w.objects.contains(id))return true;
+            const auto& a=self.w.objects.at(id);const auto& b=snapshot.w.objects.at(id);
+            if(!MathEndpointRefresh::sameCarrier(a,b)||(a.abstract()&&a.tex!=b.tex))return true;
+            if(a.graphOf&&b.graphOf){
+                if(!self.w.arrows.contains(a.graphOf)||!snapshot.w.arrows.contains(b.graphOf)||
+                   !self.w.arrows.at(a.graphOf).sameState(snapshot.w.arrows.at(b.graphOf)))return true;
+            }
+            return false;
+        });
+        propertiesPanel.liveNotice.clear();propertiesPanel.liveDetails.clear();
         self=std::move(snapshot);elementPins=std::move(pins);ElementProbes::prune(elementPins,w);lastStep=step;
         auto reset=[](View& v){v.ribbonDrag=0;v.dragging=v.pressedNode=v.source=v.binding=v.editing=0;v.boxing=v.editPending=false;v.pending.reset();v.previousNodes.clear();v.previousEdges.clear();};
         for(auto& v:views)reset(v);for(auto& [i,v]:windows)reset(v);
@@ -220,6 +233,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(d.names.contains(i)&&!d.names.at(i).empty())names[j]=d.names.at(i)+"'";
             if(d.nodeTex.contains(i))nodeTex[j]=d.nodeTex.at(i);
             if(d.samples.contains(i))samples[j]=d.samples.at(i);
+            if(d.historicalEnds.contains(i))historicalEnds.insert(j);
             if(d.polys.contains(i))polys[j]=d.polys.at(i);
             if(d.ownedBasis.contains(i)&&ns.contains(d.ownedBasis.at(i))){
                 ownedBasis[j]=node(d.ownedBasis.at(i));if(d.shownBasis.contains(i))shownBasis.insert(j);
@@ -787,31 +801,47 @@ class MathSandbox final : public Panel, private MathDocument {
         if(undoTables.size()>=32)undoTables.erase(undoTables.begin());
         undoTables.push_back(std::move(batch));redoTables.clear();
     }
+    void resetConstructionViews(const std::set<int>& carriers,const std::set<int>& arrows){
+        if(carriers.empty()&&arrows.empty())return;
+        auto reset=[&](View& v){
+            std::erase_if(v.scroll,[&](const auto& p){return carriers.contains(p.first.first)||arrows.contains(p.first.first);});
+            std::erase_if(v.railFrames,[&](const auto& p){return carriers.contains(p.first.first);});
+            for(int i:carriers)v.prefixes.erase(i);
+            for(int i:arrows)v.plotRects.erase(i);
+            if(arrows.contains(v.binding)){v.pending.reset();v.binding=0;}
+        };
+        for(auto& v:views)reset(v);for(auto& [key,v]:windows)reset(v);
+        cachedPair={};lastEditor=-1;subBase=0;options.clear();
+    }
     void updateMap(int id,Algebra::Arrow replacement,bool record=true){
+        // The refreshed endpoint service compares old and new exact data,
+        // never interpreting a user-attached arrow on a different carrier.
+        auto before=w;
         auto change=MathConstruction::replaceMap(*this,id,std::move(replacement),record);
         auto& changed=change.changed;
-        for(int key:changed){
-            if(!w.arrows.contains(key))continue;
-            // Old materialized subobjects may have user arrows attached.
-            // Keep those as independent objects, never as current kernels.
-            if(!ends.contains(key))continue;
-            if(w.arrows.at(key).image.empty()){nameEnds(key);continue;}
-            auto e=ends.at(key);
-            for(auto it=auxiliary.begin();it!=auxiliary.end();){
-                if(it->second!=key){++it;continue;}
-                int obj=it->first;
-                it=auxiliary.erase(it);
-                bool attached=false;
-                for(auto& [k,f]:w.arrows)if(k!=e.kernel&&k!=e.cokernel&&(f.from==obj||f.to==obj))attached=true;
-                if(!attached&&w.objects.contains(obj)){
-                    w.remove(obj,0);nodes.erase(obj);
-                }
-            }
-            ends.erase(key);
-            if(e.showKernel||e.showCokernel)toggleEnds(key,e.showKernel,e.showCokernel);
+        auto endpointChanges=MathEndpointRefresh::refresh(*this,before,changed);
+        auto reindexed=change.live.changedCarriers;
+        reindexed.insert(endpointChanges.changedCarriers.begin(),endpointChanges.changedCarriers.end());
+        auto newLegs=change.live.changedArrows;
+        newLegs.insert(endpointChanges.changedArrows.begin(),endpointChanges.changedArrows.end());
+        // Pane-local indices are attached to a carrier enumeration. Layout
+        // positions remain stable, while stale row/word indices are discarded.
+        resetConstructionViews(reindexed,newLegs);
+        propertiesPanel.liveNotice.clear();propertiesPanel.liveDetails.clear();
+        size_t rebuilt=change.live.rebuilt.size()+change.live.rebuiltMediators.size()+endpointChanges.rebuilt.size();
+        size_t blocked=change.live.blocked.size()+change.live.blockedMediators.size()+endpointChanges.detached.size();
+        if(rebuilt||blocked){
+            propertiesPanel.liveNotice=std::to_string(rebuilt)+" construction(s) updated in place";
+            if(blocked)propertiesPanel.liveNotice+="; "+std::to_string(blocked)+" historical snapshot(s) preserved";
+            if(!endpointChanges.created.empty())propertiesPanel.liveNotice+="; "+std::to_string(endpointChanges.created.size())+" current endpoint(s) added";
+            for(const auto& [key,reason]:change.live.reasons)
+                propertiesPanel.liveDetails.push_back("Object #"+std::to_string(key)+": "+reason);
+            if(change.live.reasons.empty()&&!change.live.failure.empty())propertiesPanel.liveDetails.push_back(change.live.failure);
+            for(int key:endpointChanges.detached)
+                propertiesPanel.liveDetails.push_back("Endpoint #"+std::to_string(key)+": the prior carrier or canonical map could not be safely replaced.");
+            if(!reindexed.empty())propertiesPanel.liveDetails.push_back("Pins on a changed carrier enumeration were cleared rather than reassigned to another element.");
         }
-        std::erase_if(derived,[&](auto& p){return changed.contains(p.second.first)&&
-            !auxiliary.contains(p.first)&&(!w.objects.contains(p.first)||!w.objects.at(p.first).abstract());});
+        for(int key:changed)if(w.arrows.contains(key)&&ends.contains(key)&&w.arrows.at(key).image.empty())nameEnds(key);
         std::erase_if(edges,[&](int k){return !w.arrows.contains(k);});
         if(std::any_of(chain.begin(),chain.end(),[&](int k){return !w.arrows.contains(k);}))chain.clear();
         finishMap(id,false);
@@ -1659,7 +1689,7 @@ class MathSandbox final : public Panel, private MathDocument {
         for(auto& [i,g]:w.objects)if(!hidden(i)){
             int key=i;
             bool named=names.contains(i)&&!names.at(i).empty();
-            if(!named&&!derived.contains(i)&&!g.constructionKind&&!g.homKind&&!g.freeBasis&&
+            if(!named&&!derived.contains(i)&&!historicalEnds.contains(i)&&!g.constructionKind&&!g.homKind&&!g.freeBasis&&
                 (!g.abstract()||g.rank||g.alias.starts_with("Polynomial"))){
                 auto signature=std::make_tuple(g.parent,int(g.structure),definition(i),g.base,g.scalars,g.action);
                 key=first.emplace(signature,i).first->second;
@@ -2958,6 +2988,7 @@ class MathSandbox final : public Panel, private MathDocument {
     void synchronize(){
         Str key=atlas.open?atlas.card().id+(atlas.card().example?"#example":""):"";
         if(active!=key){
+            propertiesPanel.liveNotice.clear();propertiesPanel.liveDetails.clear();
             captureHistory();
             auto& self=static_cast<MathDocument&>(*this);
             bool showComputed=computed;
@@ -3174,7 +3205,7 @@ class MathSandbox final : public Panel, private MathDocument {
             auto& f=w.arrows.at(arrow);
             auto& g=w.objects.at(f.from);
             if((f.relation==Relation::Sequence||g.base=="N"&&g.rank==1)&&w.realMap(arrow)&&
-               w.objects.at(f.to).form!=Form::Interval&&!RibbonVisual::puncturedReal(notation(f.to))&&!RibbonVisual::puncturedReal(w.objects.at(f.to).tex)){
+               w.objects.at(f.to).form!=Form::Interval&&!w.objects.at(f.to).excludesZero()){
                 ImGui::BeginChild("sequence");
                 MathNotation::expression(edge(arrow)+"(n)"+(f.formula.valid()?"="+f.formula.source:""),19);
                 double l=0;bool mark=w.objects.at(f.to).base!="N";
@@ -3208,8 +3239,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::EndChild();return true;
             }
             if(g.realLine()&&w.objects.at(f.to).realLine()&&g.form!=Form::Interval&&w.objects.at(f.to).form!=Form::Interval&&
-               !RibbonVisual::puncturedReal(notation(object))&&!RibbonVisual::puncturedReal(notation(f.to))&&
-               !RibbonVisual::puncturedReal(g.tex)&&!RibbonVisual::puncturedReal(w.objects.at(f.to).tex)&&w.realMap(arrow)){
+               !g.excludesZero()&&!w.objects.at(f.to).excludesZero()&&w.realMap(arrow)){
                 if(ImGui::GetContentRegionAvail().x>120)ImGui::SameLine();
                 if(ImGui::Button("Range"))ImGui::OpenPopup("realRange");
                 if(ImGui::BeginPopup("realRange")){
@@ -3224,8 +3254,8 @@ class MathSandbox final : public Panel, private MathDocument {
                 MathNotation::expression(edge(arrow)+"(x)"+(rule.empty()?"":"="+rule),19);
                 double l=v.domainCenter-v.domainRadius,r=v.domainCenter+v.domainRadius;
                 if(g.form==Form::Interval){
-                    l=g.tex.starts_with("(")?std::nextafter(g.lo,g.hi):g.lo;
-                    r=g.tex.ends_with(")")?std::nextafter(g.hi,g.lo):g.hi;
+                    l=g.lowerOpen()?std::nextafter(g.lo,g.hi):g.lo;
+                    r=g.upperOpen()?std::nextafter(g.hi,g.lo):g.hi;
                 }
                 float height=std::max(120.f,ImGui::GetContentRegionAvail().y-4);
                 v.realAxesDrawn=2;v.probe=RibbonVisual::realBands([&](double x){return w.evaluateReal(arrow,x).value_or(NAN);},
@@ -3925,7 +3955,7 @@ public:
             int flags=map&&properties.contains(map)?properties.at(map):0;
             Str caption;
             if(map){auto& f=w.arrows.at(map);caption=edge(map)+": "+notation(f.from)+"\\to "+notation(f.to);}
-            PropertiesPanel::draw(propertiesPanel,w,object,map,flags,w.objects.contains(object)?notation(object):Str{},caption,suffix);
+            PropertiesPanel::draw(propertiesPanel,w,object,map,flags,w.objects.contains(object)?notation(object):Str{},caption,suffix,!map&&historicalEnds.contains(object));
         }else propertiesPanel.cached.reset();
         probeWindow(suffix);
         analysisWindow(suffix);

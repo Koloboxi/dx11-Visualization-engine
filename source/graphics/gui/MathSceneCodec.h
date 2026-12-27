@@ -127,6 +127,8 @@ struct MathSceneCodec {
             {"statement",statement},{"lean",lean},
             {"proof",SceneJson::array()},{"currentStep",currentStep},
             {"categoryRecords",CategoryDiagram::encode(categories,w)}};
+        js["historicalEnds"]=SceneJson::array();
+        for(int k:d.historicalEnds)if(isNode(k))js["historicalEnds"].push_back(k);
         js["elementPins"]=SceneJson::array();
         for(auto& pin:elementPins)if(ElementProbes::canonical(w,pin.object,pin.value))
             js["elementPins"].push_back({pin.object,pin.slot,pin.value.coordinates,pin.value.scalar?SceneJson(*pin.value.scalar):SceneJson(nullptr),pin.value.tuple});
@@ -198,6 +200,7 @@ struct MathSceneCodec {
             const auto& list=m.at(key);require(list.is_array()&&list.size()<=4096,"Invalid ID list");
             for(auto& val:list){int k=integer(val,1,100000000);check(k);if constexpr(requires{target.insert(k);})target.insert(k);else target.push_back(k);}
         };
+        if(m.contains("historicalEnds")){ids(d.historicalEnds,"historicalEnds",node);for(int k:d.historicalEnds)require(!d.derived.contains(k)&&!d.auxiliary.contains(k),"Historical endpoint cannot be current");}
         ids(d.shownBasis,"shownBasis",node);for(int k:d.shownBasis)require(d.ownedBasis.contains(k),"Unknown hidden basis");
         ids(d.nodes,"nodes",node);ids(d.edges,"edges",arr);ids(d.chain,"chain",arr);
         for(size_t i=1;i<d.chain.size();i++)require(d.w.arrows.at(d.chain[i-1]).to==d.w.arrows.at(d.chain[i]).from,"Disconnected chain");

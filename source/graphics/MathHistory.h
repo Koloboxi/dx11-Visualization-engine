@@ -22,7 +22,7 @@ struct MathHistory {
         return a.categories!=b.categories||a.analysisLab!=b.analysisLab||a.analysisInputs!=b.analysisInputs||a.tensorInputs!=b.tensorInputs||a.groupExampleChoice!=b.groupExampleChoice||a.exampleOrder!=b.exampleOrder||a.exampleDivisor!=b.exampleDivisor||
             present(a.names)!=present(b.names)||present(a.nodeTex)!=present(b.nodeTex)||present(a.edgeTex)!=present(b.edgeTex)||
             props(a.properties)!=props(b.properties)||a.shownBasis!=b.shownBasis||a.ownedBasis!=b.ownedBasis||
-            a.chain!=b.chain||a.ends!=b.ends||a.derived!=b.derived||a.auxiliary!=b.auxiliary||a.curried!=b.curried||
+            a.chain!=b.chain||a.ends!=b.ends||a.historicalEnds!=b.historicalEnds||a.derived!=b.derived||a.auxiliary!=b.auxiliary||a.curried!=b.curried||
             a.polys!=b.polys||present(a.samples)!=present(b.samples);
     }
     void observe(const MathDocumentModel& current,bool held){

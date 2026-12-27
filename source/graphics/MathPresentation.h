@@ -23,9 +23,10 @@ struct Labels {
     const std::map<int,std::pair<int,bool>>& derived;
     const std::map<int,int>& properties;
     const std::map<int,MathDocumentModel::Ends>& ends;
+    const std::set<int>& historicalEnds;
     bool computed;
     Labels(const MathDocumentModel& d,bool computed=true):
-        w(d.w),names(d.names),nodeTex(d.nodeTex),edgeTex(d.edgeTex),derived(d.derived),properties(d.properties),ends(d.ends),computed(computed){}
+        w(d.w),names(d.names),nodeTex(d.nodeTex),edgeTex(d.edgeTex),derived(d.derived),properties(d.properties),ends(d.ends),historicalEnds(d.historicalEnds),computed(computed){}
     static Str id(int i) { return "X"+std::to_string(i); }
     static Str fid(int i) { return "f"+std::to_string(i); }
     Str name(int i) const {
@@ -70,6 +71,11 @@ struct Labels {
     }
     Str notation(int i){
         auto& current=w.objects.at(i);
+        if(historicalEnds.contains(i)){
+            if(names.contains(i)&&!names.at(i).empty())return names.at(i)+"^{\\mathrm{old}}";
+            Str label=nodeTex.contains(i)&&!nodeTex.at(i).empty()?nodeTex.at(i):groupFormula(current);
+            return "\\mathrm{snapshot}("+label+")";
+        }
         if(current.fullDefinition){
             if(current.presentationRank)return GroupConstructions::presentationLabel(current.presentationRank,current.relators);
             if(numberGroup(current))return "(\\mathbb{"+current.base+"},+)";

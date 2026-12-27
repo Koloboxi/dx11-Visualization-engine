@@ -3,6 +3,7 @@
 #include "Categorical.h"
 #include "GroupConstructions.h"
 #include "MathPresentation.h"
+#include "MathLiveConstruction.h"
 
 // Typed construction operations shared by controllers. No selection popup,
 // canvas, notation renderer or frame state is required.
@@ -80,10 +81,16 @@ inline int createFamily(MathDocumentModel& d,int a,int b,Morph cat,int kind,cons
     }
 // Actual graph mutation and its affected identities. Presentation-specific
 // endpoint refresh is an adapter operation, not a second map replacement.
-struct MapChange {std::set<int> changed;AtlasMapEdits::Batch tables;};
+struct MapChange {std::set<int> changed;AtlasMapEdits::Batch tables;MathLiveConstruction::Report live;};
 inline MapChange replaceMap(MathDocumentModel& d,int id,Arrow replacement,bool record=true){
         auto& w=d.w;auto& curried=d.curried;
         auto& original=w.arrows.at(id);
+        if(replacement.first||original.first||replacement.from!=original.from||replacement.to!=original.to||replacement.type!=original.type)
+            throw std::invalid_argument("Incompatible replacement");
+        if((!replacement.image.empty()||replacement.emptyMap)&&
+            !validMap(w.objects.at(replacement.from),w.objects.at(replacement.to),replacement.image,replacement.type))
+            throw std::invalid_argument("Invalid finite map replacement");
+        Workspace before=w;
         if(original.relation==Relation::Sequence)replacement.relation=Relation::Sequence;
         AtlasMapEdits::Batch history;
         if(!original.first&&!original.image.empty()&&original.image!=replacement.image&&
@@ -92,29 +99,44 @@ inline MapChange replaceMap(MathDocumentModel& d,int id,Arrow replacement,bool r
             // A table edit changes the function, not the role of the edge.
             replacement.relation=original.relation;replacement.regular=original.regular;replacement.projection=original.projection;
         }
-        auto changed=w.replace(id,std::move(replacement));
-        // A finite action and its permutation representation share the
-        // same data. The latter is the editable generator presentation.
-        for(auto [action,key]:curried)if(id==key&&w.arrows.contains(action)){
-            auto& rho=w.arrows.at(key);
-            if(rho.image.empty())continue;
-            auto alpha=w.arrows.at(action);
-            int n=w.objects.at(alpha.to).size();
-            for(int i=0;i<int(rho.image.size());i++){
-                Map permutation(n);std::iota(permutation.begin(),permutation.end(),0);
-                for(int rank=0;rank<rho.image[i];rank++)std::next_permutation(permutation.begin(),permutation.end());
-                std::copy(permutation.begin(),permutation.end(),alpha.image.begin()+n*i);
+        std::set<int> changed;
+        MathLiveConstruction::Report live;
+        try{
+            changed=w.replace(id,std::move(replacement));
+            // A finite action and its permutation representation share the
+            // same data. The latter is the editable generator presentation.
+            for(auto [action,key]:curried)if(id==key&&w.arrows.contains(action)){
+                auto& rho=w.arrows.at(key);
+                if(rho.image.empty())continue;
+                auto alpha=w.arrows.at(action);
+                int n=w.objects.at(alpha.to).size();
+                for(int i=0;i<int(rho.image.size());i++){
+                    Map permutation(n);std::iota(permutation.begin(),permutation.end(),0);
+                    for(int rank=0;rank<rho.image[i];rank++)std::next_permutation(permutation.begin(),permutation.end());
+                    std::copy(permutation.begin(),permutation.end(),alpha.image.begin()+n*i);
+                }
+                changed.merge(w.replace(action,std::move(alpha)));
             }
-            changed.merge(w.replace(action,std::move(alpha)));
+            live=MathLiveConstruction::rebuild(before,w,changed);
+        }catch(...){
+            // Workspace::replace is intentionally a low-level mutator.
+            // A document command must not expose a partially materialized
+            // direct edit if a composition/recipe throws while applying it.
+            w=std::move(before);throw;
         }
+        changed.insert(live.changedArrows.begin(),live.changedArrows.end());
+        // A pin is an element, not merely an old integer position. If the
+        // carrier enumeration changed, a stale pin cannot be transported.
+        std::erase_if(d.elementPins,[&](const auto& pin){return live.changedCarriers.contains(pin.object);});
         for(int k:changed)d.properties.erase(k);
-        return {std::move(changed),std::move(history)};
+        return {std::move(changed),std::move(history),std::move(live)};
     }
 inline void normalizeAuthoredCarriers(MathDocumentModel& d){
         auto& w=d.w;MathPresentation::Labels labels(d);
         for(auto& [i,g]:w.objects){
             auto d=g.authoredNumberDomain(labels.notation(i));
-            if(Algebra::puncturedRealLabel(labels.notation(i))&&g.abstract()&&!g.freeWord&&!g.rank){g.tex=labels.notation(i);g.base="R";g.rank=1;}
+            if(Algebra::puncturedRealLabel(labels.notation(i))&&g.abstract()&&!g.freeWord&&!g.rank){g.tex=labels.notation(i);g.base="R";g.rank=1;g.setExcludedZero(true);}
+            if(g.abstract()&&g.rank==1&&g.base=="R"&&Algebra::puncturedRealLabel(labels.notation(i)))g.setExcludedZero(true);
             if(d!=Algebra::NumberDomain::None&&!g.rank){
                 g.rank=1;
                 switch(d){
@@ -132,9 +154,10 @@ inline void normalizeAuthoredCarriers(MathDocumentModel& d){
     }
 inline int interval(MathDocumentModel& d,double a,double b,float x,float y,Str tex="",int parent=0){
         auto& w=d.w;
-        Group g{Kind::Abstract,1,1};
-        g.structure=Structure::Set;g.form=Form::Interval;g.lo=a;g.hi=b;g.parent=parent;
-        g.alias="Interval";g.base="R";g.rank=1;
+        // A caller-supplied authored interval expression may specify open
+        // endpoints; after construction its caption cannot modify membership.
+        auto g=Group::realInterval(a,b,tex.starts_with("("),tex.ends_with(")"));
+        g.parent=parent;g.alias="Interval";
         g.tex=tex.empty()?"["+MathPresentation::decimal(a)+","+MathPresentation::decimal(b)+"]":tex;
         int k=w.add(g);
         w.objects.at(k).x=x;w.objects.at(k).y=y;

@@ -21,7 +21,7 @@ NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE_WITH_DEFAULT(Group,kind,n,m,a,b,x,y,alias,str
     embedding,products,generators,labels,tex,rank,freeWord,freeBasis,symbolicFree,integerStep,base,form,
     lo,hi,divisor,subgroup,ambient,unionSet,ringProducts,ringUnit,constructionKind,constructionCategory,
     constructionFactors,constructionArrows,constructionExact,constructionEdges,emptySet,graphOf,detachedConstruction,basisBlocks,fullDefinition,
-    presentationRank,relators,presentedGenerators,homSource,homTarget,homCategory,homKind)
+    presentationRank,relators,presentedGenerators,homSource,homTarget,homCategory,homKind,domainRestrictions)
 NLOHMANN_DEFINE_TYPE_NON_INTRUSIVE(BasisTerm,source,target,coefficient,stride,shift,only)
 inline void to_json(nlohmann::json& j,const Arrow& f){
     std::vector<std::string> coordinates;for(auto& p:f.coordinateFormulas)coordinates.push_back(p.source);
@@ -85,7 +85,13 @@ inline void validateGroup(const Json& j,Group& g){
     if(j.contains("homCategory"))integer(j.at("homCategory"),0,int(Morph::Formal));
     for(auto key:{"homSource","homTarget"})if(j.contains(key))integer(j.at(key),0,100000000);
     if(j.contains("relators"))require(j.at("relators").is_array()&&j.at("relators").size()<=32,"Too many relations");
-    g=j.get<Group>();int n=g.size();
+    if(j.contains("domainRestrictions"))integer(j.at("domainRestrictions"),0,OpenLower|OpenUpper|ExcludeZero);
+    g=j.get<Group>();
+    // Version 1 archives before typed bounds stored closure in original TeX.
+    // Normalize once at import. New archives retain explicit flags even
+    // when TeX is a non-descriptive display name.
+    g.migrateLegacyNumberCarrier();
+    int n=g.size();
     integer(j.at("a"),0,std::max(0,n-1));integer(j.at("b"),0,std::max(0,n-1));
     require(!g.emptySet||(g.kind==Kind::Cyclic&&g.n==1&&g.m==1&&g.set()&&g.labels.empty()),"Invalid empty set");
     require(!g.abstract()||n==1,"Invalid abstract carrier");

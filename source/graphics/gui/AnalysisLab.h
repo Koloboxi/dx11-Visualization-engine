@@ -47,7 +47,7 @@ inline State bind(const Workspace& w,int k,int mode){
 inline S display(double v){return RibbonVisual::decimal(v);}
 inline bool inClosedSegment(const Group& g,double l,double r) {
     return l<r&&MapPlot::allowedScalar(g,l)&&MapPlot::allowedScalar(g,r)&&
-        (!MapPlot::puncturedReal(g.tex)||l*r>0);
+        (!g.excludesZero()||l*r>0);
 }
 // Strictly open intervals must overlap, not just touch. Greedy selection
 // maximizes the right endpoint of the covered connected component at

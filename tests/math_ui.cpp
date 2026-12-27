@@ -514,7 +514,7 @@ struct SandboxTest {
                std::abs(real.valueAt(real.pos(point).x)-.137)<1e-7);
         // Interval endpoints live at their exact affine coordinates; open
         // ends never become model elements. R* excludes zero.
-        Group interval=r;interval.form=Form::Interval;interval.lo=-1;interval.hi=2;interval.tex="(-1,2]";
+        Group interval=r;interval.form=Form::Interval;interval.lo=-1;interval.hi=2;interval.tex="(-1,2]";interval.setIntervalRestrictions(true,false);
         Strip segment;realRow(probe,v,segment,c,320,18,&interval);
         assert(segment.realAxis&&segment.boundedAxis&&!segment.containsReal(-1)&&segment.containsReal(2));
         assert(segment.realAnchor(-1,true)==-1&&segment.realAnchor(.53,true)>=0);

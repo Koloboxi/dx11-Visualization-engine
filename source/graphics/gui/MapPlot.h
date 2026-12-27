@@ -36,10 +36,9 @@ struct Data {
 };
 inline bool puncturedReal(const S& label){return puncturedRealLabel(label);}
 inline bool scalar(const Group& g){return isScalarCarrier(g);}
-inline bool real(const Group& g){return scalar(g)&&(g.base=="R"||g.form==Form::Interval);}
+inline bool real(const Group& g){return g.realLine();}
 inline bool coordinate(const Group& g){
-    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank>=1&&g.rank<=26&&
-        (g.base=="Z"||g.base=="Q"||g.base=="R"||g.base=="C"||g.base=="N");
+    auto c=g.numericCarrier();return c&&c->dimension>=1&&c->dimension<=26;
 }
 inline bool allowedScalar(const Group& g,double x){return allowsScalar(g,x);}
 inline bool scalarMap(const Workspace& w,int id,int depth=0){
@@ -225,7 +224,7 @@ inline Data build(const Workspace& w,int id,Options o){
             auto& p=d.points[i-1];auto& q=d.points[i];
             if(!p.valid||!q.valid||p.y<d.bottom||p.y>d.top||q.y<d.bottom||q.y>d.top)continue;
             if(std::abs(q.y-p.y)>span*.45)continue;
-            if((puncturedReal(g.tex)&&p.x*q.x<0)||(puncturedReal(h.tex)&&p.y*q.y<0))continue;
+            if((g.excludesZero()&&p.x*q.x<0)||(h.excludesZero()&&p.y*q.y<0))continue;
             bool safe=true;
             // Do not join across undefined probes or steep sampled jumps.
             // No finite sampling algorithm can certify global continuity.

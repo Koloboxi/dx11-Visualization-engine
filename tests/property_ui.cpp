@@ -111,30 +111,66 @@ struct SandboxTest {
         auto m=FiniteDiagram::universal(s.w,old,{a,b});assert(m&&m->exact);
         int u=FiniteDiagram::addMediator(s.w,*m);
         s.selectNode(old);frame();assert(row(s,"Limit").status==Status::Exact);
-        const auto initialCaption=s.notation(old);
-        s.histories[s.active]={};s.captureHistory();
+        s.names[old]="L";auto& oldCarrier=s.w.objects.at(old);oldCarrier.x=.41f;oldCarrier.y=.7f;
+        s.views[0].mode=MathDocument::Ribbons;s.views[0].whole=true;
+        assert(ElementProbes::toggle(s.elementPins,s.w,old,{{2},{}}));
+        frame();s.histories[s.active]={};s.captureHistory();
         int g=f.arrows[1];auto replacement=s.w.arrows.at(g);replacement.image={1,1};
         s.updateMap(g,replacement);
-        s.selectNode(old);frame();assert(row(s,"Limit").status==Status::Detached);
-        assert(s.notation(old).find("snapshot")!=std::string::npos&&s.notation(old)!=initialCaption);
+        s.selectNode(old);frame();
+        assert(row(s,"Limit").status==Status::Exact&&s.w.objects.at(old).size()==4);
+        assert(s.w.objects.at(old).constructionArrows==canonical&&s.w.objects.at(old).x==.41f);
+        assert(s.notation(old)=="L"&&s.w.arrows.at(u).universalKind&&FiniteDiagram::validMediator(s.w,u));
+        assert(s.edge(u).find("\\exists!")!=std::string::npos);
+        assert(s.elementPins.empty()); // index 2 would represent another tuple
+        auto loaded=s.decodeScene(s.sceneJson());assert(loaded.doc.w.sameState(s.w));
+        s.captureHistory();assert(s.historyStep(false));s.selectNode(old);frame();
+        assert(row(s,"Limit").status==Status::Exact&&s.w.objects.at(old).size()==3&&s.w.objects.at(old).constructionArrows==canonical);
+        assert(s.historyStep(true));s.selectNode(old);frame();
+        assert(row(s,"Limit").status==Status::Exact&&s.w.objects.at(old).size()==4);
+        // An ordinary authored map from L to X is not a construction
+        // recipe. A 4→3 change would silently retarget its element indices.
+        int x=s.w.add(FiniteDiagram::carrier(2,Morph::Function));
+        int authored=s.w.link(old,x,{0,1,1,0},false,Morph::Function);
+        auto previous=s.w.arrows.at(authored);frame();
+        replacement.image={1,0};s.updateMap(g,replacement);
+        s.selectNode(old);frame();
+        assert(row(s,"Limit").status==Status::Detached&&s.w.objects.at(old).size()==4);
+        assert(s.w.arrows.at(authored).sameState(previous)&&s.notation(old).find("old")!=std::string::npos);
         assert(!s.w.arrows.at(u).universalKind&&s.edge(u).find("\\exists!")==std::string::npos);
         for(int k:canonical)assert(s.w.arrows.contains(k));
-        auto loaded=s.decodeScene(s.sceneJson());assert(loaded.doc.w.sameState(s.w));
-        assert(loaded.doc.w.objects.at(old).detachedConstruction==FiniteDiagram::Limit);
-        s.captureHistory();assert(s.historyStep(false));s.selectNode(old);frame();
-        assert(row(s,"Limit").status==Status::Exact&&s.notation(old)==initialCaption);
-        assert(s.w.arrows.at(u).universalKind&&s.edge(u).find("\\exists!")!=std::string::npos);
-        assert(s.historyStep(true));s.selectNode(old);frame();assert(row(s,"Limit").status==Status::Detached);
-        s.categoryLimit(c,f,false);frame();assert(s.w.objects.at(s.object).size()==4);
-        assert(row(s,"Limit").status==Status::Exact);
-        s.selectArrow(g);frame();assert(row(s,"Injective").status==Status::Refuted);
-        // Inspector recomputes when the same selected map changes again.
-        replacement.image={1,0};s.updateMap(g,replacement);frame();
-        assert(row(s,"Injective").status==Status::Exact);
+        auto detached=s.decodeScene(s.sceneJson());assert(detached.doc.w.sameState(s.w));
+        assert(detached.doc.w.objects.at(old).detachedConstruction==FiniteDiagram::Limit);
+        s.categoryLimit(c,f,false);frame();int current=s.object;
+        assert(current!=old&&s.w.objects.at(current).size()==3&&row(s,"Limit").status==Status::Exact);
+        s.selectArrow(g);frame();assert(row(s,"Injective").status==Status::Exact);
+        replacement.image={1,1};s.updateMap(g,replacement);frame();
+        assert(row(s,"Injective").status==Status::Refuted&&s.w.objects.at(current).size()==4);
         assert(s.propertiesPanel.key==g&&s.propertiesPanel.isArrow);
-        // Check the user-named old result still carries a visible old label.
-        s.names[old]="L";assert(s.notation(old).find("old")!=std::string::npos);
-        std::cout<<"Property window: top-panel click, selection, 3→4 tuples, stale notation, existing links and mediator, JSON, undo/redo, live map evidence\n";
+        std::cout<<"Property window: live 3→4 tuple limit and mediator with stable IDs, JSON, undo/redo; unsafe attached map retained as snapshot\n";
+    }
+    static void endpointUI(){
+        using namespace Algebra;using MathProperties::Status;
+        MathSandbox s;
+        auto frame=[&](){ImGui::NewFrame();s.Draw(0);ImGui::Render();assert(ImGui::GetDrawData()->TotalVtxCount>0);};
+        s.propertiesPanel.open=true;s.toggleEnds(1,true,true);frame();
+        auto e=s.ends.at(1);int K=s.w.arrows.at(e.kernel).from,Q=s.w.arrows.at(e.cokernel).to;
+        s.names[K]="K";auto replacement=s.w.arrows.at(1);replacement.image=Map(6,0);
+        s.updateMap(1,replacement);frame();
+        assert(s.ends.at(1).kernel==e.kernel&&s.ends.at(1).cokernel==e.cokernel);
+        assert(s.w.objects.at(K).size()==6&&s.w.objects.at(Q).size()==3);
+        int target=s.w.add({Kind::Cyclic,6,1});
+        int attached=s.w.link(K,target,{0,1,2,3,4,5});
+        auto original=s.w.arrows.at(attached);frame();
+        replacement.image={0,1,2,0,1,2};s.updateMap(1,replacement);frame();
+        s.selectNode(K);frame();
+        assert(s.historicalEnds.contains(K)&&s.w.arrows.at(attached).sameState(original));
+        assert(row(s,"Kernel/cokernel").status==Status::Detached);
+        int current=s.w.arrows.at(s.ends.at(1).kernel).from;
+        assert(current!=K&&s.w.objects.at(current).size()==2&&s.w.objects.at(K).size()==6);
+        auto decoded=s.decodeScene(s.sceneJson());assert(decoded.doc.historicalEnds==s.historicalEnds);
+        assert(decoded.doc.w.sameState(s.w));
+        std::cout<<"Endpoint UI: computed kernel/cokernel IDs, snapshot status and new kernel beside preserved user map, scene JSON\n";
     }
 };
 int main(){
@@ -142,5 +178,5 @@ int main(){
     io.BackendFlags|=ImGuiBackendFlags_RendererHasVtxOffset;
     UiTheme::apply(false);MathNotation::fonts();
     assert(MathNotation::formulae.size()>=600);
-    MathSandbox s;SandboxTest::run(s);SandboxTest::propertyMenu();ImGui::DestroyContext();
+    MathSandbox s;SandboxTest::run(s);SandboxTest::endpointUI();SandboxTest::propertyMenu();ImGui::DestroyContext();
 }

@@ -1,6 +1,7 @@
 ﻿#pragma once
 #include <set>
 #include "RealFormula.h"
+#include "CarrierTypes.h"
 #include <algorithm>
 #include <cmath>
 #include <map>
@@ -12,61 +13,47 @@
 #include <vector>
 
 namespace Algebra {
-using Map = std::vector<int>;
-enum class Structure { Group, Set, Ring, Module, Ideal };
-enum class Morph { Group, Function, Ring, Module, Formal };
-enum class Form { Auto, Set, Group, Cyclic, Quotient, Cosets, Interval, Product, Ring, Module, Zero, Category };
-enum class Relation { Map, Inclusion, Projection, Action, Sequence, Operation };
-enum class Kind { Cyclic, Dihedral, Product, Abstract, Tabulated };
-enum class NumberDomain { None, Natural, Integer, Rational, Real, Complex };
-
-// Normal form r^i s^j, indexed by i + n*j. For a direct product s commutes
-// with r. For D_n, s^2=1 and s r s = r^-1.
-struct Group {
-    Kind kind;
-    int n, m;
-    int a = 1, b = 1;
-    float x = 0, y = 0;
-    std::string alias;
-    Structure structure=Structure::Group;
-    int scalars=0, action=0, parent=0;
-    Map embedding;
-    Map products, generators;
-    std::vector<std::string> labels;
-    std::string tex;
-    int rank=0; // -1 for a countable basis
-    bool freeWord=false;
-    int freeBasis=0;
-    bool symbolicFree=false;
-    int integerStep=1;
-    std::string base;
-    Form form=Form::Auto;
-    double lo=-1,hi=1;
-    std::string divisor;
-    int subgroup=0,ambient=0;
-    bool unionSet=false;
-    // The usual residue rings use modular arithmetic; finite ring products
-    // have an independent multiplicative table and unit, not an additive table.
-    Map ringProducts;
-    int ringUnit=-1;
-    int constructionKind=0,constructionCategory=0; // 1 product, 2 coproduct; Morph category
-    Map constructionFactors,constructionArrows;
-    // Indexed diagram edges are flattened triples (source index,target index,arrow ID).
-    Map constructionEdges;
-    bool constructionExact=false;
-    bool emptySet=false; // finite empty carrier, n=m=1 sentinel (no elements)
-    int graphOf=0; // original arrow for a graph object
-    int detachedConstruction=0; // historical result; no current universal certificate
-    int basisBlocks=1; // countable families, interleaved by index
-    bool fullDefinition=false;
-    int presentationRank=0;
-    std::vector<Map> relators;
-    Map presentedGenerators;
-    int homSource=0,homTarget=0,homCategory=0,homKind=0;
-    int families()const{return rank<0?basisBlocks:rank;}
-    int ringOne()const{return ringUnit<0?1%n:ringUnit;}
-    int ringMul(int u,int v)const{return ringProducts.empty()?u*v%n:ringProducts.at(u*size()+v);}
-    void clearConstruction(){constructionKind=constructionCategory=0;constructionFactors.clear();constructionArrows.clear();constructionEdges.clear();constructionExact=false;graphOf=0;}
+// Compatibility façade for the established Group callsites. Its actual
+// storage now has independent carrier/law/definition/presentation roles.
+struct Group : CarrierStorage, AlgebraicStructure, ObjectDefinition, ObjectPresentation {
+    Group()=default;
+    Group(Kind kind,int n,int m,int a=1,int b=1):CarrierStorage(kind,n,m){this->a=a;this->b=b;}
+    // Typed construction API for new code; the compatibility constructor is
+    // retained for existing authored algebra calculations.
+    static Group numeric(NumberDomain domain,int dimensions=1,int step=1){
+        if(domain==NumberDomain::None||dimensions==0||dimensions< -1||step<0)throw std::invalid_argument("Invalid numeric carrier");
+        Group g{Kind::Abstract,1,1};g.base=numberSymbol(domain);g.rank=dimensions;g.integerStep=step;
+        g.domainRestrictions=ClosedDomain;
+        return g;
+    }
+    static Group realInterval(double lower,double upper,bool openLower=false,bool openUpper=false){
+        if(!std::isfinite(lower)||!std::isfinite(upper)||lower>upper)throw std::invalid_argument("Invalid interval bounds");
+        Group g=numeric(NumberDomain::Real);g.structure=Structure::Set;g.form=Form::Interval;g.lo=lower;g.hi=upper;
+        g.setIntervalRestrictions(openLower,openUpper);return g;
+    }
+    Carrier carrier()const{return CarrierStorage::carrier(form);}
+    std::optional<NumericCarrier> numericCarrier()const{return CarrierStorage::numericCarrier(form);}
+    // Old authored records may encode only interval closure or punctured R
+    // in the original TeX. Normalize before inserting them in a workspace.
+    // An explicitly specified domain always wins over a decorative label.
+    void normalizeLegacyCarrier(){
+        if(domainRestrictions>=0)return;
+        domainRestrictions=ClosedDomain;
+        if(form==Form::Interval)setIntervalRestrictions(tex.starts_with("("),tex.ends_with(")"));
+        else if(abstract()&&rank==1&&base=="R"&&puncturedRealLabel(tex))setExcludedZero(true);
+    }
+    // Only the import path of an old v1 document can derive an original
+    // authored number domain from a caption. Stored typed domains win.
+    void migrateLegacyNumberCarrier(){
+        if(domainRestrictions>=0)return;
+        if(abstract()&&!rank&&!freeWord&&!symbolicFree&&base.empty()){
+            auto d=form==Form::Interval||puncturedRealLabel(tex)?NumberDomain::Real:authoredNumberDomain();
+            if(d!=NumberDomain::None){base=numberSymbol(d);rank=1;}
+        }
+        normalizeLegacyCarrier();
+    }
+    int ringOne()const{return multiplicativeUnit({kind,n,m,emptySet});}
+    int ringMul(int u,int v)const{return multiplyRing({kind,n,m,emptySet},u,v);}
     // Authoring migration only: old atlas records encode number carriers
     // in the original TeX. Interactive captions must never change a type.
     NumberDomain authoredNumberDomain(const std::string& label="")const{
@@ -81,25 +68,21 @@ struct Group {
         }
         return NumberDomain::None;
     }
-    NumberDomain numbers()const{return authoredNumberDomain();}
+    NumberDomain numbers()const{
+        if(!abstract()||freeWord||symbolicFree||module()||form==Form::Interval||form==Form::Product||form==Form::Category||
+           form==Form::Quotient||form==Form::Zero||rank!=1||integerStep!=1)return NumberDomain::None;
+        return numberDomain(base);
+    }
     bool operator==(const Group&)const=default;
-    bool realLine()const{return abstract()&&rank==1&&base=="R";}
-    bool lattice()const{return abstract() && rank!=0 && !freeWord && base=="Z";}
+    bool realLine()const{auto c=numericCarrier();return c&&c->scalar()&&c->domain==NumberDomain::Real;}
+    bool lattice()const{auto c=numericCarrier();return c&&c->domain==NumberDomain::Integer;}
     bool strips()const{return abstract() && rank!=0 && !freeWord;}
     int scalar(int r,int x)const{
         if(scalars<=0)throw std::invalid_argument("Finite scalar action is undefined");
         int a=action==2?r/scalars:r%scalars;
         return power(x,a);
     }
-    bool set()const{return structure==Structure::Set;}
-    bool ring()const{return structure==Structure::Ring;}
-    bool module()const{return structure==Structure::Module||structure==Structure::Ideal;}
-    int size() const { return emptySet?0:n*m; }
-    int mul(int u, int v) const {
-        if(kind==Kind::Tabulated)return products.at(u*size()+v);
-        int sign = kind == Kind::Dihedral && u/n ? -1 : 1;
-        return (u%n + sign*(v%n) + n)%n + n*((u/n + v/n)%m);
-    }
+    int mul(int u,int v)const{return multiply({kind,n,m,emptySet},u,v);}
     int power(int u, int k) const {
         int v = 0;
         while (k-- > 0) v = mul(v,u);
@@ -128,7 +111,6 @@ struct Group {
         if (!i) return "e";
         return (i%n ? "r"+std::to_string(i%n) : "") + std::string(i/n ? "s" : "");
     }
-    bool abstract() const { return kind == Kind::Abstract; }
 };
 
 inline Group permutations(int degree,bool even){
@@ -242,38 +224,22 @@ inline std::vector<Map> hom(const Group& g, const Group& h,size_t budget=std::nu
 }
 
 inline bool coordinateCarrier(const Group& g){
-    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank>=1&&g.rank<=26&&
-        (g.base=="R"||g.base=="Q"||g.base=="N"||g.base=="Z");
+    auto c=g.numericCarrier();return c&&c->coordinates();
 }
-inline bool realCoordinates(const Group& g){return coordinateCarrier(g)&&g.base=="R";}
-inline int coordinateDimension(const Group& g){return g.abstract()?coordinateCarrier(g)?g.rank:0:1;}
-inline bool puncturedRealLabel(const std::string& label){
-    return label=="R^*"||label=="R*"||label=="\\mathbb{R}^*"||label=="\\mathbb{R}^{*}"||
-        label=="\\mathbb{R}^\\times"||label=="\\mathbb{R}^{\\times}";
+inline bool realCoordinates(const Group& g){auto c=g.numericCarrier();return c&&c->coordinates()&&c->domain==NumberDomain::Real;}
+inline int coordinateDimension(const Group& g){
+    if(auto finite=g.finiteCardinality())return 1;
+    auto c=g.numericCarrier();return c&&c->coordinates()?c->dimension:0;
 }
-inline bool isScalarCarrier(const Group& g){
-    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.rank==1&&
-        (g.base=="R"||g.base=="Q"||g.base=="Z"||g.base=="N"||g.form==Form::Interval);
-}
-inline bool allowsScalar(const Group& g,double x){
-    if(!isScalarCarrier(g)||!std::isfinite(x)||(puncturedRealLabel(g.tex)&&x==0))return false;
-    if(g.form==Form::Interval&&(x<g.lo||x>g.hi||
-        (g.tex.starts_with("(")&&x==g.lo)||(g.tex.ends_with(")")&&x==g.hi)))return false;
-    if(g.base=="N")return x>=0&&std::floor(x)==x;
-    if(g.base=="Z")return std::floor(x)==x&&(g.integerStep?std::fmod(x,g.integerStep)==0:x==0);
-    // Rational data here are floating samples, not exact rationality evidence.
-    return true;
-}
+inline bool isScalarCarrier(const Group& g){auto c=g.numericCarrier();return c&&c->scalar();}
+inline bool allowsScalar(const Group& g,double x){auto c=g.numericCarrier();return c&&c->scalar()&&c->contains(x);}
 inline bool allowsCoordinates(const Group& g,const std::vector<double>& x){
-    if(isScalarCarrier(g))return x.size()==1&&allowsScalar(g,x[0]);
-    if(coordinateDimension(g)!=int(x.size())||g.emptySet||x.empty())return false;
-    for(double v:x){
-        if(!std::isfinite(v))return false;
-        if(!g.abstract()&&(std::floor(v)!=v||v<0||v>=g.size()))return false;
-        if(g.base=="N"&&(std::floor(v)!=v||v<0))return false;
-        if(g.base=="Z"&&(std::floor(v)!=v||(g.integerStep?std::fmod(v,g.integerStep)!=0:v!=0)))return false;
-    }
-    return true;
+    if(x.empty())return false;
+    auto carrier=g.carrier();
+    if(auto finite=std::get_if<FiniteCarrier>(&carrier))return x.size()==1&&finite->contains(x.front());
+    auto c=std::get_if<NumericCarrier>(&carrier);
+    return c&&c->coordinates()&&c->dimension==int(x.size())&&
+        std::all_of(x.begin(),x.end(),[&](double v){return c->contains(v);});
 }
 inline bool coordinateFormulaEndpoints(const Group& g,const Group& h){
     return coordinateCarrier(g)&&coordinateCarrier(h)&&h.base=="R"&&(g.rank>1||h.rank>1);
@@ -748,6 +714,7 @@ struct Workspace {
         return k;
     }
     int add(Group group) {
+        group.normalizeLegacyCarrier();
         if(group.size()<=1) group.a=group.b=0;
         int id = nextObject++;
         int slot = (id-1)%9;

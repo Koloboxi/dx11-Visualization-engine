@@ -542,8 +542,7 @@ to construct an ImGui window to create or edit an algebraic document.
   dependent certificates transitively without deleting user objects or maps.
   The old carrier is an explicitly detached snapshot: arbitrary downstream
   maps cannot safely be retyped automatically when carrier cardinalities
-  change. Live reconstruction of general dependent subobjects is a separate
-  next step.
+  change. Supported live reconstruction and its safe fallback are described below.
 - **Numerical evaluation:** `Workspace::evaluateScalar` and
   `evaluateCoordinateResult` return checked numerical results or structured
   failures (unsupported, outside domain/codomain, undefined, budget). All
@@ -570,3 +569,51 @@ The `math_architecture` regression compiles the model/commands/atlas/history
 without ImGui and exercises typed constructions, numerical failures,
 transitive certificate invalidation and scene navigation. The existing UI
 regressions exercise actual panes, including traversal of scene history.
+
+### Typed carriers and live construction updates
+
+`CarrierTypes.h` separates the mathematical carrier, operations, construction
+definition and presentation storage. `Group` remains a compatibility façade
+for old constructors and version-1 JSON. New code can use the typed
+`Carrier` discriminant (finite indexed, numeric, free-word, symbolic-free,
+presented-word and opaque carriers), `finiteCardinality()`, `numericCarrier()`,
+and explicit interval factories. Finite cardinality is no longer inferred
+from the abstract carrier's historical size sentinel. Optional
+`domainRestrictions` persists open/closed bounds and excluded zero; older
+v1 records are migrated from their original authored notation on import.
+Interactive captions and renames never determine interval membership.
+Numeric evaluation and presentation inspect the same typed restriction data.
+
+A document map edit invokes `MathLiveConstruction.h` using the previous
+recorded recipes and the actual edited graph. It computes the affected closure,
+re-materializes supported exact finite products/coproducts and limits/colimits,
+graph objects, checked universal mediators and compositions, and verifies the
+whole candidate against the graph codec. Objects, canonical maps, and
+reconstructible universal arrows retain IDs, positions and user names.
+For instance changing a finite cospan can turn the same three-element pullback
+into a four-element pullback. The matching projections and any still-compatible
+checked mediators update rather than creating duplicate objects.
+
+The transaction is deliberately conservative: unsupported symbolic
+constructions, incompatible cones, user-edited canonical legs, or arbitrary
+authored arrows on a re-enumerated carrier prevent replacing that affected
+closure. The edited input remains, but old carriers and links remain as
+explicit detached snapshots. There is no global transport rule for arbitrary
+user maps. Pins on a changed enumeration are cleared, not reassigned to
+unrelated values. Parameterized graph recipes update via the actual underlying
+map, not by approximating the domain as a finite list.
+
+Finite kernel/cokernel endpoints also refresh in place via
+`MathEndpointRefresh.h` if their carrier and leg can safely be replaced.
+When an attached map would be reinterpreted, a fresh current endpoint is
+created beside the retained historical endpoint; its prior links and name
+remain intact. Optional `historicalEnds` records in v1 document JSON preserve
+this distinction. The property inspector describes that snapshot and the
+last live construction update. These edits participate in document Undo/Redo.
+
+The added `typed_carriers`, `math_live_construction` and
+`math_endpoint_refresh` portable regressions exercise typed bounds and old
+JSON migration, stable object and arrow identities, exact commuting maps,
+unsafe fallback, element pin invalidation and scene roundtrips. The actual
+property/scene UI regression checks the same three-to-four-tuple update,
+undo/redo and retained user-attached endpoints.

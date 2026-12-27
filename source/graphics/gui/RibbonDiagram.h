@@ -141,11 +141,11 @@ inline void intervals(auto& c,auto& view,const Workspace& w,const Slice& s,auto 
         auto at=[&](double x){return delta.x+20+width*float((x-lo)/std::max(1e-14,hi-lo)-.5);};
         float y=delta.y+(j-(order.size()-1)*.5f)*step,a=at(g.lo),b=at(g.hi);
         if(hot)c.dl->AddLine(c.at(at(probe),y-step*.5f),c.at(at(probe),y+step*.5f),gold,1.3f);
-        C col=hot&&probe>=g.lo&&probe<=g.hi&&!(g.tex.starts_with("(")&&probe==g.lo)&&!(g.tex.ends_with(")")&&probe==g.hi)?gold:j%2?mint:blue;
+        C col=hot&&probe>=g.lo&&probe<=g.hi&&!(g.lowerOpen()&&probe==g.lo)&&!(g.upperOpen()&&probe==g.hi)?gold:j%2?mint:blue;
         c.formula(delta.x+47-c.width/2,y,name(id),white,16);
         c.dl->AddLine(c.at(at(lo),y),c.at(at(hi),y),fade(muted,75));
         c.dl->AddLine(c.at(a,y),c.at(b,y),col,4*c.z);
-        bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
+        bool openL=g.lowerOpen(),openR=g.upperOpen();
         if(openL)c.dl->AddCircle(c.at(a,y),4*c.z,col);else c.dl->AddCircleFilled(c.at(a,y),4*c.z,col);
         if(openR)c.dl->AddCircle(c.at(b,y),4*c.z,col);else c.dl->AddCircleFilled(c.at(b,y),4*c.z,col);
         c.formula((a+b)*.5f,y-15,S(openL?"(":"[")+decimal(g.lo)+","+decimal(g.hi)+(openR?")":"]"),col,15);
@@ -663,10 +663,7 @@ inline void scroll(auto& state,bool hold,bool wheel){
     if(std::abs(state.goal-state.offset)<.002f)state.offset=state.goal;
 }
 using MapPlot::puncturedReal;
-inline bool realCarrier(const Group& g,NumberDomain label=NumberDomain::None,const S& name=""){
-    return g.abstract()&&!g.freeWord&&!g.symbolicFree&&g.form!=Form::Category&&
-           (g.form==Form::Interval||g.realLine()||label==NumberDomain::Real||puncturedReal(g.tex));
-}
+inline bool realCarrier(const Group& g,NumberDomain=NumberDomain::None,const S& = ""){return g.realLine();}
 inline void realRow(auto& c,auto& v,Strip& a,int id,float width,float hh,const Group* interval=nullptr,bool excludeZero=false){
     a.realAxis=true;a.excludeZero=excludeZero;a.boundedAxis=interval!=nullptr;a.numeric=NumberDomain::Real;
     a.cells.clear();a.values.clear();a.samples.clear();a.positions.clear();a.sampleWitnesses.clear();
@@ -674,7 +671,7 @@ inline void realRow(auto& c,auto& v,Strip& a,int id,float width,float hh,const G
     a.axisLeft=a.x-extent;a.axisRight=a.x+extent;a.half=hh;a.pitch=extent/4;
     if(interval){
         a.axisLo=interval->lo;a.axisHi=interval->hi;
-        a.openLeft=interval->tex.starts_with("(");a.openRight=interval->tex.ends_with(")");
+        a.openLeft=interval->lowerOpen();a.openRight=interval->upperOpen();
         if(a.axisHi==a.axisLo){
             a.axisLeft=a.axisRight=a.x;if(!a.openLeft&&!a.openRight)a.realAnchor(a.axisLo);return;
         }
@@ -1456,7 +1453,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             }else if(railBases.contains(key(id))){
                 basisRow(c,view,a,w,railBases.at(key(id)),width,hh);
             }else if(realCarrier(g,a.numeric,name(key(id)))){
-                realRow(c,view,a,id,width,hh,g.form==Form::Interval?&g:nullptr,puncturedReal(g.tex));
+                realRow(c,view,a,id,width,hh,g.form==Form::Interval?&g:nullptr,g.excludesZero());
                 if(c.hit((a.axisLeft+a.axisRight)*.5f,a.y,std::max(5.f,(a.axisRight-a.axisLeft)*.5f),hh)){
                     double value=a.axisRight==a.axisLeft?a.axisLo:a.valueAt(c.mouse.x);
                     // Exact probe of the coordinate at the pointer, not a grid index.
@@ -2009,9 +2006,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                         // The bounded interval is a horizontal segment,
                         // with its real endpoints (never an endless rail).
                         c.dl->AddLine(c.at(l,row.y),c.at(r,row.y),base,3*c.z);
-                        if(factor.tex.starts_with("("))c.dl->AddCircle(c.at(l,row.y),4*c.z,base);
+                        if(factor.lowerOpen())c.dl->AddCircle(c.at(l,row.y),4*c.z,base);
                         else c.dl->AddCircleFilled(c.at(l,row.y),4*c.z,base);
-                        if(factor.tex.ends_with(")"))c.dl->AddCircle(c.at(r,row.y),4*c.z,base);
+                        if(factor.upperOpen())c.dl->AddCircle(c.at(r,row.y),4*c.z,base);
                         else c.dl->AddCircleFilled(c.at(r,row.y),4*c.z,base);
                         text(l,row.y+10,decimal(factor.lo),44,muted,11);
                         text(r,row.y+10,decimal(factor.hi),44,muted,11);

@@ -135,9 +135,9 @@ inline Report object(const Workspace& w,int id){
         if(g.form==Form::Category||Categorical::generic(g)){
             add(r,"Category object",Status::Assumed,"Formal object; no enumerated carrier or operations.");return r;
         }
-        const bool numeric=g.rank>0&&!g.freeWord&&!g.symbolicFree&&(g.base=="R"||g.base=="Q"||g.base=="Z"||g.base=="N"||g.base=="C");
+        const bool numeric=g.numericCarrier().has_value()&&g.rank>0;
         if(g.form==Form::Interval){
-            bool openLo=g.tex.starts_with("("),openHi=g.tex.ends_with(")");
+            bool openLo=g.lowerOpen(),openHi=g.upperOpen();
             bool empty=g.hi<g.lo||(g.hi==g.lo&&(openLo||openHi));
             add(r,"Interval",Status::Derived,"Recorded real interval: "+S(openLo?"(":"[")+decimal(g.lo)+", "+decimal(g.hi)+(openHi?")":"]")+".");
             result(r,"Nonempty",!empty,"Interval contains a point.", "Reversed bounds or an excluded singleton.");

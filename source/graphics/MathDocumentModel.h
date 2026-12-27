@@ -27,6 +27,7 @@ struct MathDocumentModel {
     std::set<int> nodes,edges;
     std::map<int,Str> names;
     std::map<int,std::pair<int,bool>> derived;
+    std::set<int> historicalEnds; // former finite kernels/cokernels kept as actual carriers
     struct Polynomial {
         int a[4]{1,0,1,0},b[4]{1,1,0,0},x=2,op=0;
         bool operator==(const Polynomial&)const=default;
@@ -104,6 +105,7 @@ struct MathDocumentModel {
     }
     void reconcileReferences(){
         categories.prune(w);
+        std::erase_if(historicalEnds,[&](int i){return !w.objects.contains(i);});
         if(analysisLab.arrow&&!w.arrows.contains(analysisLab.arrow))analysisLab.arrow=0;
         reconcileSelection();
     }
