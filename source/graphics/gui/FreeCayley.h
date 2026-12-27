@@ -157,35 +157,54 @@ template<class Canvas> struct Region {
     bool hit(float a,float b,float w,float h)const{return hover&&std::abs(mouse.x-a)<w&&std::abs(mouse.y-b)<h;}
     void formula(float a,float b,const std::string& s,C col,float size){parent.formula(x+a,y+b,s,col,size);}
 };
-// Arrowheads sit on both boundaries of a ribbon, with tips at the port.
-inline void chevrons(ImDrawList* dl,P tip,float half,float direction,C col){
-    if(half<.85f)return;
-    float arm=std::clamp(half*.56f,1.35f,4.4f);
-    for(float side:{-1.f,1.f}){
-        P end{tip.x+side*half,tip.y};
-        for(float sign:{-1.f,1.f})dl->AddLine(end,{end.x+sign*arm,end.y-direction*arm*1.35f},alpha(col,255),1.25f);
+// Screen-space pickup bar and drop arrow. Sample the same cubic as the
+// ribbon, so both marks stay on the path even on a steep or looping link.
+struct Transfer {
+    P a,b,c,d;
+    float half;
+    C color;
+    bool tapered=false;
+    void draw(ImDrawList* dl)const{
+        if(half<.72f||!(color>>24))return;
+        auto at=[&](float t){
+            float u=1-t;
+            auto coord=[&](float p,float q,float r,float s){return u*u*u*p+3*t*u*u*q+3*t*t*u*r+t*t*t*s;};
+            return P{coord(a.x,b.x,c.x,d.x),coord(a.y,b.y,c.y,d.y)};
+        };
+        auto mark=[&](bool drop){
+            P end=drop?d:a;
+            float radius=std::clamp(half*.73f,1.3f,7.f);
+            float inset=radius*1.6f+2;
+            float lo=0,hi=.32f;
+            for(int j=0;j<9;++j){
+                float t=(lo+hi)*.5f;auto p=at(drop?1-t:t);
+                if(std::hypot(p.x-end.x,p.y-end.y)<inset)lo=t;else hi=t;
+            }
+            float t=drop?1-hi:hi;
+            auto p=at(t),l=at(t-.005f),r=at(t+.005f);
+            float dx=r.x-l.x,dy=r.y-l.y,len=std::hypot(dx,dy);
+            if(len<.001f)return;
+            dx/=len;dy/=len;
+            radius=std::min(radius,std::hypot(p.x-end.x,p.y-end.y)*.45f);
+            if(!drop&&tapered)radius*=.48f;
+            auto uv=[&](float x,float y){return P{p.x+radius*(dx*x-dy*y),p.y+radius*(dy*x+dx*y)};};
+            C ink=alpha(color,255);
+            if(drop)dl->AddTriangleFilled(uv(1,0),uv(-.72f,1),uv(-.72f,-1),ink);
+            else dl->AddLine(uv(0,-1),uv(0,1),ink,std::clamp(radius*.53f,1.1f,3.3f));
+        };
+        mark(false);mark(true);
     }
+};
+inline Transfer transfer(P a,P b,float half,C col,bool tapered=false){
+    float dy=(b.y-a.y)/3;
+    return {a,{a.x,a.y+dy},{b.x,b.y-dy},b,half,col,tapered};
 }
-// Consecutive charts use the same breadth-first reduced-word tree. When
-// the last chart has fewer axes, collapse missing letters onto its parent.
 inline void bridges(auto& c,const Chart& left,const Chart& right){
-    if(!left.tree||!right.tree)return;
-    auto& a=*left.tree;auto& b=*right.tree;
-    bool reverse=b.size()>a.size();
-    auto& large=reverse?right:left;auto& smallChart=reverse?left:right;
-    auto& t=*large.tree;auto& u=*smallChart.tree;
-    std::vector<std::array<int,6>> child(u.size());
-    auto slot=[](int k){return 2*(std::abs(k)-1)+(k<0);};
-    for(size_t j=1;j<u.size();++j)child[u[j].parent][slot(u[j].letter)]=int(j);
-    std::vector<int> peer(t.size());
+    if(!left.tree||right.points.empty())return;
     constexpr int opacity[]={85,108,38,12,4,2};
-    for(size_t j=0;j<t.size();++j){
-        auto& v=t[j];
-        if(j){
-            int p=peer[v.parent],next=child[p][slot(v.letter)];
-            peer[j]=next?next:p;
-        }
-        auto p=large.points[j],q=smallChart.points[peer[j]];
+    auto q=right.points.front();
+    for(size_t j=0;j<left.points.size();++j){
+        auto& v=left.tree->at(j);auto p=left.points[j];
         int strength=int(std::ceil(opacity[std::min(v.depth,5)]*left.opacity*right.opacity));
         c.dl->AddLine(c.at(p.x,p.y),c.at(q.x,q.y),alpha(IM_COL32(114,164,218,255),strength),v.depth<2?1.12f:.55f);
     }
@@ -202,12 +221,12 @@ inline void ribbon(auto& c,P a,P b,float half,C col){
         left=l;right=r;
     }
     c.dl->Flags=old;
-    chevrons(c.dl,c.at(b.x,b.y),half*c.z,b.y>a.y?1.f:-1.f,col);
+    transfer(c.at(a.x,a.y),c.at(b.x,b.y),half*c.z,col,true).draw(c.dl);
 }
 inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
                  float top,float bottom,const std::vector<P>& strip={},float half=0,
                  const std::vector<std::optional<Word>>* images=nullptr,
-                 Preview* preview=nullptr,const Options& options={}){
+                 Preview* preview=nullptr,const Options& options={},float shiftX=0){
     if(preview)*preview=Preview{};
     Algebra::WordSubgroup subgroup;
     if(images)for(auto& x:*images)if(x)subgroup.add(*x);
@@ -234,7 +253,7 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
     for(int block=0;block<count;block++){
         int localBase=block*3,base=options.firstGenerator+localBase,dim=std::min(3,rank-localBase);
         const auto& tree=(options.depth<=3?shortTrees:options.depth==4?mediumTrees:trees)[dim-1];
-        float center=(block-(slots-1)*.5f)*w;
+        float center=shiftX+(block-(slots-1)*.5f)*w;
         float pad=options.compact?8.f:26.f;
         float scale=std::min((w-pad)/3.48f,(bottom-top-(options.compact?30.f:50.f))/(dim==1?1.65f:3.48f));
         scale=std::max(options.compact?2.f:12.f,scale);
@@ -344,7 +363,7 @@ inline void draw(auto& c,auto& view,const Algebra::Group& g,int id,
         auto selectedWord=wordAt(tree,focus,base);prefix.insert(prefix.end(),selectedWord.begin(),selectedWord.end());
     }
     if(options.continuation){
-        float center=(count-(slots-1)*.5f)*w;
+        float center=shiftX+(count-(slots-1)*.5f)*w;
         float scale=std::max(2.f,std::min((w-(options.compact?8.f:26.f))/3.48f,(bottom-top-(options.compact?30.f:50.f))/3.48f));
         std::vector<P> points;for(auto& vertex:shortTrees[2]){
             auto& d=vertex.xyz;

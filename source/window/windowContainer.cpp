@@ -1,4 +1,6 @@
 #include "windowContainer.h"
+#include "WindowChrome.h"
+#include <windowsx.h>
 #include <shellapi.h>
 #include <algorithm>
 
@@ -29,6 +31,40 @@ LRESULT WindowContainer::WindowProc(HWND hwnd, UINT uMsg, WPARAM wParam, LPARAM 
 
 	switch (uMsg)
 	{
+    case WM_NCCALCSIZE: {
+        // Keep WS_OVERLAPPEDWINDOW for the native snap/resize behaviors.
+        // On maximize Windows oversizes the frame past the work area.
+        if (wParam && IsZoomed(hwnd)) {
+            MONITORINFO info{sizeof(info)};
+            if (GetMonitorInfoW(MonitorFromWindow(hwnd,MONITOR_DEFAULTTONEAREST),&info))
+                reinterpret_cast<NCCALCSIZE_PARAMS*>(lParam)->rgrc[0]=info.rcWork;
+        }
+        return 0;
+    }
+    case WM_NCHITTEST: {
+        POINT p{GET_X_LPARAM(lParam),GET_Y_LPARAM(lParam)};
+        ScreenToClient(hwnd,&p);
+        RECT r{};GetClientRect(hwnd,&r);
+        if (!IsZoomed(hwnd)) {
+            int edge=std::max(5,GetSystemMetrics(SM_CXSIZEFRAME));
+            bool l=p.x<edge,rt=p.x>=r.right-edge,t=p.y<edge,b=p.y>=r.bottom-edge;
+            if(t)return l?HTTOPLEFT:rt?HTTOPRIGHT:HTTOP;
+            if(b)return l?HTBOTTOMLEFT:rt?HTBOTTOMRIGHT:HTBOTTOM;
+            if(l||rt)return l?HTLEFT:HTRIGHT;
+        }
+        if(p.y<WindowChrome::height){
+            if(p.x<34)return HTSYSMENU;
+            if(p.x>=WindowChrome::dragLeft&&p.x<WindowChrome::dragRight)return HTCAPTION;
+        }
+        return HTCLIENT;
+    }
+    case WM_GETMINMAXINFO:{
+        auto limits=reinterpret_cast<MINMAXINFO*>(lParam);
+        limits->ptMinTrackSize={440,280};
+        return 0;
+    }
+    case WM_NCACTIVATE:
+        return DefWindowProcW(hwnd,uMsg,wParam,-1);
 	case WM_MOUSEMOVE: {
 		int x = LOWORD(lParam);
 		int y = HIWORD(lParam);

@@ -54,6 +54,7 @@ void Graphics::Gui()
     auto v = ActiveView();
     SemSessionNS::BindWorkspace(v ? &v->sem : nullptr);
     const float h = TabStripWindow::Height();
+    WindowChrome::maximized=IsZoomed(hwnd)!=FALSE;
     auto action = TabStripWindow::Draw(tabs, active, focusTab);
     focusTab = false;
     Launch launch;
@@ -76,6 +77,11 @@ void Graphics::Gui()
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
 
     // Commit after rendering. Draw lists and input still refer to the outgoing tab.
+    if(action.caption!=WindowChrome::None){
+        WPARAM cmd=action.caption==WindowChrome::Close?SC_CLOSE:action.caption==WindowChrome::Minimize?SC_MINIMIZE:
+                    WindowChrome::maximized?SC_RESTORE:SC_MAXIMIZE;
+        PostMessageW(hwnd,WM_SYSCOMMAND,cmd,0);
+    }
     if (launch.mode) Open(launch);
     else if (action.select != active) Switch(action.select);
     if (action.close && !action.close->Busy()) {

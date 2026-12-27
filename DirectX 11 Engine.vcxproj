@@ -463,6 +463,11 @@
     <ClCompile Include="source\scripting\LuaUpdaterEditor_controller.cpp" />
     <ClCompile Include="source\scripting\LuaUpdaterEditor_state.cpp" />
   </ItemGroup>
+  <ItemGroup>
+    <ResourceCompile Include="source\window\viz.rc" />
+    <Image Include="source\window\viz.ico" />
+    <ClInclude Include="source\window\WindowChrome.h" />
+  </ItemGroup>
   <Import Project="$(VCTargetsPath)\Microsoft.Cpp.targets" />
   <ImportGroup Label="ExtensionTargets">
   </ImportGroup>

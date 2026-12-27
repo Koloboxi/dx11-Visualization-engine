@@ -4,6 +4,12 @@ A project to explore some things, based on https://github.com/Pindrought/DirectX
 
 ## Workspaces
 
+The window title bar contains the workspace tabs. Drag the empty area
+to move or snap the window and double-click it to maximize or restore.
+The application icon is the isometric reduced-word tree of the free group
+on three generators. Run `python source/window/cayley_icon.py` with Pillow
+installed to rebuild its multi-resolution Windows resource.
+
 Dark theme is the default. Change it in **Main menu** for all tabs.
 Open a mode from **Main menu**. Click **+** or press Ctrl+N to return to the
 launcher, drag tabs to reorder them and use Ctrl+W to close the active tab.
@@ -141,8 +147,14 @@ middle button and reset with **Fit**.
   inside the displayed source interval I. Sampling may miss very narrow
   branches, rapid oscillations and isolated points. Finite maps use their
   exact element tables.
-- Map ribbons and Diagram use the same objects and arrows. **Whole diagram**
-  keeps the diagram coordinates, including isolated objects. Hovering over
+- Map ribbons and Diagram use the same objects and arrows. Use Shift+A
+  over either canvas to create an object. Click empty space to deselect.
+  The mouse wheel zooms about the pointer outside scrollable strips and plots.
+  **Whole diagram** starts with Diagram coordinates, including isolated objects.
+  Drag a ribbon heading to reposition just that view. **From Diagram** copies
+  the current Diagram positions into the ribbon view. Saved scenes retain each
+  whole view’s layout. A bar marks the source and a triangle marks the target
+  on the ribbon itself. Hovering over
   a displayed element traces images and preimages separately. Paths through
   two or more arrows and explicit composites have half the highlight intensity.
   Real lines in this overview use samples. Integer rows and countable bases
@@ -178,8 +190,11 @@ middle button and reset with **Fit**.
   labels. For maps between finite-rank integer lattices the types are computed
   by Smith normal form. Unsupported calculations retain formal labels.
 - **Build short exact sequence** constructs 0 → ker f → G → G/ker f → 0.
-  In **Diagram**, right-click an arrow for **Show kernel + cokernel**
-  or a node to inspect exactness. Symbolic diagrams show formal objects.
+  In **Diagram**, right-click an arrow to toggle **Show kernel** and
+  **Show cokernel** independently. Both are nested under the original arrow
+  in the construction tree. A presentation projection displays its kernel
+  as the normal closure of the relators. Right-click a node to inspect
+  exactness or use **Show full definition** to see its structure.
   The snake lemma includes both rows of kernels and cokernels.
   Use **Chains** for sequence checks. **Start chain here** and **Append map** let you assemble a chain
   one arrow at a time. Scroll the checks for witnesses, homology quotients

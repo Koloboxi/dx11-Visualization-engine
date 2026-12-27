@@ -15,10 +15,12 @@ void testTabs() {
     std::vector<std::unique_ptr<Tab>> tabs;
     Tab* active = nullptr;
     Tab* closed=nullptr;
+    WindowChrome::Command caption=WindowChrome::None;
     auto frame = [&](bool focus=false) {
         ImGui::NewFrame();
         auto action = TabStripWindow::Draw(tabs,active,focus);
         ImGui::Render();
+        caption=action.caption;
         closed=action.close;
         active = action.select;
     };
@@ -59,6 +61,16 @@ void testTabs() {
     io.AddMouseButtonEvent(0,false);
     frame();
     assert(closed==tabs[3].get());
+    frame();
+    assert(WindowChrome::dragLeft<WindowChrome::dragRight);
+    float pitch=(io.DisplaySize.x-WindowChrome::dragRight)/3;
+    for(int i=0;i<3;i++){
+        io.AddMousePosEvent(WindowChrome::dragRight+pitch*(i+.5f),WindowChrome::height*.5f);frame();
+        io.AddMouseButtonEvent(0,true);frame();
+        io.AddMouseButtonEvent(0,false);frame();
+        assert(caption==WindowChrome::Command(i+1));
+        assert(active==tabs[3].get());
+    }
 }
 
 struct SandboxTest {
@@ -500,6 +512,43 @@ struct SandboxTest {
         io.AddKeyEvent(ImGuiKey_Escape,true);frame(s);io.AddKeyEvent(ImGuiKey_Escape,false);frame(s);
         assert(s.nodes.empty()&&s.edges.empty()&&!s.arrow);
     }
+    static void independentRibbons(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        s.layout=0;s.views[0]={MathDocument::Ribbons};
+        auto& v=s.views[0];v.whole=true;
+        s.w.objects.at(1).x=.31f;s.w.objects.at(1).y=.42f;s.selectNode(1);
+        frame(s);frame(s);
+        auto& io=ImGui::GetIO();
+        auto move=[&](float x,float y){io.AddMousePosEvent(x,y);frame(s);};
+        auto press=[&](bool down){io.AddMouseButtonEvent(0,down);frame(s);};
+        float width=v.canvasMax.x-v.canvasMin.x,height=v.canvasMax.y-v.canvasMin.y;
+        float x=v.canvasMin.x+.31f*width,y=v.canvasMin.y+.42f*height-46;
+        move(x,y);press(true);assert(v.ribbonDrag==1);
+        move(x+66,y+71);press(false);
+        assert(std::abs(v.ribbonPositions.at(1).x-.31f-66/width)<.002f);
+        assert(std::abs(v.ribbonPositions.at(1).y-.42f-71/height)<.002f);
+        assert(s.w.objects.at(1).x==.31f&&s.w.objects.at(1).y==.42f);
+        s.w.objects.at(1).x=.16f;frame(s);
+        assert(v.ribbonPositions.at(1).x>.31f);
+        auto doc=s.decodeScene(s.sceneJson());
+        assert(doc.doc.views[0].ribbonPositions.at(1).y==v.ribbonPositions.at(1).y);
+        v.syncPositions(s.w);assert(v.ribbonPositions.at(1).x==.16f);
+        move(v.canvasMax.x-22,v.canvasMax.y-24);press(true);press(false);
+        assert(s.nodes.empty()&&s.edges.empty()&&!s.arrow);
+        for(int mode:{MathDocument::Ribbons,MathDocument::Diagram}){
+            v.mode=mode;frame(s);frame(s);
+            move(v.canvasMax.x-34,v.canvasMax.y-40);
+            auto before=s.diagramCursor(v);float zoom=v.zoom;
+            io.AddMouseWheelEvent(0,1);frame(s);auto after=s.diagramCursor(v);
+            assert(v.zoom>zoom&&std::hypot(before.x-after.x,before.y-after.y)<1e-5f);
+        }
+        v.mode=MathDocument::Ribbons;frame(s);
+        io.AddKeyEvent(ImGuiMod_Shift,true);io.AddKeyEvent(ImGuiKey_A,true);frame(s);
+        assert(GImGui->OpenPopupStack.Size==1);
+        io.AddKeyEvent(ImGuiKey_A,false);io.AddKeyEvent(ImGuiMod_Shift,false);frame(s);
+        move(v.canvasMin.x+14,v.canvasMin.y+14);press(true);press(false);frame(s);
+        assert(!GImGui->OpenPopupStack.Size);
+    }
     static void presentations(MathSandbox& s,auto& frame){
         using namespace Algebra;
         frame(s);s.w=Workspace{};s.nodes.clear();s.edges.clear();
@@ -529,6 +578,23 @@ struct SandboxTest {
         assert(s.w.objects.at(q).size()==6);
         s.target=d;frame(s);frame(s);assert(s.values.size()==2);
         s.values={1,3};frame(s);s.values={3,1};frame(s);
+        int proj=0;
+        for(auto& [j,f]:s.w.arrows)if(f.to==q&&f.from==free)proj=j;
+        assert(proj);s.toggleEnds(proj,true,false);
+        int kernel=s.w.arrows.at(s.ends.at(proj).kernel).from;
+        assert(!s.hidden(kernel)&&!s.ends.at(proj).cokernel);
+        assert(s.notation(kernel)=="\\langle\\!\\langle a^{3},b^{2},baba\\rangle\\!\\rangle");
+        s.toggleEnds(proj,false,true);
+        int cokernel=s.w.arrows.at(s.ends.at(proj).cokernel).to;
+        assert(!s.hidden(kernel)&&!s.hidden(cokernel));s.toggleEnds(proj,true,false);
+        assert(s.hidden(kernel)&&!s.hidden(cokernel));
+        auto loaded=s.decodeScene(s.sceneJson());
+        assert(loaded.doc.hidden(kernel)&&!loaded.doc.hidden(cokernel));
+        s.w.objects.at(a).fullDefinition=true;assert(s.notation(a).starts_with("\\{"));
+        Group ring{Kind::Cyclic,5,1};ring.structure=Structure::Ring;ring.tex="\\mathbb{F}_5";ring.fullDefinition=true;
+        assert(s.notation(s.w.add(ring))=="(\\mathbb{F}_5,+,\\cdot)");
+        Group mod{Kind::Cyclic,4,1};mod.structure=Structure::Module;mod.scalars=8;mod.fullDefinition=true;
+        assert(s.notation(s.w.add(mod)).find("\\mathbb{Z}/8")!=std::string::npos);
         Group z{Kind::Abstract,1,1};z.base="Z";z.rank=1;z.tex="(\\mathbb{Z},+)";
         int k=s.w.add(z),l=s.w.add(z);frame(s);
         assert(s.notation(k)=="\\mathbb{Z}"&&s.symbol(k)==s.symbol(l));
@@ -1094,6 +1160,7 @@ int main() {
     MathSandbox third;ImGui::NewFrame();third.Draw(28);ImGui::Render();SandboxTest::gestures(third,frame);
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
+    MathSandbox independent;SandboxTest::independentRibbons(independent,frame);
     MathSandbox presentations;SandboxTest::presentations(presentations,frame);
     MathSandbox countable;SandboxTest::countableDiagram(countable,frame);
     MathSandbox plots;SandboxTest::plotNavigation(plots,frame);

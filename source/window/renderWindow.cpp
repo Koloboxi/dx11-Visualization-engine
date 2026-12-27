@@ -90,8 +90,11 @@ void RenderWindow::RegisterWindowClass() {
 	wc.cbClsExtra = 0;
 	wc.cbWndExtra = 0;
 	wc.hInstance = this->hInstance;
-	wc.hIcon = NULL;
-	wc.hIconSm = NULL;
+	auto icon=[&](int size){
+        return static_cast<HICON>(LoadImageW(hInstance,MAKEINTRESOURCEW(101),IMAGE_ICON,size,size,LR_DEFAULTCOLOR|LR_SHARED));
+    };
+    wc.hIcon=icon(GetSystemMetrics(SM_CXICON));
+    wc.hIconSm=icon(GetSystemMetrics(SM_CXSMICON));
 	wc.hCursor = LoadCursor(NULL, IDC_ARROW);
 	wc.hbrBackground = (HBRUSH)GetStockObject(BLACK_BRUSH); ;
 	wc.lpszMenuName = NULL;

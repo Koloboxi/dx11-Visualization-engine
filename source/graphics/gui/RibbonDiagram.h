@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "../Algebra.h"
+#include "../GroupConstructions.h"
 #include "../FiniteDiagram.h"
 #include "StudyVisual.h"
 #include "FreeCayley.h"
@@ -110,7 +111,7 @@ inline std::vector<Map> layers(const Workspace& w,const Slice& s){
     return result;
 }
 
-inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto edge,const std::vector<ElementProbes::Trace>& probes,auto pin){
+inline void intervals(auto& c,auto& view,const Workspace& w,const Slice& s,auto name,auto edge,const std::vector<ElementProbes::Trace>& probes,auto pin){
     double lo=INFINITY,hi=-INFINITY;
     Map order;
     for(int id:s.objects){
@@ -122,15 +123,24 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
         return x.hi-x.lo>y.hi-y.lo;
     });
     float width=c.width-188,step=std::min(69.f,(c.height-46)/order.size());
-    auto at=[&](double x){return 20+width*float((x-lo)/std::max(1e-14,hi-lo)-.5);};
-    bool hot=c.hit(20,0,width/2,step*order.size()*.5f);
-    double probe=lo+(hi-lo)*((c.mouse.x-20)/width+.5);
-    if(hot)c.dl->AddLine(c.at(c.mouse.x,-step*order.size()/2),c.at(c.mouse.x,step*order.size()/2),gold,1.3f);
+    std::map<int,ImVec2> shifts;
+    bool hot=false;double probe=0;
+    for(int j=0;j<int(order.size());j++){
+        float y=(j-(order.size()-1)*.5f)*step;
+        auto d=view.detailShift(c,order[j],47-c.width/2,y,84);
+        shifts[order[j]]=d;
+        if(c.hit(20+d.x,y+d.y,width/2,step*.5f)){
+            hot=true;view.ribbonClaimed=true;probe=lo+(hi-lo)*((c.mouse.x-20-d.x)/width+.5);
+        }
+    }
     for(int j=0;j<int(order.size());j++){
         auto id=order[j];auto& g=w.objects.at(id);
-        float y=(j-(order.size()-1)*.5f)*step,a=at(g.lo),b=at(g.hi);
+        auto delta=shifts.at(id);
+        auto at=[&](double x){return delta.x+20+width*float((x-lo)/std::max(1e-14,hi-lo)-.5);};
+        float y=delta.y+(j-(order.size()-1)*.5f)*step,a=at(g.lo),b=at(g.hi);
+        if(hot)c.dl->AddLine(c.at(at(probe),y-step*.5f),c.at(at(probe),y+step*.5f),gold,1.3f);
         C col=hot&&probe>=g.lo&&probe<=g.hi&&!(g.tex.starts_with("(")&&probe==g.lo)&&!(g.tex.ends_with(")")&&probe==g.hi)?gold:j%2?mint:blue;
-        c.formula(47-c.width/2,y,name(id),white,16);
+        c.formula(delta.x+47-c.width/2,y,name(id),white,16);
         c.dl->AddLine(c.at(at(lo),y),c.at(at(hi),y),fade(muted,75));
         c.dl->AddLine(c.at(a,y),c.at(b,y),col,4*c.z);
         bool openL=g.tex.starts_with("("),openR=g.tex.ends_with(")");
@@ -144,10 +154,12 @@ inline void intervals(auto& c,const Workspace& w,const Slice& s,auto name,auto e
             auto& f=w.arrows.at(k);
             if(f.from!=id)continue;
             int dest=int(std::find(order.begin(),order.end(),f.to)-order.begin());
-            float x=c.width*.5f-42,t=y+(dest-j)*step;
-            c.dl->AddLine(c.at(x,y),c.at(x,t+8),muted);
-            c.tip(x,t+8,0,-1,muted);
-            c.formula(x-15,(t+y)*.5f,edge(k),muted,15);
+            auto other=shifts.at(f.to);
+            float x=c.width*.5f-42+delta.x,t=y+(dest-j)*step+other.y-delta.y;
+            float u=c.width*.5f-42+other.x;
+            c.dl->AddLine(c.at(x,y),c.at(u,t),muted);
+            c.tip(u,t,u-x,t-y,muted);
+            c.formula((x+u)*.5f-15,(t+y)*.5f,edge(k),muted,15);
         }
     }
     if(hot)c.formula(c.mouse.x,step*order.size()*.5f+10,decimal(probe),gold,16);
@@ -794,12 +806,13 @@ inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int ke
 }
 inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int selectedMap,
                     auto name,auto edge,auto tint,auto choose,auto& view,auto interact,auto pickMap,
-                    const std::vector<ElementProbes::Trace>& probes,auto pin,const AnalysisLab::State* dynamics=nullptr){
+                    const std::vector<ElementProbes::Trace>& probes,auto pin,const AnalysisLab::State* dynamics=nullptr,
+                    const std::map<int,std::pair<int,bool>>* derived=nullptr){
     bool whole=view.whole;
     if(s.objects.empty())return;
     if(!whole&&std::all_of(s.objects.begin(),s.objects.end(),[&](int i){return w.objects.at(i).form==Form::Interval;})&&
        std::all_of(s.arrows.begin(),s.arrows.end(),[&](int i){return w.arrows.at(i).relation==Relation::Inclusion;})){
-        view.realAxesDrawn=int(s.objects.size());intervals(c,w,s,name,edge,probes,pin);return;
+        view.realAxesDrawn=int(s.objects.size());intervals(c,view,w,s,name,edge,probes,pin);return;
     }
     auto levels=layers(w,s);
     std::map<int,FreeCayley::RailSpec> railBases;
@@ -809,6 +822,21 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         auto& g=w.objects.at(id);
         strips[id].cells=elements(g);
         strips[id].numeric=g.numbers(name(id));
+        if(derived&&derived->contains(id)){
+            auto [key,kernel]=derived->at(id);
+            if(kernel&&w.arrows.contains(key)){
+                auto& map=w.arrows.at(key);auto& quotient=w.objects.at(map.to);
+                if(map.relation==Relation::Projection&&w.objects.at(map.from).freeWord&&quotient.presentationRank){
+                    auto& cells=strips[id].cells;cells={"1"};
+                    for(auto& word:quotient.relators){
+                        auto label=GroupConstructions::wordLabel(word);
+                        if(std::find(cells.begin(),cells.end(),label)==cells.end())cells.push_back(label);
+                        if(cells.size()>=6)break;
+                    }
+                    if(cells.size()>1)cells.push_back("\\cdots");
+                }
+            }
+        }
         if(g.form==Form::Cosets&&g.subgroup&&w.objects.contains(g.subgroup)){
             auto d=name(g.subgroup);
             if(g.abstract())strips[id].cells={d,"g"+d,"\\cdots","h"+d};
@@ -957,10 +985,17 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             a.x=left+(k-(row.size()-1)*.5f)*space;
             auto& g=w.objects.at(key(id));
             a.half=hh;
+            auto& coords=whole?view.ribbonPositions:view.focusPositions;
+            int slot=id?id:-key(id);
+            if(whole)coords.try_emplace(slot,ImVec2{g.x,g.y});
+            if(view.ribbonDrag==slot&&ImGui::IsMouseDragging(0,2.f)){
+                coords[slot]={.5f+(c.mouse.x-view.ribbonOffset.x)/c.width,
+                              .5f+(c.mouse.y-view.ribbonOffset.y)/c.height};
+            }
+            if(auto it=coords.find(slot);it!=coords.end()){
+                a.x=(it->second.x-.5f)*c.width;a.y=(it->second.y-.5f)*c.height;
+            }
             if(whole){
-                a.x=(g.x-.5f)*c.width;a.y=(g.y-.5f)*c.height;
-                // Layout is anchored to the model. Only zoom should change
-                // the size of an object, never moving it or one of its peers.
                 space=g.freeWord||g.symbolicFree?std::max(310.f,156.f*((g.rank+2)/3)):
                     productSpec(w,key(id))?434.f:std::max(314.f,36.f*std::min(16,g.size())+14);
             }
@@ -1340,8 +1375,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     }
     auto lit=trace(w,flows,seed,loop);
     std::map<Cell,C> colors;
-    struct Head {ImVec2 tip;float half,dir;C color;};
-    std::vector<Head> heads;
+    std::vector<FreeCayley::Transfer> marks;
     std::set<Cell> imageCells;
     if(s.arrows.contains(selectedMap)){
         auto& f=w.arrows.at(selectedMap);auto& g=w.objects.at(f.from);auto& h=w.objects.at(f.to);
@@ -1401,11 +1435,11 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 float dx=src==dst?65.f:0;
                 if(f.universalKind)c.dashedBezier({u,p},{u-dx,p+lift},{v+dx,q+lift},{v,q},col,1.5f);
                 else c.dl->AddBezierCubic(c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),col,1.5f*c.z);
-                FreeCayley::chevrons(c.dl,c.at(v,q),4*c.z,-dir,col);
+                marks.push_back({c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),4*c.z,col});
             }else{
                 if(f.universalKind)c.dashedBezier({u,p},{u,p},{v,q},{v,q},col,1.5f);
                 else c.dl->AddLine(c.at(u,p),c.at(v,q),col,1.5f*c.z);
-                FreeCayley::chevrons(c.dl,c.at(v,q),4*c.z,dir,col);
+                marks.push_back({c.at(u,p),c.at(u,p),c.at(v,q),c.at(v,q),4*c.z,col});
             }
         }
         for(int j=0;j<int(flow.paths.size());j++){
@@ -1456,8 +1490,11 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 c.dl->AddBezierCubic(c.at(p.x,p.y),c.at(p.x-dx,p.y+lift),c.at(q.x+dx,q.y+lift),c.at(q.x,q.y),
                     color,std::max(1.f,2*std::min(8.f,width)*c.z));
             }else c.beam(p.x,p.y,q.x,q.y,width,1,color);
-            if((color>>24)>0&&!f.universalKind)
-                heads.push_back({c.at(q.x,q.y),(arch?std::min(8.f,width):width)*c.z,arch?-dir:dir,color});
+            if((color>>24)>0&&!f.universalKind){
+                float dx=src==dst?32.f:0;
+                if(arch)marks.push_back({c.at(p.x,p.y),c.at(p.x-dx,p.y+lift),c.at(q.x+dx,q.y+lift),c.at(q.x,q.y),std::min(8.f,width)*c.z,color});
+                else marks.push_back(FreeCayley::transfer(c.at(p.x,p.y),c.at(q.x,q.y),width*c.z,color));
+            }
             for(int z=0;z<int(pinned.size());z++){
                 auto [slot,numerical]=pinned[z];C col=ElementProbes::faded(ElementProbes::color(slot),numerical);
                 float offset=(z-(int(pinned.size())-1)*.5f)*3.f,dx=arch&&src==dst?32.f:0.f;
@@ -1476,7 +1513,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         }
         if(!cardOnly)labels.push_back({x,y,i,hom});
     }
-    for(auto& [tip,r,direction,col]:heads)FreeCayley::chevrons(c.dl,tip,r,direction,col);
+    for(auto& mark:marks)mark.draw(c.dl);
     for(auto cell:imageCells)colors[cell]=mint;
     for(auto [x,y,i,hom]:labels){
         auto& f=w.arrows.at(i);
@@ -1505,11 +1542,22 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     for(auto& [id,a]:strips){
         int real=key(id);
         C head=real==selected?blue:white;
+        auto handle=[&](float x,float y,float width,float height=11.f){
+            if(!c.hit(x,y,width/2,height))return;
+            view.ribbonClaimed=true;
+            ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
+            if(ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
+                view.ribbonDrag=id?id:-real;
+                view.ribbonOffset={c.mouse.x-a.x,c.mouse.y-a.y};
+                if(whole)choose(real);
+            }
+        };
+        if(hover==id)view.ribbonClaimed=true;
         if(a.productStack){
             auto& spec=*a.product;
             float labelWidth=std::min(std::max(65.f,a.productWidth),MathNotation::label(nullptr,{},17,head,name(real))+14);
-            c.box(a.x,a.y-a.half-22,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
-            text(a.x,a.y-a.half-22,name(real),labelWidth,head,17);
+            c.box(a.x,a.y-a.half-40,labelWidth/2,10,IM_COL32(19,24,36,247),fade(head,0));
+            text(a.x,a.y-a.half-40,name(real),labelWidth,head,17);
             for(auto& row:a.productLayers){
                 float usedWidth=spec.finite?std::max(40.f,a.pitch*float(a.cells.size())):
                     row.continuous?a.productWidth:std::max(40.f,std::min(52.f,a.productWidth/std::max<size_t>(1,row.labels.size()))*float(row.labels.size()));
@@ -1554,7 +1602,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 auto& group=w.objects.at(real);
                 text(a.x,a.y+a.half+12,value>=0?group.label(value):std::to_string(a.productFirst+1)+" / "+std::to_string(a.productTotal),a.productWidth,value>=0?gold:muted,14);
             }
-            if(c.hit(a.x,a.y-a.half-22,labelWidth/2,10)&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())choose(real);
+            handle(a.x,a.y-a.half-40,labelWidth);
             continue;
         }
         if(a.freeGraph){
@@ -1573,10 +1621,11 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                     c.dl->AddCircle(c.at(p.x,p.y),std::max(3.f,4*c.z),fade(col,strength?255:170),12,1.6f);
                 }
             }
-            if(c.hit(a.x,a.y-a.half-8,labelWidth/2,10)&&ImGui::IsMouseClicked(0))choose(real);
+            handle(a.x,a.y-a.half-8,labelWidth);
             continue;
         }
         if(a.functionGraph){
+            handle(a.x,a.y-a.half+12,std::min(180.f,a.graphWidth));
             for(int i=0;i<int(a.positions.size());i++)if(lit.intensity[{id,i}]){
                 auto p=a.positions[i];c.dl->AddCircle(c.at(p.x,p.y),4*c.z,gold,12,1.3f*c.z);
             }
@@ -1586,8 +1635,8 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             ++view.realAxesDrawn;
             float labelWidth=std::min(std::max(65.f,a.axisRight-a.axisLeft),
                 MathNotation::label(nullptr,{},18,head,name(real))+14);
-            if(single)text(52-c.width*.5f,a.y,name(real),90,head,21);
-            else text(a.x,a.y-23,name(real),labelWidth,head,18);
+            if(single){float x=a.x-left+52-c.width*.5f;text(x,a.y,name(real),90,head,21);handle(x,a.y,90);}
+            else {text(a.x,a.y-23,name(real),labelWidth,head,18);handle(a.x,a.y-23,labelWidth);}
             C axisColor=tint(real);
             if(a.boundedAxis){
                 c.dl->AddLine(c.at(a.axisLeft,a.y),c.at(a.axisRight,a.y),axisColor,3*c.z);
@@ -1643,14 +1692,14 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             float width=std::max(48.f,MathNotation::label(nullptr,{},22,head,name(real))+18);
             c.box(a.x,a.y,width/2,17,IM_COL32(22,33,49,255),fade(head,128));
             text(a.x,a.y,name(real),width,head,22);
-            if(c.hit(a.x,a.y,width/2,17)&&ImGui::IsMouseClicked(0))choose(real);
+            handle(a.x,a.y,width,17);
             continue;
         }
-        if(single)text(52-c.width*.5f,a.y,name(real),90,head,21);
+        if(single){float x=a.x-left+52-c.width*.5f;text(x,a.y,name(real),90,head,21);handle(x,a.y,90);}
         else{
             float labelWidth=std::min(std::max(a.pitch*a.cells.size(),60.f),MathNotation::label(nullptr,{},17,head,name(real))+14);
-            c.box(a.x,a.y-a.half-14,labelWidth/2,11,IM_COL32(19,24,36,247),fade(head,0));
-            text(a.x,a.y-a.half-14,name(real),labelWidth,head,17);
+            c.box(a.x,a.y-a.half-34,labelWidth/2,11,IM_COL32(19,24,36,247),fade(head,0));
+            text(a.x,a.y-a.half-34,name(real),labelWidth,head,17);handle(a.x,a.y-a.half-34,labelWidth);
         }
         for(auto [y,j]:a.rows){
             int blocks=w.objects.at(real).basisBlocks;
