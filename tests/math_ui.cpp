@@ -378,7 +378,7 @@ struct SandboxTest {
         const int f=s.analysisLab.arrow;const auto initial=s.w.arrows.at(f);const int src=initial.from,dst=initial.to;
         s.layout=0;s.views[0]={MathDocument::Ribbons};s.views[0].plotMode=MapPlot::Plot;
         s.toggleProbe(src,*scalar(s.w,src,-1));s.toggleProbe(src,*scalar(s.w,src,1));
-        s.propertiesPanel.open=true;s.probesOpen=true;s.analysisOpen=true;
+        s.probesOpen=true;s.analysisOpen=true;
         frame(s);frame(s);
         assert(s.views[0].plotRects.contains(f)&&s.elementTraces.size()==2);
         for(auto& trace:s.elementTraces)assert(trace.find(dst,*scalar(s.w,dst,1)));
@@ -396,7 +396,7 @@ struct SandboxTest {
         assert(s.elementTraces[0].find(dst,*scalar(s.w,dst,0))&&s.elementTraces[1].find(dst,*scalar(s.w,dst,2)));
         assert(AnalysisLab::derive(s.w,s.analysisLab).evidence==AnalysisLab::Counterexample);
         assert(sampledStatus()==MathProperties::Status::Numerical);
-        s.analysisOpen=s.probesOpen=s.propertiesPanel.open=false;
+        s.analysisOpen=s.probesOpen=false;
         s.views[0].whole=true;s.views[0].plotMode=MapPlot::Hybrid;frame(s);assert(s.views[0].plottedArrows);
         std::puts("Combined mathematical tools: shared live map edits refresh probes, dynamic analysis and property evidence; joint document roundtrip OK");
     }
@@ -663,6 +663,13 @@ struct SandboxTest {
         move(v.canvasMin.x+14,v.canvasMin.y+14);press(true);press(false);frame(s);
         assert(!GImGui->OpenPopupStack.Size);
     }
+    static void creationEditorFrame(MathSandbox& s){
+        ImGui::NewFrame();
+        ImGui::SetNextWindowSize({400,600});
+        ImGui::Begin("Map creation fixture",nullptr,ImGuiWindowFlags_NoSavedSettings);
+        s.links(s.w.objects.at(s.object),true);
+        ImGui::End();ImGui::Render();
+    }
     static void presentations(MathSandbox& s,auto& frame){
         using namespace Algebra;
         frame(s);s.w=Workspace{};s.nodes.clear();s.edges.clear();
@@ -690,8 +697,8 @@ struct SandboxTest {
         assert(s.w.objects.at(aut).size()==6);
         int q=s.presentGroup(free,2,GroupConstructions::parseRelations("a^3,b^2,baba",2),{.5f,.5f});
         assert(s.w.objects.at(q).size()==6);
-        s.target=d;frame(s);frame(s);assert(s.values.size()==2);
-        s.values={1,3};frame(s);s.values={3,1};frame(s);
+        s.target=d;creationEditorFrame(s);assert(s.values.size()==2);
+        s.values={1,3};creationEditorFrame(s);s.values={3,1};creationEditorFrame(s);
         int proj=0;
         for(auto& [j,f]:s.w.arrows)if(f.to==q&&f.from==free)proj=j;
         assert(proj);s.toggleEnds(proj,true,false);
@@ -839,11 +846,12 @@ struct SandboxTest {
         assert(GImGui->OpenPopupStack.Size==1);
         popup=GImGui->OpenPopupStack[0].Window;
         click(popup->Pos.x+45,popup->Pos.y+46);frame(s);frame(s);
-        assert(GImGui->OpenPopupStack.Size==1&&s.views[0].editing==1);
+        assert(GImGui->OpenPopupStack.empty()&&s.propertiesPanel.key==1&&s.propertiesPanel.isArrow);
         assert(s.columns.size()==1&&s.columns[0][0]==1);
-        s.columns[0][0]=2;
-        popup=GImGui->OpenPopupStack[0].Window;
-        click(popup->Pos.x+35,popup->Pos.y+popup->Size.y-16);frame(s);
+        s.columns[0][0]=2;frame(s);
+        auto a=s.propertiesPanel.applyMin,b=s.propertiesPanel.applyMax;
+        assert(a.x<b.x&&a.y<b.y);
+        click((a.x+b.x)*.5f,(a.y+b.y)*.5f);frame(s);
         assert(s.w.arrows.size()==3&&s.w.arrows.at(1).image[1]==2&&s.w.arrows.at(3).image[1]==4);
         click(405,270,1);frame(s);
         assert(GImGui->OpenPopupStack.Size==1);
@@ -892,8 +900,13 @@ struct SandboxTest {
         s.w.objects.at(2).rank=2;
         Group pt{Kind::Cyclic,1,1};pt.structure=Structure::Set;
         int p=s.w.add(pt);
-        s.select(p);s.target=1;
-        frame(s);
+        // Creation is now explicitly invoked, not drawn for every selected
+        // object. Exercise the same editor in a small standalone UI fixture.
+        auto creationEditor=[&](int from,int to){
+            s.selectNode(from);s.target=to;
+            creationEditorFrame(s);
+        };
+        creationEditor(p,1);
         assert(s.mapKind==int(Morph::Function)&&s.columns.size()==1);
         s.finishMap(s.w.byRule(p,1,Morph::Function,{{42}}),false);
         frame(s);
@@ -909,8 +922,8 @@ struct SandboxTest {
         assert(ends&&ends->first=="0"&&ends->second=="C_{2}");
         ends=s.latticeEnds(s.w.byRule(1,twoZ,Morph::Group,{{2}}));
         assert(ends&&ends->first=="0"&&ends->second=="0");
-        int t=s.w.add(permutations(4,false));s.select(t);s.target=t;
-        frame(s);
+        int t=s.w.add(permutations(4,false));
+        creationEditor(t,t);
         assert(s.maps.size()&&s.columns.size()==2);
         Group real{Kind::Abstract,1,1};real.base="R";real.rank=1;real.structure=Structure::Set;
         int line=s.w.add(real),square=s.w.byRule(line,line,Morph::Function,{});

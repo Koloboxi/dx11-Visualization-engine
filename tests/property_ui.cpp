@@ -96,12 +96,42 @@ struct SandboxTest {
         s.layout=0;s.views[0]={MathDocument::Diagram};
         s.w={};s.nodes.clear();s.edges.clear();s.names.clear();s.nodeTex.clear();s.edgeTex.clear();
         s.categoryExample();frame();frame();
-        click(s.propertiesPanel.buttonMin,s.propertiesPanel.buttonMax);
-        assert(s.propertiesPanel.open);frame();assert(row(s,"Cardinality").status==Status::Exact);
+        assert(row(s,"Cardinality").status==Status::Exact);
         auto suffix=std::to_string(reinterpret_cast<uintptr_t>(&s));
-        auto* panel=ImGui::FindWindowByName(("Mathematical properties###propertiesmath"+suffix).c_str());
         auto* main=ImGui::FindWindowByName(("###math"+suffix).c_str());
-        assert(panel&&main&&panel!=main&&panel->Active&&panel->Size.x>=500);
+        assert(main&&main->Active);
+        auto sidebar=[&](){
+            for(auto* window:GImGui->Windows)
+                if(window->Active&&std::string_view(window->Name).find("/mathematical-properties")!=std::string_view::npos)return window;
+            return static_cast<ImGuiWindow*>(nullptr);
+        };
+        auto* panel=sidebar();
+        assert(panel&&panel->Flags&ImGuiWindowFlags_ChildWindow);
+        assert(panel->RootWindow==main&&panel->Size.x<340.f);
+        assert(!ImGui::FindWindowByName(("Mathematical properties###propertiesmath"+suffix).c_str()));
+        assert(s.propertiesPanel.key==s.object&&!s.propertiesPanel.isArrow);
+        // Select a real morphism, expand its inline editor, and apply a
+        // changed finite value through the same actual button as the user.
+        const int edit=s.categories.functors[0].arrows[0];
+        s.finishMap(edit,false);frame();frame();
+        assert(s.propertiesPanel.isArrow&&s.propertiesPanel.key==edit);
+        assert(s.propertiesPanel.editMin.x>=panel->Pos.x&&s.propertiesPanel.editMax.x<=panel->Pos.x+panel->Size.x);
+        click(s.propertiesPanel.editMin,s.propertiesPanel.editMax);frame();
+        assert(s.lastEditor==int(Morph::Function)&&s.columns.size()==3);
+        s.columns[0][0]=1;
+        // Locate the actual Apply changes control in the sidebar ID scope.
+        // Click via its rendered rectangle recorded by the editor.
+        assert(s.propertiesPanel.applyMin.x<s.propertiesPanel.applyMax.x);
+        click(s.propertiesPanel.applyMin,s.propertiesPanel.applyMax);
+        assert(s.w.arrows.at(edit).image==Map({1,1,1}));
+        frame();s.columns[0][0]=0;frame();
+        click(s.propertiesPanel.applyMin,s.propertiesPanel.applyMax);
+        assert(s.w.arrows.at(edit).image==Map({0,1,1}));
+        s.selectNode(s.w.arrows.at(edit).from);frame();
+        assert(!s.propertiesPanel.isArrow&&row(s,"Cardinality").status==Status::Exact);
+        assert(s.propertiesPanel.editMin.x==s.propertiesPanel.editMax.x);
+        s.nodes.clear();s.edges.clear();s.arrow=0;frame();
+        assert(s.propertiesPanel.key==0&&s.propertiesPanel.rows.empty());
         auto f=s.categories.functors[0];auto c=s.categories.categories[0];
         auto message=s.categoryLimit(c,f,false);assert(message.find("checked finite")!=std::string::npos);
         int old=s.object;assert(s.w.objects.at(old).size()==3);
@@ -147,13 +177,13 @@ struct SandboxTest {
         replacement.image={1,1};s.updateMap(g,replacement);frame();
         assert(row(s,"Injective").status==Status::Refuted&&s.w.objects.at(current).size()==4);
         assert(s.propertiesPanel.key==g&&s.propertiesPanel.isArrow);
-        std::cout<<"Property window: live 3→4 tuple limit and mediator with stable IDs, JSON, undo/redo; unsafe attached map retained as snapshot\n";
+        std::cout<<"Property sidebar: live 3→4 tuple limit and mediator with stable IDs, JSON, undo/redo; unsafe attached map retained as snapshot\n";
     }
     static void endpointUI(){
         using namespace Algebra;using MathProperties::Status;
         MathSandbox s;
         auto frame=[&](){ImGui::NewFrame();s.Draw(0);ImGui::Render();assert(ImGui::GetDrawData()->TotalVtxCount>0);};
-        s.propertiesPanel.open=true;s.toggleEnds(1,true,true);frame();
+        s.toggleEnds(1,true,true);frame();
         auto e=s.ends.at(1);int K=s.w.arrows.at(e.kernel).from,Q=s.w.arrows.at(e.cokernel).to;
         s.names[K]="K";auto replacement=s.w.arrows.at(1);replacement.image=Map(6,0);
         s.updateMap(1,replacement);frame();

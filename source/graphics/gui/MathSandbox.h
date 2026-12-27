@@ -42,6 +42,7 @@ class MathSandbox final : public Panel, private MathDocument {
     int shortcutFrame=-1;
     CategoryPanel::State categoryPanel;
     PropertiesPanel::State propertiesPanel;
+    float constructionContentHeight=220.f;
     bool probesOpen=false;
     int probeObject=0,probeIndex=0;
     double probeNumber=0;
@@ -1030,8 +1031,16 @@ class MathSandbox final : public Panel, private MathDocument {
             basisPreview(g,h,[&](const Map& x){return Algebra::applyBasis(g,h,basisTerms,x);});
         }else ImGui::TextWrapped("Check family numbers and integer ranges. d and i must be nonnegative.");
         ImGui::BeginDisabled(!valid);
-        if(ImGui::Button(editing?"Apply changes":"+ Create map"))commit(w.byBasis(object,target,type,basisTerms));
+        if(mapApplyButton(editing))commit(w.byBasis(object,target,type,basisTerms));
         ImGui::EndDisabled();
+    }
+    bool mapApplyButton(int editing){
+        bool pressed=ImGui::Button(editing?"Apply changes":"+ Create map");
+        if(editing){
+            propertiesPanel.applyMin=ImGui::GetItemRectMin();
+            propertiesPanel.applyMax=ImGui::GetItemRectMax();
+        }
+        return pressed;
     }
     void links(Group& g,bool popup=false,int editing=0){
         auto commit=[&](int k){
@@ -1042,8 +1051,8 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             finishMap(k,popup);
         };
-        if(editing)ImGui::SeparatorText("Edit morphism");
-        if(!popup)objectMenu("##target",target);
+        if(editing&&popup)ImGui::SeparatorText("Edit morphism");
+        if(!popup&&!editing)objectMenu("##target",target);
         MathNotation::expression(notation(object)+"\\to "+notation(target),20);
         auto& dst=w.objects.at(target);
         if(g.emptySet||dst.emptySet){
@@ -1106,7 +1115,7 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             if(dst.rank>5)ImGui::EndChild();
             ImGui::BeginDisabled(!valid);
-            if(ImGui::Button(editing?"Apply changes":"+ Create map")){
+            if(mapApplyButton(editing)){
                 int k=w.byRule(object,target,Morph::Function,{});
                 w.arrows.at(k).coordinateFormulas=parsed;commit(k);
             }
@@ -1131,12 +1140,12 @@ class MathSandbox final : public Panel, private MathDocument {
             if(!formula.valid())ImGui::TextWrapped("%s",formula.error.c_str());
             else MathNotation::expression("x\\mapsto "+realInput,18);
             ImGui::BeginDisabled(!formula.valid());
-            if(ImGui::Button(editing?"Apply changes":"+ Create map")){
+            if(mapApplyButton(editing)){
                 int k=w.byRule(object,target,type,{});
                 w.arrows.at(k).formula=formula;
                 commit(k);
             }
-            if(!popup&&arrow){
+            if(!popup&&!editing&&arrow){
                 auto& map=w.arrows.at(arrow);
                 if(map.to==target&&!map.first&&(map.formula.valid()||!map.polynomial.empty())){
                     ImGui::SameLine();
@@ -1184,7 +1193,7 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             if(!valid)ImGui::TextWrapped("A relation has a nonidentity image.");
             ImGui::BeginDisabled(!valid);
-            if(ImGui::Button(editing?"Apply changes":"+ Create map")){
+            if(mapApplyButton(editing)){
                 if(g.abstract()){
                     std::vector<Map> data;for(int x:values)data.push_back({x});
                     commit(w.byRule(object,target,type,std::move(data)));
@@ -1317,7 +1326,7 @@ class MathSandbox final : public Panel, private MathDocument {
         }
         if(!valid&&!definedByRule)ImGui::TextWrapped("Generator images violate a relation or the target domain.");
         ImGui::BeginDisabled(!valid);
-        if(ImGui::Button(editing?"Apply changes":"+ Create map")){
+        if(mapApplyButton(editing)){
             int k;
             if(finite)k=w.link(object,target,values,false,type);
             else{
@@ -1774,10 +1783,64 @@ class MathSandbox final : public Panel, private MathDocument {
             if (ImGui::Button("Swap")) { std::swap(g.a,g.b); start=ImGui::GetTime(); }
             ImGui::TreePop();
         }
-        UiTheme::section("MAPS");
-        links(g);
-        inspect();
-        rulePreview();
+    }
+
+    void requestMorphismEdit(int id){
+        if(!w.arrows.contains(id))return;
+        finishMap(id,false);
+        propertiesPanel.editRequest=id;
+    }
+    void mathematicalProperties(){
+        UiTheme::section("MATHEMATICAL PROPERTIES");
+        const int map=w.arrows.contains(arrow)&&
+            (edges.contains(arrow)||!nodes.contains(object))?arrow:0;
+        const int node=!map&&nodes.contains(object)&&w.objects.contains(object)?object:0;
+        int flags=map&&properties.contains(map)?properties.at(map):0;
+        Str caption;
+        if(map){const auto& f=w.arrows.at(map);caption=edge(map)+": "+notation(f.from)+"\\to "+notation(f.to);}
+        else if(node)caption=notation(node);
+        if(PropertiesPanel::refresh(propertiesPanel,w,node,map,flags,node&&historicalEnds.contains(node)))
+            ImGui::SetScrollY(0);
+        PropertiesPanel::heading(propertiesPanel,caption);
+        propertiesPanel.editMin=propertiesPanel.editMax=propertiesPanel.applyMin=propertiesPanel.applyMax={};
+        if(map){
+            const auto& f=w.arrows.at(map);
+            ImGui::PushID(map);
+            if(!f.first&&f.relation!=Relation::Action){
+                if(propertiesPanel.editRequest==map){
+                    ImGui::SetNextItemOpen(true,ImGuiCond_Always);
+                    ImGui::SetScrollY(0);
+                    propertiesPanel.editRequest=0;
+                }
+                bool edit=ImGui::CollapsingHeader("Edit morphism");
+                propertiesPanel.editMin=ImGui::GetItemRectMin();
+                propertiesPanel.editMax=ImGui::GetItemRectMax();
+                if(edit&&object==f.from&&target==f.to){
+                    ImGui::PushID("sidebar-map-editor");
+                    links(w.objects.at(object),false,map);
+                    ImGui::PopID();
+                }
+            }else if(f.first&&ImGui::TreeNode("Edit factors")){
+                int choice=0;
+                for(auto& [key,base]:w.arrows){
+                    if(base.first||base.relation==Relation::Action)continue;
+                    auto uses=[&](auto&& self,int k)->bool{
+                        const auto& part=w.arrows.at(k);
+                        return k==key||(part.first&&(self(self,part.first)||self(self,part.second)));
+                    };
+                    if(uses(uses,map)&&ImGui::Selectable(title(key).c_str()))choice=key;
+                }
+                ImGui::TreePop();
+                if(choice)requestMorphismEdit(choice);
+            }
+            if(ImGui::TreeNode("Map actions and evaluation")){
+                inspect();
+                rulePreview();
+                ImGui::TreePop();
+            }
+            ImGui::PopID();
+        }
+        PropertiesPanel::evidence(propertiesPanel);
     }
 
     // All drawings use the same local coordinates and hit testing.
@@ -2447,7 +2510,7 @@ class MathSandbox final : public Panel, private MathDocument {
             MathNotation::expression(edge(edgeMenu)+": "+notation(f.from)+"\\to "+notation(f.to),18);
             if(f.universalKind)ImGui::TextDisabled("%s",!f.basisRule.empty()?"Universal property (generator images checked)":f.image.empty()&&!f.emptyMap?"Universal property (symbolic; unchecked)":"Universal property (commuting finite maps checked)");
             if(!f.first&&f.relation!=Relation::Action&&ImGui::MenuItem("Edit morphism")){
-                v.editing=edgeMenu;v.editPending=true;
+                requestMorphismEdit(edgeMenu);
             }
             if(f.first&&ImGui::BeginMenu("Edit factors")){
                 for(auto& [key,base]:w.arrows){
@@ -2457,7 +2520,7 @@ class MathSandbox final : public Panel, private MathDocument {
                         return k==key||(part.first&&(self(self,part.first)||self(self,part.second)));
                     };
                     if(uses(uses,edgeMenu)&&ImGui::MenuItem(title(key).c_str())){
-                        v.editing=key;v.editPending=true;
+                        requestMorphismEdit(key);
                     }
                 }
                 ImGui::EndMenu();
@@ -2474,13 +2537,12 @@ class MathSandbox final : public Panel, private MathDocument {
                 ImGui::PopItemWidth();ImGui::EndPopup();return;
             }
         }
-            if(ImGui::MenuItem("Inspect mathematical properties")){selectArrow(edgeMenu);propertiesPanel.open=true;}
             if(ImGui::InputTextWithHint("##renameEdge","Map name (LaTeX)",&edgeTex[edgeMenu])&&ends.contains(edgeMenu))nameEnds(edgeMenu);
             if(f.relation==Relation::Action&&ImGui::MenuItem("Curry action")){
                 if(int k=curry(edgeMenu))finishMap(k,false);
             }
             if(f.relation==Relation::Action&&!f.image.empty()&&ImGui::MenuItem("Edit action via permutations")){
-                v.editing=curry(edgeMenu);v.editPending=v.editing!=0;
+                if(int k=curry(edgeMenu))requestMorphismEdit(k);
             }
             if(auto ends=latticeEnds(edgeMenu)){
                 MathNotation::expression("\\ker "+edge(edgeMenu)+"="+ends->first,17);
@@ -2530,7 +2592,6 @@ class MathSandbox final : public Panel, private MathDocument {
             if(!definition(nodeMenu).empty()||g.form!=Form::Category)
                 ImGui::Checkbox("Show full definition",&g.fullDefinition);
             ImGui::InputTextWithHint("##rename","Name (LaTeX)",&names[nodeMenu]);
-            if(ImGui::MenuItem("Inspect mathematical properties")){selectNode(nodeMenu);propertiesPanel.open=true;}
             if(!g.abstract())ImGui::Text(g.set()?"Cardinality %d":"Order %d",g.size());
             familyElements(g);
             if(g.freeBasis&&ownedBasis.contains(g.freeBasis)&&w.objects.contains(g.freeBasis)){
@@ -3379,7 +3440,7 @@ class MathSandbox final : public Panel, private MathDocument {
             ImGui::SeparatorText("Categories and functors");
             ImGui::TextWrapped("Open Categories to create a finite free DAG index category or a one-object relation preset. Identities and composites are generated; a directed cycle in a free graph is rejected. Assign each object and generating morphism to a real object/map in the selected workspace category, or to another finite category. Matching relations are checked; symbolic workspace maps are explicitly unchecked. Find limit/colimit builds a cone in Diagram for supported workspace targets, or checks all cones and unique mediators in a finite target category within a search budget. The finite cospan example creates a ready-to-use functor.");
             ImGui::SeparatorText("Mathematical properties");
-            ImGui::TextWrapped("Open Properties or right-click an object/morphism to inspect its evidence. Exact finite checks list witnesses; symbolic declarations and numerical samples are not proofs. An old categorical result is retained as a detached snapshot when its defining data changes.");
+            ImGui::TextWrapped("Select an object or morphism to see its evidence in Mathematical properties in the left sidebar. Expand Edit morphism to modify a selected map. Exact finite checks list witnesses; symbolic declarations and numerical samples are not proofs. An old categorical result is retained as a detached snapshot when its defining data changes.");
             ImGui::SeparatorText("Documents and proof");
             ImGui::TextWrapped("Analysis: attach an investigation to a computable real-valued map. Epsilon-delta, sequence tail, tangent candidate, signed Riemann sums and finite open covers update the shared plot annotations. Show linked plot fits a Ribbons view. Numerical tests are not proof; a finite open cover uses strict endpoint inequalities.");
             ImGui::TextWrapped("Scenes: save a named editable scene, load it, or open a ready-made example. Proof: draft a statement and steps, associate each with a node or arrow, or copy LaTeX. Atlas example checks are not general mathematical proofs.");
@@ -3865,6 +3926,12 @@ public:
         // overlay: its entire content still scrolls and receives native input.
         float sidebar=std::min(std::clamp(vp->WorkSize.x*.185f,242.f,318.f),vp->WorkSize.x*.42f);
         ImGui::BeginChild("tree",{sidebar,0},true);
+        // Independent scroll regions keep the inspector reachable even in
+        // a long construction tree or while browsing the atlas.
+        float available=ImGui::GetContentRegionAvail().y;
+        float constructionHeight=std::clamp(constructionContentHeight,
+            std::min(100.f,std::max(40.f,available*.45f)),std::max(40.f,available*.45f));
+        ImGui::BeginChild("construction",{0,constructionHeight},false);
         if(atlas.open){
             synchronize();
             if(bindings.empty()&&atlas.editParameter())applyParameter();
@@ -3872,6 +3939,12 @@ public:
         }
         synchronize();
         if(!atlas.open || !atlas.browsing())tree();
+        constructionContentHeight=ImGui::GetCursorPosY()+ImGui::GetStyle().WindowPadding.y;
+        ImGui::EndChild();
+        ImGui::Separator();
+        ImGui::BeginChild("mathematical-properties",{0,0},false);
+        mathematicalProperties();
+        ImGui::EndChild();
         ImGui::EndChild();
         ImGui::SameLine();
         ImGui::BeginGroup();
@@ -3893,9 +3966,6 @@ public:
         toolbarSameLine(70);sceneTools();
         toolbarSameLine(100);
         if(UiTheme::toolButton("Categories",categoryPanel.open))categoryPanel.open=!categoryPanel.open;
-        toolbarSameLine(100);
-        if(UiTheme::toolButton("Properties",propertiesPanel.open))propertiesPanel.open=!propertiesPanel.open;
-        propertiesPanel.buttonMin=ImGui::GetItemRectMin();propertiesPanel.buttonMax=ImGui::GetItemRectMax();
         toolbarSameLine(100);
         if(UiTheme::toolButton(("Probes ("+std::to_string(elementPins.size())+")").c_str(),probesOpen))probesOpen=!probesOpen;
         toolbarSameLine(85);
@@ -3950,13 +4020,6 @@ public:
             if (!open) it=windows.erase(it); else ++it;
         }
         categoryWindow(suffix);
-        if(propertiesPanel.open){
-            int map=w.arrows.contains(arrow)?arrow:0;
-            int flags=map&&properties.contains(map)?properties.at(map):0;
-            Str caption;
-            if(map){auto& f=w.arrows.at(map);caption=edge(map)+": "+notation(f.from)+"\\to "+notation(f.to);}
-            PropertiesPanel::draw(propertiesPanel,w,object,map,flags,w.objects.contains(object)?notation(object):Str{},caption,suffix,!map&&historicalEnds.contains(object));
-        }else propertiesPanel.cached.reset();
         probeWindow(suffix);
         analysisWindow(suffix);
         captureHistory();

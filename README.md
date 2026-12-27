@@ -98,9 +98,9 @@ middle button and reset with **Fit**.
 
 - Diagram supports directional selection boxes, multiple selection, alignment
   guides, axis constraints and adjustable fixed arrow lengths. The map editor
-  is available both here and under Maps. Adding a map preserves every pane's
+  opens from the diagram when creating a map. Adding a map preserves every pane's
   view mode. The selection menu offers composition for two consecutive arrows.
-  **Edit morphism** updates the arrow in place and recalculates dependent
+  **Edit morphism** in the left sidebar updates the selected arrow in place and recalculates dependent
   compositions. **Edit factors** opens the constituent arrows of a composite.
   In Ribbons, double-click a generator and drag to its new image, or click
   the target next. The selected arrow takes precedence for parallel maps.
@@ -286,12 +286,12 @@ middle button and reset with **Fit**.
   shared plot annotations, bands and diagram map summary. Function checks
   are numerical; finite interval coverage uses exact strict endpoint tests.
   Investigation parameters are part of the editable document and history.
-- **Properties** inspects the selected object or map, with exact finite
+- **Mathematical properties** in the left sidebar follows the selected object or map, with exact finite
   checks, properties derived by construction, numerical checks, assumptions,
   counterexamples, and unchecked rows distinguished explicitly. Changed
-  defining arrows invalidate old universal-construction certificates; prior
-  objects and links remain as visibly marked detached snapshots. Rebuild the
-  construction to obtain current canonical data.
+  defining arrows rebuild supported exact constructions in place; when a
+  rebuild would be unsafe, prior objects and links remain as visibly marked
+  detached snapshots.
 - Unbounded real line ribbons have soft fading ends with no fake endpoint
   or directional arrow. Scroll an actual real ribbon to pan its visible
   window; the isolated source and target can be panned independently.
