@@ -164,6 +164,7 @@ struct Transfer {
     float half;
     C color;
     bool tapered=false;
+    int markAlpha=255;
     void draw(ImDrawList* dl)const{
         if(half<.72f||!(color>>24))return;
         auto at=[&](float t){
@@ -188,7 +189,7 @@ struct Transfer {
             radius=std::min(radius,std::hypot(p.x-end.x,p.y-end.y)*.45f);
             if(!drop&&tapered)radius*=.48f;
             auto uv=[&](float x,float y){return P{p.x+radius*(dx*x-dy*y),p.y+radius*(dy*x+dx*y)};};
-            C ink=alpha(color,255);
+            C ink=alpha(color,markAlpha);
             if(drop)dl->AddTriangleFilled(uv(1,0),uv(-.72f,1),uv(-.72f,-1),ink);
             else dl->AddLine(uv(0,-1),uv(0,1),ink,std::clamp(radius*.53f,1.1f,3.3f));
         };

@@ -272,9 +272,10 @@ middle button and reset with **Fit**.
   nodes and arrows from their right-click menus; labels are editable LaTeX.
 - **Probes** keeps up to six independently colored semantic elements in a
   document. Alt+click an element in a ribbon, plot, finite table or Cayley
-  view, or enter its value in the Probes panel. Pinned images and preimages
-  follow their maps and compositions through the Diagram and other views;
-  changing a map recomputes the traces. Forward and inverse searches remain
+  view, or enter its value in the Probes panel. Alt+click empty space in
+  Diagram or Ribbons to clear all probes and keep the current selection.
+  Pinned images and preimages follow maps and compositions in every view.
+  Changing a map recomputes the traces. Forward and inverse searches remain
   separate, so unrelated siblings of a forward image are not selected.
   Infinite numerical and reduced-word inverse searches are explicitly
   bounded samples, not exhaustive proofs. Pins are included in scene JSON.
@@ -318,7 +319,8 @@ middle button and reset with **Fit**.
   presentation and its normal closure; a finite functor, pullback and
   compatible cone; tensor, symmetric and exterior powers with determinant
   factorization; and a sequence, curve, surface, graph object and Riemann lab.
-  Each opens as an editable graph, preserving the initial views and probes.
+  These five open with Diagram on the left and Whole diagram in Map ribbons
+  on the right, with their prepared probes. Saved scenes keep their own layout.
 - Numeric sets can have one to 26 coordinates. Choose a Function between
   numeric products and enter one computable expression per real output in
   `x1`, `x2`, and so on. In Plot or Hybrid, use the **3D** toggle for eligible
@@ -476,6 +478,15 @@ group colimits show representative classes and their relations, with unchecked
 word equality clearly distinguished from finite computed carriers. Moving
 objects in Diagram preserves their size in Whole diagram. Both canvases use
 a subtle square dot grid on a neutral background.
+
+Diagram and Map ribbons share a selection. Shift+click adds an object or
+map and Ctrl+click toggles it. Click a map label or band to focus its paths.
+While any maps are selected, the remaining bands use one fifth opacity.
+In Whole diagram, drag a selection box from left to right to enclose objects
+and map labels, or from right to left to include anything the box crosses.
+Drag a selected title to move the group within that pane. Double-click a
+title and click the destination to define a map. Right-click a title or
+map for the same actions as in Diagram.
 
 ### Map families and group presentations
 

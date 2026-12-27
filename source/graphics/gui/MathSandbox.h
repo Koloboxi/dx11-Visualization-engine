@@ -232,7 +232,13 @@ class MathSandbox final : public Panel, private MathDocument {
         if(tracedWorkspace&&tracedPins==elementPins&&tracedWorkspace->sameState(w))return;
         elementTraces=ElementProbes::traces(w,elementPins);tracedWorkspace=w;tracedPins=elementPins;
     }
+    int probeClickFrame=-1;
+    void clearProbes(){elementPins.clear();probeNotice.clear();refreshProbes();}
+    void clearProbesOnBackground(bool background){
+        if(background&&ElementProbes::pinGesture()&&probeClickFrame!=ImGui::GetFrameCount())clearProbes();
+    }
     void toggleProbe(int id,ElementProbes::Value v){
+        probeClickFrame=ImGui::GetFrameCount();
         if(!ElementProbes::toggle(elementPins,w,id,std::move(v)))probeNotice="Unsupported element or six probes already pinned";
         else{probeNotice.clear();refreshProbes();}
     }
@@ -271,7 +277,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 }
                 ImGui::BeginDisabled(!input.has_value());if(ImGui::Button("Toggle pin")&&input)toggleProbe(probeObject,*input);ImGui::EndDisabled();
             }
-            ImGui::SameLine();if(ImGui::Button("Clear all")){elementPins.clear();refreshProbes();}
+            ImGui::SameLine();if(ImGui::Button("Clear all"))clearProbes();
             if(!probeNotice.empty())ImGui::TextWrapped("%s",probeNotice.c_str());
             ImGui::SeparatorText("Pinned elements");
             int remove=-1;
@@ -2225,7 +2231,7 @@ class MathSandbox final : public Panel, private MathDocument {
             }
             return true;
         }
-        if(role==2||!ImGui::IsMouseDoubleClicked(0))return false;
+        if(role==2||ImGui::GetIO().KeyCtrl||ImGui::GetIO().KeyShift||!ImGui::IsMouseDoubleClicked(0))return false;
         int choice=0;
         for(auto& [k,f]:w.arrows)if(f.from==id&&!hidden(f.to)){
             int index=generatorIndex(w.objects.at(id),f,value);
@@ -2237,6 +2243,78 @@ class MathSandbox final : public Panel, private MathDocument {
         v.error.clear();v.binding=choice;v.wire={x,y};
         if(arrow!=choice)finishMap(choice,false);
         return true;
+    }
+    void ribbonMouse(Canvas& c,View& v,const RibbonVisual::Hits& hits,int chosen){
+        auto& io=ImGui::GetIO();
+        bool left=c.hover&&ImGui::IsMouseClicked(0),right=c.hover&&ImGui::IsMouseClicked(1);
+        bool add=!io.KeyAlt&&(io.KeyCtrl||io.KeyShift);
+        int node=hits.header?hits.header:hits.node;
+        int map=hits.label?hits.label:hits.band;
+        bool blank=!node&&!map&&!v.ribbonClaimed&&!v.plotCaptured;
+        if(!w.objects.contains(v.source)||right||ImGui::IsKeyPressed(ImGuiKey_Escape))v.source=0;
+        if(v.boxing){
+            Point lo{std::min(v.anchor.x,c.mouse.x),std::min(v.anchor.y,c.mouse.y)};
+            Point hi{std::max(v.anchor.x,c.mouse.x),std::max(v.anchor.y,c.mouse.y)};
+            bool cross=c.mouse.x<v.anchor.x;
+            Color col=cross?mint:blue;
+            c.dl->AddRectFilled(c.at(lo.x,lo.y),c.at(hi.x,hi.y),(col&0xffffff)|0x26000000);
+            c.dl->AddRect(c.at(lo.x,lo.y),c.at(hi.x,hi.y),col);
+            nodes=v.previousNodes;edges=v.previousEdges;
+            if(std::hypot(hi.x-lo.x,hi.y-lo.y)>=2)for(auto b:hits.boxes){
+                float rx=cross?b.rx:-b.rx,ry=cross?b.ry:-b.ry;
+                if(b.x+rx>=lo.x&&b.x-rx<=hi.x&&b.y+ry>=lo.y&&b.y-ry<=hi.y)
+                    (b.edge?edges:nodes).insert(b.id);
+            }
+            if(!ImGui::IsMouseDown(0)){
+                v.boxing=false;
+                if(!nodes.empty()){object=target=*nodes.begin();arrow=0;cachedPair={};}
+                else if(!edges.empty())selectArrow(*edges.begin());
+            }
+            return;
+        }
+        if(!left&&!right)return;
+        if(ElementProbes::pinGesture()){clearProbesOnBackground(blank);return;}
+        if(v.binding||v.pending||(right&&v.plotCaptured))return;
+        if(right){
+            if(node){
+                if(!nodes.contains(node))selectNode(node);
+                else{object=target=node;arrow=0;cachedPair={};}
+                nodeMenu=node;edgeMenu=0;
+            }else if(map){pickEdge(map,true);edgeMenu=map;nodeMenu=0;}
+            else if(blank){v.insertion=diagramCursor(v);ImGui::OpenPopup("blankDiagram");return;}
+            else return;
+            ImGui::OpenPopup("inspectDiagram");return;
+        }
+        if(v.source){
+            if(node){
+                selectNode(v.source);target=node;v.editing=v.ribbonDrag=0;
+                ImGui::OpenPopup("newMap");
+            }
+            v.source=0;return;
+        }
+        if(hits.header||chosen){
+            int id=hits.header?hits.header:chosen;
+            if(add&&io.KeyCtrl&&nodes.contains(id)){
+                v.ribbonDrag=0;nodes.erase(id);
+                if(!nodes.empty()){object=target=*nodes.begin();arrow=0;cachedPair={};}
+                else if(!edges.empty())selectArrow(*edges.begin());
+                else arrow=0;
+                return;
+            }
+            if(!add&&hits.header&&v.whole&&ImGui::IsMouseDoubleClicked(0)){
+                selectNode(id);v.source=id;v.pressedNode=v.ribbonDrag=0;return;
+            }
+            if(!add&&!hits.header&&!v.whole&&arrow&&w.arrows.at(arrow).from==id)return;
+            if(!add&&(!hits.header||!nodes.contains(id)))selectNode(id);
+            else{nodes.insert(id);object=target=id;arrow=0;cachedPair={};}
+            if(!add&&hits.header){v.pressedNode=id;v.pressPosition=io.MousePos;}
+        }else if(map&&!node)pickEdge(map);
+        else if(blank&&!io.KeyAlt&&!v.rowHover){
+            if(!add){nodes.clear();edges.clear();arrow=firstPick=0;cachedPair={};}
+            if(v.whole){
+                v.boxing=true;v.anchor=c.mouse;v.previousNodes=nodes;v.previousEdges=edges;
+            }
+        }
     }
     void infiniteRibbons(Canvas& c,View& v){
         auto& io=ImGui::GetIO();
@@ -3359,6 +3437,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(!nodes.empty()){object=*nodes.begin();arrow=0;target=object;}else if(!edges.empty())selectArrow(*edges.begin());
         }
         if(clicked&&!claimed){
+            if(ElementProbes::pinGesture()){clearProbes();return;}
             v.boxing=true;v.anchor=c.mouse;
             if(!adding){edges.clear();nodes.clear();arrow=firstPick=0;cachedPair={};v.pressedNode=v.dragging=0;}
             v.previousNodes=nodes;v.previousEdges=edges;
@@ -4153,6 +4232,7 @@ class MathSandbox final : public Panel, private MathDocument {
                             if(targetVisible&&bh)p.dl->AddCircle(b,radius,ElementProbes::faded(col,bh->numerical),20,1.8f);
                         }
                     },&v.rangeCenter);
+                clearProbesOnBackground(ImGui::IsItemHovered());
                 if(mark)ImGui::SliderFloat("##epsilon",&v.epsilon,.01f,2.f,"epsilon = %.3f");
                 ImGui::EndChild();return true;
             }
@@ -4190,6 +4270,7 @@ class MathSandbox final : public Panel, private MathDocument {
                             }
                         }
                     },&v.domainCenter,&v.rangeCenter,&v.rangeRadius);
+                clearProbesOnBackground(ImGui::IsItemHovered()&&!v.probe.side);
                 return true;
             }
         }
@@ -4413,7 +4494,7 @@ class MathSandbox final : public Panel, private MathDocument {
     static LoadedScene demoScene(const Str& title){
         using namespace Algebra;using namespace AtlasSemantics;
         AtlasSemantics::Scene s;LoadedScene out;Map chain;
-        int focus=0,focusArrow=0,initialMode=Diagram;bool rich=false,analysisPlot=false;
+        int focus=0,focusArrow=0;bool rich=false,analysisPlot=false;
         std::map<int,MapPlot::Options> initialPlots;
         auto locate=[&](int id,float x,float y,Str label){auto& g=s.w.objects.at(id);g.x=x;g.y=y;s.nodes[id]=std::move(label);};
         auto probe=[&](int id,ElementProbes::Value value){if(!ElementProbes::toggle(out.doc.elementPins,s.w,id,std::move(value)))throw std::logic_error("Invalid demo probe");};
@@ -4496,7 +4577,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 s.compare(cmp,legs[j],"The corresponding projection recovers the original map on all twelve elements.",true);
             }
             probe(x,{{5},{},{}});probe(p.object,{{Categorical::encodeTuple({2,3,0},{3,4,2})},{},{}});
-            focus=p.object;rich=true;initialMode=Ribbons;
+            focus=p.object;rich=true;
             out.claim="Three differently sized cyclic factors. Follow the pinned element through the unique universal map and projections.";
         }else if(title=="Free products and group presentations"){
             int a=s.object({Kind::Cyclic,3,1},"C_3",.14f,.22f),b=s.object({Kind::Cyclic,2,1},"C_2",.40f,.22f);
@@ -4528,7 +4609,7 @@ class MathSandbox final : public Panel, private MathDocument {
             s.step({qprod},"Imposing commutation instead yields C₃×C₂. Both finite quotients have six elements, but only the direct product is abelian.");
             s.step({aa,bb,u},"The two factor embeddings into D₃ specify a unique map from the free product (symbolic universal rule)." );
             probe(free,{{2,1,2},{},{}});probe(dihedral,{{group.presentedGenerators[0]},{},{}});
-            focus=free;rich=true;initialMode=Diagram;
+            focus=free;rich=true;
             out.claim="One free group, three different quotients: the free product, the commuting product, and a dihedral presentation.";
         }else if(title=="A finite functor and its pullback"){
             int a=s.carrier("A",{"a_0","a_1","a_2","a_3"},.20f,.57f),b=s.carrier("B",{"b_0","b_1","b_2"},.80f,.57f),
@@ -4556,7 +4637,7 @@ class MathSandbox final : public Panel, private MathDocument {
             s.step({embed},"The map j includes those six compatible pairs into the full twelve-element product.");
             s.compare(s.composite(h,l.arrows[0],"p_1h"),u,"The unique map from X lifts both compatible legs.",true);
             s.compare(s.composite(h,l.arrows[1],"p_2h"),v,"The other projection also recovers the entire given finite map.",true);
-            probe(x,{{1},{},{}});focus=l.object;rich=true;initialMode=Diagram;
+            probe(x,{{1},{},{}});focus=l.object;rich=true;
             out.claim="A checked functor from a finite indexing category, its limit, the ambient product, and a concrete compatible cone.";
         }else if(title=="Tensor, symmetric and exterior powers"){
             int m=s.object(TensorAlgebra::freeModule(3,2),"M=\\mathbb{F}_3^{\\oplus 2}",.20f,.18f);
@@ -4578,7 +4659,7 @@ class MathSandbox final : public Panel, private MathDocument {
             int swap=TensorAtlas::swapFirst(s,t);s.compare(sym.arrow,s.composite(swap,sym.arrow,"\\odot\\sigma"),"Symmetric multiplication agrees after switching both inputs on all 81 pairs.",true);
             TensorAtlas::labelDefault(s);
             probe(t.source,{{1+9*3},{},{}});probe(ext.object,{{2},{},{}});
-            focus=t.source;rich=true;initialMode=Diagram;
+            focus=t.source;rich=true;
             out.claim="A common tensor module, its two quotient powers, the alternating kernel, and the determinant factorization.";
         }else if(title=="Sequences, curves, surfaces and graph objects"){
             auto number=[&](Str base,int rank,float x,float y,Str label){
@@ -4610,7 +4691,7 @@ class MathSandbox final : public Panel, private MathDocument {
             probe(n,{{3},{},{}});probe(r,{{},.75,{}});probe(plane,{{},{},{.5,-.4}});
             // The hybrid view shows the selected spatial surface alongside
             // Γ_g's own curve/Riemann overlay, not just another scalar plot.
-            focus=plane;focusArrow=surface;rich=true;initialMode=Ribbons;analysisPlot=true;
+            focus=plane;focusArrow=surface;rich=true;analysisPlot=true;
             out.claim="A discrete sequence, a planar curve, a surface, an actual graph object, and an editable Riemann-sum investigation linked by real maps.";
         }else throw std::runtime_error("Unknown demo");
         auto& d=out.doc;d.w=std::move(s.w);d.nodeTex=std::move(s.nodes);d.edgeTex=std::move(s.edges);d.bindings=std::move(s.steps);d.chain=std::move(chain);
@@ -4621,11 +4702,11 @@ class MathSandbox final : public Panel, private MathDocument {
             d.arrow=d.w.arrows.begin()->first;auto& arrow=d.w.arrows.at(d.arrow);d.object=arrow.from;d.target=arrow.to;d.edges={d.arrow};
         }
         if(rich){
-            d.layout=0;d.views[0]={initialMode};d.views[0].whole=initialMode==Ribbons;d.views[0].stackedProducts=true;
-            d.views[1]={initialMode==Diagram?Ribbons:Diagram};d.views[1].whole=true;d.views[2]={Proof};d.views[3]={Cayley};
+            d.layout=1;d.views[0]={Diagram};d.views[1]={Ribbons};
+            d.views[1].whole=true;d.views[1].stackedProducts=true;d.views[2]={Proof};d.views[3]={Cayley};
             d.object=focus?focus:d.object;d.target=d.object;d.nodes={d.object};
             if(focusArrow){auto& f=d.w.arrows.at(focusArrow);d.object=f.from;d.target=f.to;d.arrow=focusArrow;d.edges={focusArrow};d.nodes.clear();}
-            if(analysisPlot){d.views[0].plotMode=MapPlot::Hybrid;d.views[0].plotOptions=std::move(initialPlots);d.views[1]={Diagram};}
+            if(analysisPlot){d.views[1].plotMode=MapPlot::Hybrid;d.views[1].plotOptions=std::move(initialPlots);}
         }
         for(auto& step:d.bindings)out.proof.push_back({step.witness,"",0,step.arrows.empty()?0:step.arrows.front()});
         if(out.proof.empty())out.proof.push_back({"Inspect the diagram.","",0,0});
@@ -4783,6 +4864,9 @@ class MathSandbox final : public Panel, private MathDocument {
         dl->AddRectFilled(p,end,lightCanvas?MathCanvasStyle::paper:bg,5);
         if(v.mode==Diagram||v.mode==Ribbons){
             if(v.mode==Diagram)diagramShortcuts(v,hover);
+            else if(hover&&diagramShortcuts(v,hover)){
+                v.pressedNode=v.ribbonDrag=0;scope=ribbonSlice(v);
+            }
             if(hover && io.KeyShift && !io.KeyAlt && !io.KeyCtrl && !io.WantTextInput &&
                ImGui::IsKeyPressed(ImGuiKey_A,false)){
                 v.insertion=diagramCursor(v);
@@ -4793,7 +4877,11 @@ class MathSandbox final : public Panel, private MathDocument {
             addObject(v);
             if(v.mode==Ribbons){
                 v.ribbonClaimed=false;
-                if(!ImGui::IsMouseDown(0))v.ribbonDrag=0;
+                if(!ImGui::IsMouseDown(0)){
+                    if(v.pressedNode&&w.objects.contains(v.pressedNode)&&
+                       std::hypot(io.MousePos.x-v.pressPosition.x,io.MousePos.y-v.pressPosition.y)<5.f)selectNode(v.pressedNode);
+                    v.pressedNode=v.ribbonDrag=0;
+                }
                 if(w.nextObject!=oldNext){v.whole=true;scope=ribbonSlice(v);}
                 if(v.focusObjects!=scope.objects){v.focusPositions.clear();v.detailOffsets.clear();v.focusObjects=scope.objects;}
                 if(w.objects.empty()){MathCanvasStyle::dots(dl,p,end,{p.x+size.x*.5f+v.pan.x,p.y+size.y*.5f+v.pan.y},v.zoom,false);dl->PopClipRect();return;}
@@ -4886,6 +4974,8 @@ class MathSandbox final : public Panel, private MathDocument {
         Canvas c{dl,center,{(io.MousePos.x-center.x)/z,(io.MousePos.y-center.y)/z},
             size.x*v.zoom/z,size.y*v.zoom/z,z,hover};
         if(v.mode==Diagram||v.mode==Ribbons)MathCanvasStyle::dots(dl,p,end,center,z,lightCanvas);
+        RibbonVisual::Hits hits;
+        int chosen=0;
         if(standalonePlot){
             auto& options=v.plotOptions.try_emplace(plotArrow,MapPlot::defaults(w,plotArrow)).first->second;
             auto data=MapPlot::build(w,plotArrow,options);
@@ -4911,9 +5001,9 @@ class MathSandbox final : public Panel, private MathDocument {
         else if(infinite)infiniteRibbons(c,v);
         else if(v.mode==Ribbons)RibbonVisual::diagram(c,w,scope,nodes.empty()&&!arrow?0:object,arrow,
             [&](int i){return notation(i);},[&](int i){return edge(i);},
-            [&](int i){return tint(i);},[&](int i){v.ribbonClaimed=true;select(i);nodes={i};edges.clear();},v,
+            [&](int i){return tint(i);},[&](int i){v.ribbonClaimed=true;chosen=i;},v,
             [&](int id,const Map& val,float x,float y,int role,int coord=-1){return ribbonHit(v,id,val,x,y,role,coord);},
-            [&](int id){v.ribbonClaimed=true;finishMap(id,false);},elementTraces,[&](int id,auto value){toggleProbe(id,std::move(value));},&analysisLab,&derived);
+            [&](int id){hits.label=id;},elementTraces,[&](int id,auto value){toggleProbe(id,std::move(value));},&analysisLab,&derived,nodes,edges,&hits);
         else if(g.abstract()){
             c.formula(0,-52,notation(object),mint,28);
             if(samples.contains(object))c.formula(0,10,samples.at(object));
@@ -4932,8 +5022,12 @@ class MathSandbox final : public Panel, private MathDocument {
         else if (v.mode==Table) table(c,g,g.ring()&&v.product);
 
         if(v.mode==Ribbons){
-            if(hover&&ImGui::IsMouseClicked(0)&&!io.KeyAlt&&!v.binding&&!v.pending&&!v.ribbonClaimed&&!v.rowHover&&!v.plotCaptured){
-                nodes.clear();edges.clear();arrow=firstPick=0;cachedPair={};
+            ribbonMouse(c,v,hits,chosen);
+            if(v.source&&v.ribbonPositions.contains(v.source)){
+                auto pos=v.ribbonPositions.at(v.source);
+                Point a{(pos.x-.5f)*c.width,(pos.y-.5f)*c.height};
+                dl->AddLine(c.at(a.x,a.y),io.MousePos,mint,1.8f);
+                c.tip(c.mouse.x,c.mouse.y,c.mouse.x-a.x,c.mouse.y-a.y,mint);
             }
             if(v.pending){
                 updateMap(v.binding,std::move(*v.pending));v.pending.reset();v.binding=0;
@@ -4947,7 +5041,7 @@ class MathSandbox final : public Panel, private MathDocument {
             if(ImGui::GetTime()<v.errorUntil)dl->AddText({p.x+12,p.y+12},gold,v.error.c_str());
         }
         dl->PopClipRect();
-        if(v.mode==Diagram)diagramMenu(v);
+        if(v.mode==Diagram||v.mode==Ribbons)diagramMenu(v);
         if(canvasDragging&&!v.plotCaptured){v.pan.x+=io.MouseDelta.x;v.pan.y+=io.MouseDelta.y;}
         if(v.mode==Ribbons&&hover&&io.MouseWheel&&!v.rowHover&&!v.plotCaptured)
             v.zoomAt(io.MousePos,io.MouseWheel);

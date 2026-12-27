@@ -200,6 +200,7 @@ struct SandboxTest {
         for(auto title:s.demoTitles){
             s.installScene(s.demoScene(title));frame(s);auto data=roundtrip();
             if(demoIndex++>=6){
+                assert(s.layout==1&&s.views[0].mode==MathDocument::Diagram&&s.views[1].mode==MathDocument::Ribbons&&s.views[1].whole);
                 assert(s.w.objects.size()>=5&&s.w.arrows.size()>=9&&!s.elementPins.empty());
                 for(const auto& [id,f]:s.w.arrows)if(!f.image.empty()||f.emptyMap)
                     assert(validMap(s.w.objects.at(f.from),s.w.objects.at(f.to),f.image,f.type));
@@ -211,13 +212,13 @@ struct SandboxTest {
                 }
                 for(const auto& f:s.categories.functors)assert(CategoryDiagram::validate(s.w,s.categories.categories[f.index],f).evidence==CategoryDiagram::Checked);
                 if(s.analysisLab.arrow){
-                    assert(AnalysisLab::derive(s.w,s.analysisLab).sum.has_value()&&s.views[0].plotMode==MapPlot::Hybrid);
-                    auto plot=MapPlot::build(s.w,s.arrow,s.views[0].plotOptions.at(s.arrow));assert(plot.spatial&&!plot.points.empty());
+                    assert(AnalysisLab::derive(s.w,s.analysisLab).sum.has_value()&&s.views[1].plotMode==MapPlot::Hybrid);
+                    auto plot=MapPlot::build(s.w,s.arrow,s.views[1].plotOptions.at(s.arrow));assert(plot.spatial&&!plot.points.empty());
                     // On small canvases the Whole renderer may omit a card
                     // rather than overlap a carrier. The same saved surface
                     // must render in its isolated plot at every viewport.
-                    auto whole=s.views[0];s.views[0].whole=false;s.views[0].plotMode=MapPlot::Plot;frame(s);
-                    assert(s.views[0].plotRects.contains(s.arrow));s.views[0]=whole;frame(s);
+                    auto whole=s.views[1];s.views[1].whole=false;s.views[1].plotMode=MapPlot::Plot;frame(s);
+                    assert(s.views[1].plotRects.contains(s.arrow));s.views[1]=whole;frame(s);
                 }
                 auto originalView=s.views[0];s.views[0]={MathDocument::Ribbons};s.views[0].whole=true;s.views[0].stackedProducts=true;
                 frame(s);frame(s);s.views[0]={MathDocument::Diagram};frame(s);s.views[0]=originalView;frame(s);
@@ -563,6 +564,49 @@ struct SandboxTest {
         io.AddKeyEvent(ImGuiMod_Ctrl,false);frame(s);
         io.AddKeyEvent(ImGuiKey_Escape,true);frame(s);io.AddKeyEvent(ImGuiKey_Escape,false);frame(s);
         assert(s.nodes.empty()&&s.edges.empty()&&!s.arrow);
+    }
+    static void ribbonSelection(MathSandbox& s,auto& frame){
+        using namespace Algebra;
+        s.layout=0;auto& v=s.views[0];v={MathDocument::Ribbons};v.whole=true;
+        const int third=s.w.add(Group{Kind::Cyclic,3,1});
+        const int second=s.w.link(2,third,{0,1,2});
+        for(int i:{1,2,third}){auto& g=s.w.objects.at(i);g.x=.5f;g.y=.2f+.3f*(i-1);}
+        s.selectNode(1);frame(s);frame(s);
+        auto& io=ImGui::GetIO();
+        auto move=[&](float x,float y){io.AddMousePosEvent(x,y);frame(s);};
+        auto press=[&](bool down){io.AddMouseButtonEvent(0,down);frame(s);};
+        auto click=[&](float x,float y){move(x,y);press(true);press(false);};
+        auto key=[&](ImGuiKey k,bool down){io.AddKeyEvent(k,down);frame(s);};
+        float x=(v.canvasMin.x+v.canvasMax.x)/2,h=v.canvasMax.y-v.canvasMin.y;
+        auto y=[&](float t){return v.canvasMin.y+h*t;};
+        click(x,y(.2f)-46);key(ImGuiMod_Shift,true);click(x,y(.5f)-46);key(ImGuiMod_Shift,false);
+        assert(s.nodes==std::set<int>({1,2})&&!s.arrow);
+        key(ImGuiMod_Ctrl,true);click(x,y(.2f)-46);key(ImGuiMod_Ctrl,false);
+        assert(s.nodes==std::set<int>({2}));
+        click(x,y(.35f));assert(s.edges==std::set<int>({1})&&s.nodes.empty());
+        // Add the second map via its rightmost band, away from the label.
+        key(ImGuiMod_Shift,true);click(x+48,y(.57f));key(ImGuiMod_Shift,false);
+        assert(s.edges==std::set<int>({1,second}));
+        key(ImGuiMod_Ctrl,true);click(x,y(.35f));key(ImGuiMod_Ctrl,false);
+        assert(s.edges==std::set<int>({second})&&s.arrow==second);
+        key(ImGuiMod_Alt,true);click(x,y(.5f));assert(s.elementPins.size()==1);
+        click(x+48,y(.5f));assert(s.elementPins.size()==2);
+        click(v.canvasMin.x+14,y(.9f));assert(s.elementPins.empty()&&s.elementTraces.empty()&&s.arrow==second);
+        key(ImGuiMod_Alt,false);
+        move(x-180,y(.2f)-75);press(true);move(x+180,y(.5f)+25);press(false);
+        assert(s.nodes==std::set<int>({1,2})&&s.edges==std::set<int>({1}));
+        move(x,y(.2f)-46);press(true);move(x+40,y(.2f)-26);press(false);
+        assert(v.ribbonPositions.at(1).x>.5f&&v.ribbonPositions.at(1).x==v.ribbonPositions.at(2).x);
+        assert(s.w.objects.at(1).x==.5f&&s.w.objects.at(2).x==.5f);
+        v.mode=MathDocument::Diagram;frame(s);
+        s.toggleProbe(1,{{1},{}});s.toggleProbe(2,{{0},{}});
+        key(ImGuiMod_Alt,true);click(v.canvasMin.x+12,y(.12f));key(ImGuiMod_Alt,false);
+        assert(s.elementPins.empty()&&s.elementTraces.empty()&&s.nodes.size()==2);
+        v.mode=MathDocument::Ribbons;frame(s);
+        click(x,y(.8f)-46);click(x,y(.8f)-46);assert(v.source==third);
+        click(x+40,y(.2f)-26);
+        assert(!v.source&&s.object==third&&s.target==1&&GImGui->OpenPopupStack.Size==1);
+        click(v.canvasMin.x+14,y(.94f));frame(s);assert(!GImGui->OpenPopupStack.Size);
     }
     static void independentRibbons(MathSandbox& s,auto& frame){
         using namespace Algebra;
@@ -1224,6 +1268,7 @@ int main() {
     MathSandbox fourth;SandboxTest::ribbons(fourth,frame);
     MathSandbox fifth;SandboxTest::ribbonEditor(fifth,frame);
     MathSandbox independent;SandboxTest::independentRibbons(independent,frame);
+    SandboxTest::ribbonSelection(*std::make_unique<MathSandbox>(),frame);
     MathSandbox presentations;SandboxTest::presentations(presentations,frame);
     MathSandbox countable;SandboxTest::countableDiagram(countable,frame);
     MathSandbox plots;SandboxTest::plotNavigation(plots,frame);

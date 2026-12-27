@@ -8,6 +8,7 @@
 #include "MapPlot.h"
 #include "ElementProbes.h"
 #include "AnalysisLabVisual.h"
+#include "../imgui/imgui_internal.h"
 #include <set>
 
 namespace RibbonVisual {
@@ -1088,10 +1089,35 @@ inline void freeRow(auto& c,auto& view,Strip& a,const Workspace& w,int id,int ke
     }
     if(a.freePreview.hover)wordAnchor(a,*a.freePreview.hover);
 }
+// Hit targets use canvas coordinates, except for the screen-space distance
+// to the actual curve. Resolve overlapping targets after all strips are drawn.
+struct Hits {
+    int node=0,header=0,label=0,band=0;
+    float nearest=FLT_MAX;
+    struct Bounds {int id;float x,y,rx,ry;bool edge;};
+    std::vector<Bounds> boxes;
+    void curve(int id,const FreeCayley::Transfer& mark){
+        auto mouse=ImGui::GetIO().MousePos;
+        auto p=ImBezierCubicClosestPoint(mark.a,mark.b,mark.c,mark.d,mouse,24);
+        float distance=std::hypot(mouse.x-p.x,mouse.y-p.y);
+        if(distance<=std::max(4.f,mark.half)&&distance<=nearest){nearest=distance;band=id;}
+    }
+};
 inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int selectedMap,
                     auto name,auto edge,auto tint,auto choose,auto& view,auto interact,auto pickMap,
                     const std::vector<ElementProbes::Trace>& probes,auto pin,const AnalysisLab::State* dynamics=nullptr,
-                    const std::map<int,std::pair<int,bool>>* derived=nullptr){
+                    const std::map<int,std::pair<int,bool>>* derived=nullptr,
+                    const std::set<int>& selectedNodes={},const std::set<int>& selectedEdges={},Hits* hits=nullptr){
+    std::set<int> active;
+    for(int id:selectedEdges)if(s.arrows.contains(id))active.insert(id);
+    if(selectedEdges.empty()&&s.arrows.contains(selectedMap))active.insert(selectedMap);
+    bool pickCurve=hits&&c.hover&&(ImGui::IsMouseClicked(0)||ImGui::IsMouseClicked(1));
+    auto mapTarget=[&](int id,float x,float y,float rx,float ry){
+        if(hits&&view.boxing)hits->boxes.push_back({id,x,y,rx,ry,true});
+        if(!c.hit(x,y,rx,ry))return;
+        if(hits)hits->label=id;
+        if(ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())pickMap(id);
+    };
     bool whole=view.whole;
     if(s.objects.empty())return;
     if(!whole&&std::all_of(s.objects.begin(),s.objects.end(),[&](int i){return w.objects.at(i).form==Form::Interval;})&&
@@ -1267,6 +1293,15 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     const float hh=single?18.f:whole?12.f:14.f;
     float left=single?54.f:0.f;
     int hover=-1,index=-1;
+    auto& coords=whole?view.ribbonPositions:view.focusPositions;
+    if(whole&&view.ribbonDrag>0&&coords.contains(view.ribbonDrag)&&ImGui::IsMouseDragging(0,2.f)){
+        auto prev=coords.at(view.ribbonDrag);
+        float dx=.5f+(c.mouse.x-view.ribbonOffset.x)/c.width-prev.x;
+        float dy=.5f+(c.mouse.y-view.ribbonOffset.y)/c.height-prev.y;
+        for(int id:selectedNodes)if(id!=view.ribbonDrag&&coords.contains(id)){
+            coords[id].x+=dx;coords[id].y+=dy;
+        }
+    }
     for(int j=0;j<int(levels.size());j++){
         auto& row=levels[j];
         float space=(c.width-left*2-30)/row.size();
@@ -1277,7 +1312,6 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             a.x=left+(k-(row.size()-1)*.5f)*space;
             auto& g=w.objects.at(key(id));
             a.half=hh;
-            auto& coords=whole?view.ribbonPositions:view.focusPositions;
             int slot=id?id:-key(id);
             if(whole)coords.try_emplace(slot,ImVec2{g.x,g.y});
             if(view.ribbonDrag==slot&&ImGui::IsMouseDragging(0,2.f)){
@@ -1381,6 +1415,9 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                         // drum. It is not an element or a link target.
                         if(hit->tuple<0)break;
                         hover=id;index=hit->tuple;
+                        if(ImGui::IsMouseClicked(0)&&(ImGui::GetIO().KeyCtrl||ImGui::GetIO().KeyShift)){
+                            choose(key(id));break;
+                        }
                         bool taken=interact(key(id),a.values[index],hit->x,hit->y,loop?(id?1:2):0,-1);
                         if(!taken&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
                             auto& focus=view.scroll[{id,-82}];a.chosenTuple=a.values[index][0];
@@ -1726,13 +1763,13 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
     std::map<Cell,C> colors;
     std::vector<FreeCayley::Transfer> marks;
     std::set<Cell> imageCells;
-    if(s.arrows.contains(selectedMap)){
-        auto& f=w.arrows.at(selectedMap);auto& g=w.objects.at(f.from);auto& h=w.objects.at(f.to);
+    for(int mapId:active){
+        auto& f=w.arrows.at(mapId);auto& g=w.objects.at(f.from);auto& h=w.objects.at(f.to);
         if(!h.abstract()&&!h.emptySet){
             std::set<int> image(f.image.begin(),f.image.end());
             if(g.freeWord&&f.type==Morph::Group){
                 Map generators;
-                for(int j=1;j<=g.rank;j++)if(auto v=w.evaluate(selectedMap,{j});v&&v->size()==1)generators.push_back(v->front());
+                for(int j=1;j<=g.rank;j++)if(auto v=w.evaluate(mapId,{j});v&&v->size()==1)generators.push_back(v->front());
                 if(int(generators.size())==g.rank){
                     Map queue{0};image.insert(0);
                     for(size_t j=0;j<queue.size();++j)for(int r:generators){
@@ -1757,6 +1794,14 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         auto& bundle=groups.at({f.from,f.to});
         bool hom=w.objects.at(f.from).form==Form::Category||w.objects.at(f.to).form==Form::Category;
         if(hom&&i!=bundle.front())continue;
+        bool focused=active.contains(i)||(hom&&std::any_of(bundle.begin(),bundle.end(),[&](int id){return active.contains(id);}));
+        bool dim=!active.empty()&&!focused;
+        auto opacity=[&](C color){return dim?fade(color,(color>>24)/5):color;};
+        auto markPath=[&](FreeCayley::Transfer mark,bool draw=true){
+            if(pickCurve)hits->curve(i,mark);
+            if(dim)mark.markAlpha=51;
+            if(draw)marks.push_back(mark);
+        };
         float lane=hom?0:float(std::find(bundle.begin(),bundle.end(),i)-bundle.begin())-(bundle.size()-1)*.5f;
         bool projection=symbolicProjection(w,f)||f.projection;
         bool adjacent=b.y>a.y&&b.y-a.y<dy*1.1f;
@@ -1774,7 +1819,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         float x=(a.x+b.x)*.5f,y=(a.y+b.y)*.5f;
         if(arch)y+=lift*.75f+dir*hh;
         else x+=lane*56;
-        C col=i==selectedMap?gold:muted;
+        C col=opacity(focused?gold:muted);
         bool cardOnly=view.plotMode==MapPlot::Plot&&std::any_of(graphCards.begin(),graphCards.end(),[&](auto& a){return a.pos.id==i;});
         if(flow.paths.empty()&&!cardOnly){
             float u=a.x+lane*45,v=b.x+lane*45;
@@ -1784,18 +1829,18 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 float dx=src==dst?65.f:0;
                 if(f.universalKind)c.dashedBezier({u,p},{u-dx,p+lift},{v+dx,q+lift},{v,q},col,1.5f);
                 else c.dl->AddBezierCubic(c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),col,1.5f*c.z);
-                marks.push_back({c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),4*c.z,col});
+                markPath({c.at(u,p),c.at(u-dx,p+lift),c.at(v+dx,q+lift),c.at(v,q),4*c.z,col});
             }else{
                 if(f.universalKind)c.dashedBezier({u,p},{u,p},{v,q},{v,q},col,1.5f);
                 else c.dl->AddLine(c.at(u,p),c.at(v,q),col,1.5f*c.z);
-                marks.push_back({c.at(u,p),c.at(u,p),c.at(v,q),c.at(v,q),4*c.z,col});
+                markPath({c.at(u,p),c.at(u,p),c.at(v,q),c.at(v,q),4*c.z,col});
             }
         }
         for(int j=0;j<int(flow.paths.size());j++){
             auto path=flow.paths[j];
             Cell u{src,path.from},v{dst,path.to};
             int strength=lit.beams[{i,j}];
-            if(!selectedMap||i==selectedMap){
+            if(active.empty()||focused){
                 if(projection||path.color==gold)colors[u]=path.color;
                 colors[v]=projection?path.color:mint;
             }
@@ -1842,7 +1887,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             if(sparseMap)width=std::min(width,strength?3.f:1.75f);
             if(a.functionGraph||b.functionGraph)width=std::min(width,.7f);
             if(a.realAxis||b.realAxis||a.realCoordinates||b.realCoordinates||a.sampleWitnesses.contains(path.from)||b.sampleWitnesses.contains(path.to))width=std::min(width,4.f);
-            auto color=fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha));
+            auto color=opacity(fade(strength?gold:path.color,int((strength?strength*98:index>=0?18:72)*p.alpha*q.alpha)));
             if(f.universalKind){
                 float dx=arch&&src==dst?32.f:0;
                 c.dashedBezier({p.x,p.y},{p.x-dx,p.y+(arch?lift:0)},{q.x+dx,q.y+(arch?lift:0)},{q.x,q.y},color,1.5f);
@@ -1851,13 +1896,13 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 c.dl->AddBezierCubic(c.at(p.x,p.y),c.at(p.x-dx,p.y+lift),c.at(q.x+dx,q.y+lift),c.at(q.x,q.y),
                     color,std::max(1.f,2*std::min(8.f,width)*c.z));
             }else c.beam(p.x,p.y,q.x,q.y,width,1,color);
-            if((color>>24)>0&&!f.universalKind){
+            if((color>>24)>0&&(!f.universalKind||pickCurve)){
                 float dx=src==dst?32.f:0;
-                if(arch)marks.push_back({c.at(p.x,p.y),c.at(p.x-dx,p.y+lift),c.at(q.x+dx,q.y+lift),c.at(q.x,q.y),std::min(8.f,width)*c.z,color});
-                else marks.push_back(FreeCayley::transfer(c.at(p.x,p.y),c.at(q.x,q.y),width*c.z,color));
+                if(arch||f.universalKind)markPath({c.at(p.x,p.y),c.at(p.x-dx,p.y+(arch?lift:0)),c.at(q.x+dx,q.y+(arch?lift:0)),c.at(q.x,q.y),std::min(8.f,width)*c.z,color},!f.universalKind);
+                else markPath(FreeCayley::transfer(c.at(p.x,p.y),c.at(q.x,q.y),width*c.z,color));
             }
             for(int z=0;z<int(pinned.size());z++){
-                auto [slot,numerical]=pinned[z];C col=ElementProbes::faded(ElementProbes::color(slot),numerical);
+                auto [slot,numerical]=pinned[z];C col=opacity(ElementProbes::faded(ElementProbes::color(slot),numerical));
                 float offset=(z-(int(pinned.size())-1)*.5f)*3.f,dx=arch&&src==dst?32.f:0.f;
                 if(arch)c.dl->AddBezierCubic(c.at(p.x+offset,p.y),c.at(p.x-dx+offset,p.y+lift),c.at(q.x+dx+offset,q.y+lift),c.at(q.x+offset,q.y),col,2.1f*c.z);
                 else c.beam(p.x+offset,p.y,q.x+offset,q.y,1.1f,1,col);
@@ -1887,24 +1932,30 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
             for(int j=0;j<int(ids.size());j++){
                 float u=x+(j-ids.size()*.5f)*pitch;
                 bool hot=c.hit(u,y+13,pitch/2,13);
-                C col=hot||ids[j]==selectedMap?gold:mint;
+                C col=hot||active.contains(ids[j])?gold:mint;
                 c.box(u,y+13,pitch*.45f,12,fade(col,36),fade(col,120));
                 text(u,y+13,edge(ids[j]),pitch*.85f,col,17);
-                if(hot&&ImGui::IsMouseClicked(0))pickMap(ids[j]);
+                mapTarget(ids[j],u,y+13,pitch/2,13);
             }
             text(x+pitch*ids.size()*.5f,y+13,"\\cdots",pitch,muted,17);
         }else{
-            C col=i==selectedMap?gold:muted;
+            C col=active.contains(i)?gold:muted;
             if(!single||x>0)c.box(x,y,24,11,MathCanvasStyle::shade(246),fade(col,62));
             text(x,y,edge(i),single?94.f:46.f,col,single?21.f:16.f);
-            if(c.hit(x,y,24,11)&&ImGui::IsMouseClicked(0))pickMap(i);
+            mapTarget(i,x,y,single?47.f:24.f,11);
         }
     }
     for(auto& [id,a]:strips){
         int real=key(id);
-        C head=real==selected?blue:white;
+        C head=(selectedNodes.contains(real)||real==selected)?blue:white;
+        if(hits&&view.boxing){
+            float width=std::max({48.f,a.productWidth,a.graphWidth});
+            if(!a.productStack&&!a.freeGraph)width=std::max(width,a.pitch*float(a.cells.size())/std::max(1,int(a.rows.size())));
+            hits->boxes.push_back({real,a.x,a.y-22,width*.5f,a.half+22,false});
+        }
         auto handle=[&](float x,float y,float width,float height=11.f){
             if(!c.hit(x,y,width/2,height))return;
+            if(hits)hits->header=real;
             view.ribbonClaimed=true;
             ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeAll);
             if(ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture()){
@@ -1913,7 +1964,7 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
                 if(whole)choose(real);
             }
         };
-        if(hover==id)view.ribbonClaimed=true;
+        if(hover==id){view.ribbonClaimed=true;if(hits)hits->node=real;}
         if(a.productStack){
             auto& spec=*a.product;
             float labelWidth=std::min(std::max(65.f,a.productWidth),MathNotation::label(nullptr,{},17,head,name(real))+14);
@@ -2272,10 +2323,10 @@ inline void diagram(auto& c,const Workspace& w,const Slice& s,int selected,int s
         };
         c.dl->AddLine(c.at(from.x,from.y),anchor(from.x,from.y),fade(blue,95),1.2f*c.z);
         c.dl->AddLine(c.at(to.x,to.y),anchor(to.x,to.y),fade(mint,95),1.2f*c.z);
-        MapPlot::draw(c,w,item.data,b,name(f.from),name(f.to),edge(id),id==selectedMap);
+        MapPlot::draw(c,w,item.data,b,name(f.from),name(f.to),edge(id),active.contains(id));
         if(!item.data.spatial)AnalysisLab::drawOverlay(c,w,item.data,b,dynamics);
         ElementProbes::plot(c,w,item.data,b,probes,pin);
-        if(c.hit(b.x,b.y,b.w*.5f,b.h*.5f)&&ImGui::IsMouseClicked(0)&&!ElementProbes::pinGesture())pickMap(id);
+        mapTarget(id,b.x,b.y,b.w*.5f,b.h*.5f);
     }
 }
 }
