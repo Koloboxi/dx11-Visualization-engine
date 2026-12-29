@@ -24,6 +24,7 @@
 #include <sstream>
 
 #include "MathDocument.h"
+#include "ProofMotion.h"
 #include "MathSceneCodec.h"
 #include "MathSceneDemos.h"
 #include "../MathHistory.h"
@@ -3010,8 +3011,8 @@ class MathSandbox final : public Panel, private MathDocument {
     }
     void construct(){
         const auto& card=atlas.card();
-        layout=3;views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Proof};views[3].reading=StudyAtlas::Formulae;
-        bool authored=MathAtlasDocument::build(*this,{card.id,card.section,card.preset,card.model,card.symbols,card.example,card.element});
+        layout=3;views[0]={Ribbons};views[1]={Proof};views[2]={Diagram};views[3]={Animation};
+        bool authored=MathAtlasDocument::build(*this,{card.id,card.section,card.preset,card.model,card.symbols,card.example,card.element,card.exercise?&*card.exercise:nullptr});
         start=ImGui::GetTime();cachedPair={};
         if(authored&&AnalysisAtlas::supported(card.id)){
             for(auto& v:views)v.epsilon=float(analysisInputs.epsilon);
@@ -3103,6 +3104,47 @@ class MathSandbox final : public Panel, private MathDocument {
         if(!g.abstract()&&g.size()>0)g.a=atlas.card().preset=="cyclic"?atlas.parameter():(lastStep+1)%g.size();
         start=ImGui::GetTime();
     }
+    void showDraftStep(int i){
+        auto& step=draft.at(i);
+        currentStep=i;
+        if(i<int(bindings.size())){
+            nodes.clear();edges.clear();for(int k:bindings[i].arrows)if(w.arrows.contains(k)&&!hidden(w.arrows.at(k).from)&&!hidden(w.arrows.at(k).to))edges.insert(k);
+            if(!edges.empty())selectArrow(*edges.begin());
+        }else if(w.arrows.contains(step.map))finishMap(step.map,false);
+        else if(w.objects.contains(step.node))selectNode(step.node);
+    }
+    ProofMotion::Clock playback;
+    void animateProof(){
+        int selected=atlas.open?atlas.frame():currentStep;
+        int count=int(atlas.open?atlas.card().steps.size():draft.size());
+        if(!count)return;
+        playback.controls(active,selected,count);
+        auto size=ImGui::GetContentRegionAvail();
+        if(size.x<8||size.y<8)return;
+        auto origin=ImGui::GetCursorScreenPos();
+        ImGui::InvisibleButton("##stage",size);
+        if(ImGui::IsItemClicked())playback.toggle(count);
+        int i=playback.index;
+        if(selected!=i){
+            if(atlas.open){atlas.seek(i);synchronize();}
+            else showDraftStep(i);
+        }
+        Map refs;
+        if(i<int(bindings.size()))refs=bindings[i].arrows;
+        else if(!atlas.open&&draft[i].map)refs.push_back(draft[i].map);
+        else if(!highlights.empty())refs.push_back(highlights[std::min(i,int(highlights.size())-1)]);
+        auto tex=[&](int k)->Str{return k<0?Str{}:atlas.open?atlas.card().frames.at(k):draft.at(k).tex;};
+        auto title=atlas.open?atlas.card().title:Str{};
+        if(!atlas.open&&tex(i).empty()&&draft[i].reason.empty()&&refs.empty()){
+            ImGui::GetWindowDrawList()->AddText({origin.x+6,origin.y+8},ProofMotion::white,"Add a formula or link a map in Proof.");
+            return;
+        }
+        ProofMotion::Stage stage{ImGui::GetWindowDrawList(),origin,size.x,size.y,playback.phase,i};
+        const auto* card=atlas.open?&atlas.card():nullptr;
+        static const std::vector<Str> empty;
+        stage.render(card?card->id:"",title,card?card->model:"",card?card->labels:empty,
+            tex(i-1),tex(i),card&&i<int(card->details.size())?card->details[i].lines:empty,w,refs,[&](int k){return notation(k);},[&](int k){return edge(k);});
+    }
     void notebook(bool formulas){
         ImGui::PushFont(MathNotation::reader);
         ImGui::BeginChild("notebook");
@@ -3158,12 +3200,7 @@ class MathSandbox final : public Panel, private MathDocument {
             auto& step=draft[i];
             ImGui::PushID(i);
             if(ImGui::Selectable(("Шаг "+std::to_string(i+1)).c_str(),currentStep==i)){
-                currentStep=i;
-                if(i<int(bindings.size())){
-                    nodes.clear();edges.clear();for(int k:bindings[i].arrows)if(w.arrows.contains(k)&&!hidden(w.arrows.at(k).from)&&!hidden(w.arrows.at(k).to))edges.insert(k);
-                    if(!edges.empty())selectArrow(*edges.begin());
-                }else if(w.arrows.contains(step.map))finishMap(step.map,false);
-                else if(w.objects.contains(step.node))selectNode(step.node);
+                showDraftStep(i);
             }
             if(!formulas&&!step.reason.empty())MathNotation::paragraph(step.reason);
             if(!step.tex.empty())MathNotation::expression(step.tex,22);
@@ -3360,6 +3397,7 @@ class MathSandbox final : public Panel, private MathDocument {
         atlas.open=false;synchronize();captureHistory();
         auto& h=histories[active];h.undo.clear();h.redo.clear(); // scene replacement preserves its own previous-document snapshot
         static_cast<MathDocument&>(*this)=std::move(out.doc);
+        playback.index=-1;
         statement=std::move(out.claim);leanDraft=std::move(out.lean);draft=std::move(out.proof);currentStep=out.step;
         windows.clear();for(auto& v:out.extra)windows.emplace(++serial,std::move(v));
         h.baseline=static_cast<const MathDocument&>(*this);h.gesture=false;
@@ -3451,8 +3489,9 @@ class MathSandbox final : public Panel, private MathDocument {
         v.canvasMin=v.canvasMax={};
         v.plotCaptured=false;v.plotRects.clear();if(!ImGui::IsMouseDown(2))v.plotDrag=0;if(!ImGui::IsMouseDown(1))v.plotRotate=0;
         ImGui::SetNextItemWidth(125);
-        UiTheme::combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0");
+        UiTheme::combo("##mode",&v.mode,"Cayley graph\0Cayley table\0Map ribbons\0Diagram\0Proof\0Animation\0");
         ImGui::SameLine();
+        if(v.mode==Animation){animateProof();return;}
         if(v.mode==Proof){
             for(auto mode:{StudyAtlas::Proof,StudyAtlas::Formulae,StudyAtlas::Lean}){
                 const char* text=mode==StudyAtlas::Proof?"Text":mode==StudyAtlas::Lean?"Lean 4":"Formula steps";
@@ -3471,7 +3510,7 @@ class MathSandbox final : public Panel, private MathDocument {
                 if(i>=0&&i<int(bindings.size())){
                     auto& b=bindings[i];
                     ImGui::TextDisabled("%s",AtlasSemantics::caption(b.status(w)));
-                    ImGui::TextWrapped("В исходной сцене: %s",b.witness.c_str());
+                    if(!atlas.card().exercise)ImGui::TextWrapped("В исходной сцене: %s",b.witness.c_str());
                 }else ImGui::TextDisabled("%s",AtlasSemantics::caption(AtlasSemantics::Evidence::Unchecked));
             }
             // The Lean reader has no evidence badge on the same row.

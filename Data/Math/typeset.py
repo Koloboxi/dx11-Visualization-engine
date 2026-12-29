@@ -10,6 +10,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument('--presentations-only', action='store_true', help='Bake only the group presentation supplement.')
 parser.add_argument('--supplement-only', action='store_true', help='Keep original Formulae.bin unchanged; generate only missing masks for supplements.')
 parser.add_argument('--chapter-iv-only', action='store_true', help='Validate existing I–III, VIII and A masks and append only Chapter IV caches.')
+parser.add_argument('--exercises-only', action='store_true', help='Validate previous caches and generate the exercise masks.')
 args = parser.parse_args()
 data = Path(__file__).parent.resolve()
 build = Path('intermediate/formulas').resolve()
@@ -58,7 +59,7 @@ formulas.update(r'\mathbb{R};\mathbb{Z};\mathbb{Q};\mathbb{C};\mathbb{N};\mathbb
 # Supplemental catalogues are independent of Lean. Keep exact IDs and
 # original definition/formula validation, and deduplicate cached masks.
 supplements = {}
-for prefix in ['Foundation','Tensor','Group12','Group34','Group56','Presentation']:
+for prefix in ['Foundation','Tensor','Group12','Group34','Group56','Presentation','Exercise']:
     rows = data/(prefix+'Supplement.tsv')
     if not rows.exists():
         continue
@@ -67,7 +68,7 @@ for prefix in ['Foundation','Tensor','Group12','Group34','Group56','Presentation
     for row in rows.read_text('utf8').splitlines():
         if not row.strip() or row.startswith('#'):continue
         id_, kind, title, statement, steps, frames = row.split('\t')
-        assert id_ not in ids and id_.startswith('II.' if prefix=='Presentation' else 'IV.' if prefix.startswith('Group') else 'VIII.'), id_
+        assert id_ not in ids and (re.fullmatch(r'(?:I|II|III|IV|VIII)\.\d+\.ex\d+',id_) if prefix=='Exercise' else id_.startswith('II.' if prefix=='Presentation' else 'IV.' if prefix.startswith('Group') else 'VIII.')), id_
         assert len(frames.split(';'))==len(steps.split('~')), id_
         ids.add(id_)
         additional.update(re.findall(r'\$(.*?)\$', row))
@@ -89,6 +90,20 @@ for prefix in ['Foundation','Tensor','Group12','Group34','Group56','Presentation
             if not key.strip():continue
             assert '\t' not in key and '$' not in key
             additional.add(key)
+    if prefix=='Exercise':
+        model_ids=set()
+        lengths={r.split('\t')[0]:len(r.split('\t')[4].split('~')) for r in rows.read_text('utf8').splitlines()}
+        for row in (data/'ExerciseModels.tsv').read_text('utf8').splitlines():
+            id_, nodes, edges, refs = row.split('\t')
+            assert id_ not in model_ids and id_ in ids
+            model_ids.add(id_)
+            nodes,edges,refs=[x.split(';') for x in (nodes,edges,refs)]
+            assert all(x[0] in 'srgmc' and len(x)>1 for x in nodes)
+            assert all(len(e)>2 and all(0<int(i)<=len(nodes) for i in e[:2]) for e in edges)
+            assert len(refs)==lengths[id_] and all(r and all(0<int(i)<=len(edges) for i in r) for r in refs)
+            additional.update(x[1:] for x in nodes)
+            additional.update(e[2:] for e in edges)
+        assert ids==model_ids
     supplements[prefix] = additional
 
 def cache_keys(path):
@@ -143,13 +158,13 @@ def bake(keys, path):
     print(path.name,len(keys), 'formulae,', len(result), 'bytes')
 
 base = data/'Formulae.bin'
-if not args.supplement_only and not args.chapter_iv_only and not args.presentations_only:
+if not args.exercises_only and not args.supplement_only and not args.chapter_iv_only and not args.presentations_only:
     bake(formulas,base)
 seen = cache_keys(base)
 for prefix, additions in supplements.items():
     missing = additions-seen
     path = data/(prefix+'Formulae.bin')
-    if (args.chapter_iv_only and not prefix.startswith('Group')) or (args.presentations_only and prefix!='Presentation'):
+    if (args.exercises_only and prefix!='Exercise') or (args.chapter_iv_only and not prefix.startswith('Group')) or (args.presentations_only and prefix!='Presentation'):
         keys=set()
         for i in range(1,4):
             part=path if i==1 else data/(prefix+'Formulae'+str(i)+'.bin')
@@ -196,7 +211,7 @@ assert formulas <= seen, formulas-seen
 # must fit rather than being silently dropped by the renderer.
 mask_keys=set()
 area=0
-for prefix in ['','Foundation','Tensor','Group12','Group34','Group56','Presentation']:
+for prefix in ['','Foundation','Tensor','Group12','Group34','Group56','Presentation','Exercise']:
     for i in range(1,4):
         path=data/(prefix+'Formulae'+('' if i==1 else str(i))+'.bin')
         if not path.exists():continue
@@ -208,5 +223,5 @@ for prefix in ['','Foundation','Tensor','Group12','Group34','Group56','Presentat
             key=blob[pos:pos+n].decode('ascii');pos+=n+w*h
             if key not in mask_keys:
                 mask_keys.add(key);area+=w*h
-assert seen <= mask_keys and area<=16_000_000, (len(mask_keys),area)
+assert seen <= mask_keys and area<=20_000_000, (len(mask_keys),area)
 print('Verified combined mask budget:',len(mask_keys),'formulae,',area,'pixels')

@@ -17,6 +17,7 @@ struct SandboxTest {
             auto& c=a.cards[i];
             if(!c.supplemental)++old;
             if(c.id.starts_with("I.")){assert(a.chapterOf(c)==0);lastI=i;}
+            if(c.exercise)continue;
             if(c.id.starts_with("VIII.1.")){
                 assert(c.supplemental&&a.chapterOf(c)==0&&a.number(c)==6&&a.hasExample(c));
                 assert(c.code.empty()&&c.steps.size()==3&&c.details.size()==3&&c.frames.size()==3&&!c.definitions.empty());

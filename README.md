@@ -211,21 +211,35 @@ middle button and reset with **Fit**.
   renderer uses KaTeX fonts and a subset of TeX including scripts, Greek
   letters and blackboard bold. **Copy tikz-cd** exports a sequence with
   the original labels for a LaTeX document using the tikz-cd package.
-- **Study Atlas** opens prebuilt workspaces from Aluffi I–III and the
+- **Study Atlas** opens prebuilt workspaces from Aluffi I–IV, VIII.1–4 and the
   analysis notes. The scene list replaces the construction sidebar.
   **Construction** exposes the current scene's editable objects and maps.
   **My workspace** restores your previous construction. Each scene keeps
   its own edits, selection, layout and step until the tab is closed.
   Diagram and Ribbons viewing preferences carry over across scenes.
-- Atlas workspaces open with **Map ribbons**, **Diagram** and two **Proof**
-  panes showing the text and the formulas. Each Proof pane has a choice of
-  **Text**, **Formula steps** and **Lean 4**. The four panes share a proof step.
-  Selecting an arrow
-  in Diagram changes the displayed map in Map ribbons. Abstract constructions
+- Each new atlas workspace starts with **Map ribbons** above **Diagram**
+  on the left and **Proof** (Text) above **Animation** on the right.
+  Proof also offers **Formula steps** and **Lean 4**. The four panes share
+  the current step. Selecting an arrow in Diagram changes the displayed map
+  in Map ribbons. Abstract constructions
   use representative elements and ellipses. **Try example** opens a concrete
   illustration where available. Diagrams contain the maps, inclusions and exact sequences.
   **Lean 4** switches a Proof pane to the source corresponding to that card.
   In a regular workspace the same switch opens a separate editable Lean draft.
+- **Animation** previews the selected step. **Play** runs the proof from
+  that step. Click the picture to pause or continue, drag the timeline to
+  seek, or use **Restart**, **Loop** and the speed control. Each step lasts
+  five seconds at 1x. Multiple animation panes share one playback clock.
+  In a standalone scene the same pane follows the Proof notebook.
+- The 60 selected theorem exercises from Paolo Aluffi, *Algebra: Chapter 0*,
+  follow their respective sections in book order. Search the chapter by
+  title or exercise number, for example II.4.16. Each has a Russian proof,
+  a definition, LaTeX steps and a schematic editable diagram. These entries
+  have no separate Lean formalization or finite example. The moving formulas
+  and paths illustrate the argument. They do not certify its validity.
+  To regenerate the exercise masks, run `python Data/Math/typeset.py --exercises-only`.
+  ExerciseModels.tsv lists node kinds (s, g, r, m, c), one-based pairs of
+  endpoints with labels, and one group of highlighted arrow indices per step.
 - On migrated cards, a proof step selects a **set of actual arrows** in both
   views. Compare the upper/lower rows in **I.3.2**, or try **II.10.1 → Try
   example**: both bracketings of multiplication are tested on all 216 triples

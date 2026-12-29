@@ -9,7 +9,7 @@ struct MathViewState {
     using Point=ImVec2;
     using Str=std::string;
     using Map=Algebra::Map;
-    enum Mode { Cayley, Table, Ribbons, Diagram, Proof };
+    enum Mode { Cayley, Table, Ribbons, Diagram, Proof, Animation };
     struct View {
         int mode;
         float zoom = 1;

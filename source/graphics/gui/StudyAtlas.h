@@ -1,5 +1,6 @@
 ﻿#pragma once
 #include "StudyVisual.h"
+#include "../ExerciseAtlas.h"
 #include "UiTheme.h"
 #include "../imgui/imgui_stdlib.h"
 #include <array>
@@ -25,6 +26,10 @@ class StudyAtlas {
         S id,type,title,statement,section,code,preset;
         std::vector<S> frames,labels;
         S model;
+        std::optional<ExerciseAtlas::Model> exercise;
+        S reference()const{
+            return exercise?section+"."+id.substr(id.rfind(".ex")+3):id;
+        }
         bool example=false,supplemental=false;
         int step=0,element=2,multiplier=1;
         std::vector<S> steps;
@@ -118,6 +123,17 @@ class StudyAtlas {
         loadSupplement("FoundationSupplement.tsv");
         loadSupplement("TensorSupplement.tsv");
         for(auto file:{"Group12Supplement.tsv","Group34Supplement.tsv","Group56Supplement.tsv"})loadSupplement(file);
+        loadSupplement("ExerciseSupplement.tsv");
+        std::ifstream modelsFile(MathNotation::data()/"ExerciseModels.tsv");
+        for(S row;getline(modelsFile,row);){
+            if(row.ends_with('\r'))row.pop_back();
+            std::istringstream input(row);S id;getline(input,id,'\t');
+            for(auto& card:cards)if(card.id==id&&id.find(".ex")!=S::npos){
+                auto model=ExerciseAtlas::Model::read(input);
+                if(model.valid(card.steps.size()))card.exercise=std::move(model);
+            }
+        }
+        std::erase_if(cards,[](const Card& c){return c.id.find(".ex")!=S::npos&&!c.exercise;});
         auto loadDefinitions=[&](const char* file){
         std::ifstream definitions(MathNotation::data()/file);
         for(S row;getline(definitions,row);){
@@ -134,7 +150,7 @@ class StudyAtlas {
             dictionary.push_back(std::move(entry));
         }
         };
-        for(auto file:{"Definitions.tsv","PresentationDefinitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv","Group12Definitions.tsv","Group34Definitions.tsv","Group56Definitions.tsv"})loadDefinitions(file);
+        for(auto file:{"Definitions.tsv","PresentationDefinitions.tsv","FoundationDefinitions.tsv","TensorDefinitions.tsv","Group12Definitions.tsv","Group34Definitions.tsv","Group56Definitions.tsv","ExerciseDefinitions.tsv"})loadDefinitions(file);
         std::ifstream presets(MathNotation::data()/"Scenes.tsv");
         for(S row;getline(presets,row);){
             if(row.ends_with('\r'))row.pop_back();
@@ -249,7 +265,7 @@ class StudyAtlas {
         for(int i=0;i<int(cards.size());++i){
             auto& c=cards[i];
             if(chapterOf(c)!=chapter || (kind && typeOf(c)!=kind) ||
-                (!key.empty() && fold(c.id+" "+c.title+" "+c.statement).find(key)==S::npos && !matchesDefinition(c,key))) continue;
+                (!key.empty() && fold(c.id+" "+c.reference()+" "+c.title+" "+c.statement).find(key)==S::npos && !matchesDefinition(c,key))) continue;
             if(prev!=c.section){
                 prev=c.section;
                 ImGui::Spacing();
@@ -272,6 +288,7 @@ class StudyAtlas {
         ImGui::EndChild();
     }
     static bool hasExample(const Card& c){
+        if(c.exercise)return false;
         return c.supplemental || c.id=="II.10.1" || c.id=="II.5.1" || c.id=="II.5.4" || c.id[0]=='A' || c.model=="action" || c.preset=="cyclic" ||
             c.preset=="dihedral" || c.preset=="field" || c.preset=="ring" ||
             c.preset=="polynomial" || c.preset=="map" || c.preset=="subgroup" ||
@@ -280,9 +297,10 @@ class StudyAtlas {
     }
     void heading(){
         auto& c=card();
-        ImGui::TextColored(accent(),"%s    %s",c.id.c_str(),types[typeOf(c)]);
+        if(c.exercise)ImGui::TextColored(accent(),"Теорема   ·   Aluffi, упр. %s",c.reference().c_str());
+        else ImGui::TextColored(accent(),"%s    %s",c.id.c_str(),types[typeOf(c)]);
         MathNotation::paragraph(c.title);
-        if(c.supplemental)ImGui::TextColored(ImColor(gold),"Дополнение: Lean не формализовано");
+        if(c.supplemental&&!c.exercise)ImGui::TextColored(ImColor(gold),"Дополнение: Lean не формализовано");
         ImGui::Separator();
     }
 public:
@@ -291,6 +309,7 @@ public:
     bool available()const{return !cards.empty();}
     const Card& card()const{return cards.at(current);}
     int frame()const{return card().step;}
+    void seek(int step){cards[current].step=std::clamp(step,0,int(card().steps.size())-1);}
     void sidebar(){
         // Two tabs, rather than a single rectangular toggle with ambiguous text.
         float width=ImGui::GetContentRegionAvail().x;
@@ -327,7 +346,7 @@ public:
         ImGui::BeginDisabled(step==0);
         if(UiTheme::toolButton("<##prev"))--step;
         ImGui::EndDisabled();
-        ImGui::SameLine();ImGui::Text("%s   %d/%d",card().id.c_str(),step+1,int(card().steps.size()));
+        ImGui::SameLine();ImGui::Text("%s   %d/%d",card().reference().c_str(),step+1,int(card().steps.size()));
         ImGui::SameLine();ImGui::BeginDisabled(step+1>=int(card().steps.size()));
         if(UiTheme::toolButton(">##next"))++step;
         ImGui::EndDisabled();
@@ -352,11 +371,11 @@ public:
         auto& step=c.step;
         auto& seen=*ImGui::GetStateStorage()->GetIntRef(ImGui::GetID("lastStep"),0);
         const int before=step;
-        bool follow=full && (mode==Proof||mode==Formulae) && seen!=before;
+        bool follow=(mode==Proof||mode==Formulae)&&seen!=before;
         seen=before;
         auto focusStep=[&](int i){
             if(follow && before==i){
-                if(!i)ImGui::SetScrollY(0);
+                if(!i&&!c.exercise)ImGui::SetScrollY(0);
                 else ImGui::SetScrollHereY(.12f);
             }
         };

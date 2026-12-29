@@ -1061,7 +1061,7 @@ struct SandboxTest {
     static void run(MathSandbox& s,auto& frame) {
         auto& atlas=s.atlas;
         assert(atlas.open && s.layout==3 && !s.active.empty());
-        assert(s.views[1].mode==MathDocument::Proof && s.views[3].mode==MathDocument::Proof&&s.views[3].reading==StudyAtlas::Formulae&&s.views[0].mode==MathDocument::Ribbons&&s.views[2].mode==MathDocument::Diagram);
+        assert(s.views[1].mode==MathDocument::Proof && s.views[3].mode==MathDocument::Animation&&s.views[1].reading==StudyAtlas::Proof&&s.views[0].mode==MathDocument::Ribbons&&s.views[2].mode==MathDocument::Diagram);
         const int legacyCards=int(std::count_if(atlas.cards.begin(),atlas.cards.end(),[](const auto& c){return !c.supplemental;}));
         assert(legacyCards==122);
         std::set<std::string> ids;
@@ -1085,7 +1085,17 @@ struct SandboxTest {
                 assert(chapterIVSections.contains("IV."+std::to_string(section)+"."+std::to_string(subsection)));
         }
         assert(chapterIVSections.size()==22);
-        assert(atlas.cards.size()==size_t(legacyCards+30)+chapterIVIds.size());
+        constexpr size_t exercises=60;
+        std::set<std::string> exerciseSections;
+        int exerciseCount=0;
+        for(auto& c:atlas.cards){
+            if(c.exercise){
+                exerciseSections.insert(c.section);++exerciseCount;
+                assert(c.type=="T"&&c.exercise->valid(c.steps.size()));
+            }else assert(!exerciseSections.contains(c.section));
+        }
+        assert(exerciseCount==exercises&&exerciseSections.size()==32);
+        assert(atlas.cards.size()==size_t(legacyCards+30)+chapterIVIds.size()+exercises);
         auto chapter=[&](const std::string& id){auto it=std::find_if(atlas.cards.begin(),atlas.cards.end(),[&](auto& c){return c.id==id;});assert(it!=atlas.cards.end());return atlas.chapterOf(*it);};
         assert(chapter("I.1.1")==chapter("VIII.1.1")&&chapter("VIII.1.1")!=chapter("VIII.2.1"));
         assert(chapter("VIII.2.1")==chapter("VIII.3.1")&&chapter("VIII.3.1")==chapter("VIII.4.1"));
@@ -1108,6 +1118,15 @@ struct SandboxTest {
         s.views[0].whole=false;s.views[2].decorated=true;
         atlas.current=0;frame(s);
         assert(!s.views[0].whole&&s.views[2].decorated);
+        assert(s.playback.index==0&&s.playback.preview);
+        s.playback.toggle(2);s.playback.seek(0,.99999f);frame(s);
+        assert(atlas.frame()==1&&s.lastStep==1&&s.playback.playing);
+        s.playback.seek(1,.99999f);frame(s);
+        assert(!s.playback.playing&&s.playback.phase==1&&atlas.frame()==1);
+        s.playback.toggle(2);assert(s.playback.index==0);
+        s.playback.loop=true;s.playback.seek(1,.99999f);frame(s);
+        assert(s.playback.playing&&s.playback.index==0&&atlas.frame()==0);
+        s.playback.loop=false;s.playback.playing=false;
         s.nodeTex[1]="S_1";
         int generalSteps=0,exampleCards=0,exampleSteps=0;
         int legacyGeneralSteps=0,legacyExampleCards=0,legacyExampleSteps=0;
@@ -1127,6 +1146,10 @@ struct SandboxTest {
             for(int j=0;j<int(card.steps.size());++j) {
                 card.step=j;
                 frame(s);
+                assert(s.views[3].mode==MathDocument::Animation&&s.playback.index==j);
+                assert(MathNotation::ink.contains(MathNotation::formulae.at(card.frames[j])));
+                s.playback.preview=false;s.playback.phase=.43f;frame(s);
+                s.playback.phase=1.f;frame(s);
                 ++generalSteps;if(!card.supplemental)++legacyGeneralSteps;
                 if(card.supplemental)assert(s.bindings.size()==card.steps.size());
                 if(!s.bindings.empty()){assert(s.bindings.size()==card.steps.size()); for(int k:s.bindings[j].arrows)assert(s.edges.contains(k));}
@@ -1135,7 +1158,7 @@ struct SandboxTest {
                 assert(s.w.objects.contains(s.object));
                 if(s.arrow)assert(s.w.arrows.contains(s.arrow));
             }
-            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.w.sameState(s.w));assert(restored.doc.categories==s.categories);if(card.supplemental)assert(restored.lean.empty());}
+            try{auto restored=s.decodeScene(s.sceneJson());assert(restored.doc.views[3].mode==MathDocument::Animation);assert(restored.doc.w.sameState(s.w));assert(restored.doc.categories==s.categories);if(card.supplemental)assert(restored.lean.empty());}
             catch(const std::exception& e){std::fprintf(stderr,"Save roundtrip %s: %s\n",card.id.c_str(),e.what());throw;}
             auto& view=s.views[0];
             view.whole=true;frame(s);
@@ -1176,7 +1199,7 @@ struct SandboxTest {
                 s.toggleEnds(6);assert(s.hidden(9)&&s.hidden(10));
                 s.toggleEnds(6);assert(!s.hidden(9)&&!s.hidden(10));
             }
-            if(card.supplemental)assert(StudyAtlas::hasExample(card));
+            if(card.supplemental&&!card.exercise)assert(StudyAtlas::hasExample(card));
             if(!StudyAtlas::hasExample(card))continue;
             card.example=true;++exampleCards;if(!card.supplemental)++legacyExampleCards;
             for(int j=0;j<int(card.steps.size());++j){
@@ -1238,7 +1261,7 @@ struct SandboxTest {
         }
         atlas.current=0;frame(s);
         assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
-        assert(atlas.cards.size()==152+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==121+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
+        assert(atlas.cards.size()==152+chapterIVIds.size()+exercises&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==121+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
         std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
         atlas.open=false;frame(s);
@@ -1256,7 +1279,7 @@ struct SandboxTest {
         frame(s);
         atlas.open=true;frame(s);
         assert(legacyCards==122&&legacyGeneralSteps==340&&legacyExampleCards==91&&legacyExampleSteps==259);
-        assert(atlas.cards.size()==152+chapterIVIds.size()&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==121+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
+        assert(atlas.cards.size()==152+chapterIVIds.size()+exercises&&generalSteps>=418+int(chapterIVIds.size())&&exampleCards==121+int(chapterIVIds.size())&&exampleSteps>=337+int(chapterIVIds.size()));
         std::printf("Atlas: %zu cards, %d general steps, %d examples, %d example steps; legacy 122/340/91/259 intact\n",atlas.cards.size(),generalSteps,exampleCards,exampleSteps);
         assert(s.nodeTex.at(1)=="S_1");
     }

@@ -1,5 +1,6 @@
 #pragma once
 #include "MathConstruction.h"
+#include "ExerciseAtlas.h"
 #include "FoundationAtlas.h"
 #include "PresentationAtlas.h"
 #include "ChapterIVAtlas.h"
@@ -15,6 +16,7 @@ struct CardSpec {
     std::array<Str,3> symbols;
     bool example=false;
     int element=2;
+    const ExerciseAtlas::Model* exercise=nullptr;
 };
 inline bool build(MathDocumentModel& doc,const CardSpec& card){
     const auto& preset=card.preset;
@@ -38,7 +40,7 @@ inline bool build(MathDocumentModel& doc,const CardSpec& card){
     auto& exampleDivisor=doc.exampleDivisor;
     auto& chain=doc.chain;
         auto foundation=FoundationAtlas::build(card.id,card.example);
-        auto authored=foundation?std::optional<AtlasSemantics::Scene>{std::move(foundation->scene)}:
+        auto authored=card.exercise?std::optional<AtlasSemantics::Scene>{card.exercise->scene()}:foundation?std::optional<AtlasSemantics::Scene>{std::move(foundation->scene)}:
             PresentationAtlas::supported(card.id)?std::optional<AtlasSemantics::Scene>{PresentationAtlas::build(card.id,card.example)}:
             TensorAtlas::supported(card.id)?TensorAtlas::build(card.id,card.example,tensorInputs):
             ChapterIVAtlas::supported(card.id)?ChapterIVAtlas::build(card.id,card.example,groupExampleChoice):

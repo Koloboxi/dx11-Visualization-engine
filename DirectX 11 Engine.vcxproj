@@ -273,6 +273,8 @@
     <ClInclude Include="source\graphics\MathEndpointRefresh.h" />
     <ClInclude Include="source\graphics\CarrierTypes.h" />
     <ClInclude Include="source\graphics\MathLiveConstruction.h" />
+    <ClInclude Include="source\graphics\ExerciseAtlas.h" />
+    <ClInclude Include="source\graphics\gui\ProofMotion.h" />
     <ClInclude Include="source\graphics\MathAtlasDocument.h" />
     <ClInclude Include="source\graphics\MathText.h" />
     <ClInclude Include="source\graphics\MathPresentation.h" />

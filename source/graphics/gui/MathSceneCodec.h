@@ -32,7 +32,7 @@ struct MathSceneCodec {
     }
     static View loadView(const SceneJson& j){
         using namespace MathSceneIO;
-        View v{};v.mode=integer(j.at("mode"),Cayley,Proof);v.zoom=number(j.at("zoom"),.25f,5.f);
+        View v{};v.mode=integer(j.at("mode"),Cayley,MathDocument::Animation);v.zoom=number(j.at("zoom"),.25f,5.f);
         v.pan={number(j.at("pan").at(0),-100000,100000),number(j.at("pan").at(1),-100000,100000)};
         v.length=number(j.at("length"),1,2000);v.decorated=j.at("decorated").get<bool>();
         v.product=j.at("product").get<bool>();v.whole=j.at("whole").get<bool>();

@@ -1,0 +1,60 @@
+I.1.ex2	s[x];sS;sS/{\sim}	12i;23q	1;2;12
+I.1.ex3	sS;s\mathcal P;sS/{\sim}	12q;32b	1;1;2
+I.2.ex7	sA;s\Gamma_f;sB	12j;21p;23q;13f	14;12;21
+I.2.ex11	s\mathcal P(A);s\{0,1\}^A	12\chi;21p	1;2;12
+I.3.ex3	cX;cA;cY	12u;22e;23v	2;12;23
+I.4.ex4	cX;cA;cB;cC	12u;12v;23f;34g	4;3;34
+I.5.ex1	cX;cT	12f	1;1
+I.5.ex3	cT;cU	12f;21g	1;2;12
+I.5.ex8	cA\times B;cB\times A;cA;cB	12s;21t;13p;14q;23q';24p'	134;256;12
+II.1.ex4	gG;gG\times G	21m;21m^{op};11i	3;1;2
+II.1.ex11	gG;g\langle gh\rangle;g\langle hg\rangle	23c;21i;31j	1;12;13
+II.1.ex14	g\langle g\rangle;gG;g\langle h\rangle	12i;32j	12;12;12
+II.2.ex11	r\mathbb Z;r\mathbb Z/8	12q;22s	1;2
+II.3.ex5	gH;g\mathbb Q;gK	12i;32j	12;12;12
+II.4.ex7	gG	11i;11s	1;2;12
+II.4.ex13	g\mathrm{Aut}(V);gS_3	12r;21s	1;2;12
+II.4.ex16	g(\mathbb Z/p)^\times;r\mathbb Z/p	11i;12j	1;12;2
+II.5.ex8	gF(A);gF(A\sqcup B);gF(B);gH	12i;32j;24u;14f;34g	45;123;123
+II.5.ex9	gG\times G;gG	12u;21v	1;2;12
+II.6.ex9	gH;g\mathbb Z;g\mathbb Q	12D;13i;23j	1;12;23
+II.7.ex11	g[G,G];gG;gG/[G,G]	12i;22c_g;11c_g;23q	2;1;3;4
+II.7.ex12	sA;gF;gF/[F,F];gH	12i;23q;24u;34v	13;23;4
+II.8.ex14	gG	11p_k;11p_l	1;2;12
+II.8.ex16	g\langle a\rangle;g(\mathbb Z/n)^\times;r\mathbb Z/n	12i;23j	2;1;12
+II.9.ex6	gG;sGx;sX	12p;23i;22L_g	12;1;3
+II.9.ex7	gG_x;gG;sX	12i;23p_x	2;1;12
+II.10.ex4	gA\times A;gA;g0	12m;32e;22i	2;1;3
+III.1.ex1	rR;r0	12q;21i	1;2
+III.1.ex6	rR;sR\times R	21+;11p_N	1;2;12
+III.2.ex8	rR;rK	12i	1;1
+III.2.ex11	r\mathbb F_p;rD	12i	1;1;1
+III.3.ex8	mRa;rR;maR	12i;32j	12;12;12
+III.3.ex14	r\mathbb Z;rR	12u	1;1;1
+III.4.ex2	rR;rS;mf^{-1}(J_i);mJ_i	12f;31i;42j;34g	1;2;34
+III.4.ex3	r\mathbb Z[x];r\mathbb Z;r\mathbb Z/2	12e_0;23q	1;1;12
+III.5.ex5	m\mathrm{Hom}_R(R,M);mM	12e;21u	1;2;12
+III.6.ex13	mM;m\mathrm{im}\,f;mN	12p;23i;13f	3;1;2
+III.6.ex14	mI;rR;r\mathbb Z[t]	12i;23q	1;2;12
+III.7.ex1	m0;mM;m0	12u;23v	1;2
+III.7.ex2	m0;mM;mN;m0	12u;23f;34v	12;23;2
+III.7.ex3	m0;mL;mM;mM';mN;m0	12u;23i;34f;45q;56v	12;45;34
+IV.1.ex3	sX	11\sigma;11\tau	1;2;12
+IV.1.ex10	gG;g\langle g\rangle	21i;22c_h	2;12;1
+IV.2.ex3	g\mathbb Z;gG;g\langle x\rangle	12p;32i	2;1;12
+IV.2.ex10	gP;gN_G(Q);gG	12i;23j	1;2;12
+IV.2.ex11	gP;gG;s\mathrm{Syl}_p(G)	12i;23q;13r	2;1;3
+IV.2.ex17	gP;gD^\times;rD	12i;23j	1;2;12
+IV.3.ex3	gN;gG;gG/N	12i;23q	1;2;1
+IV.3.ex7	gA\cap B;gA'(A\cap B);gB'(A\cap B);gD	12i;13j;24p;34q	12;1;3;4;34
+IV.3.ex15	gN;gG;gG/N	12i;23q	12;2;1
+IV.3.ex17	gG';gG;gG/G'	12i;23q	1;2;12
+IV.4.ex7	sX	11c;11t	1;12;2
+IV.4.ex11	sX;s\mathrm{Syl}_p(S_p)	12q	1;1;1
+IV.5.ex9	gN;gN\rtimes H;gH;gN\times H	12i;32j;24u	12;1;3
+IV.6.ex5	s\mathcal P_r;s\mathcal A_{p^r}	12F;21E	1;2;12
+VIII.1.ex2	cA;cB;cF(A);cF(B)	12f;21g;34u;43v	12;34;12
+VIII.2.ex1	mM;sM\times N;mM\otimes_R N	12j;23b;13u	2;1;3
+VIII.2.ex13	mA\otimes F;mB\otimes F;m\bigoplus_i(A\otimes F_i);m\bigoplus_i(B\otimes F_i)	12u;13a;24b;34v	1;23;4
+VIII.3.ex2	sM\times N;mM\otimes_R N;mM\otimes_S N	12b_R;13b_S;23q	2;1;3
+VIII.4.ex6	sV^k;m\bigwedge^k V;mK	12w;13D;23d	1;2;3

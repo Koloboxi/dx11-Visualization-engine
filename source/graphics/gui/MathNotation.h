@@ -29,7 +29,29 @@ inline std::filesystem::path data() {
 inline ImFont *italic=nullptr,*roman=nullptr,*blackboard=nullptr,*reader=nullptr;
 // Offline pdfLaTeX masks share the ImGui texture with the editor fonts.
 inline std::map<std::string,int,std::less<>> formulae;
+// Separate ink runs while the CPU masks are available. Equal glyph shapes
+// can then travel between lines without retaining a second texture.
+struct InkRun {int x,y,w,h;unsigned shape;};
+inline std::map<int,std::vector<InkRun>> ink;
+inline void indexInk(int idx,const unsigned char* pixels,int w,int h){
+    auto& runs=ink[idx];
+    int start=-1,top=h,bottom=-1;
+    for(int x=0;x<=w;++x){
+        bool occupied=false;
+        if(x<w)for(int y=0;y<h;++y)if(pixels[y*w+x]){
+            occupied=true;top=std::min(top,y);bottom=std::max(bottom,y);
+        }
+        if(occupied&&start<0)start=x;
+        if(!occupied&&start>=0){
+            unsigned shape=0;
+            for(int y=top;y<=bottom;++y)for(int j=start;j<x;++j)shape=shape*31u+pixels[y*w+j];
+            runs.push_back({start,top,x-start,bottom-top+1,shape});
+            start=-1;top=h;bottom=-1;
+        }
+    }
+}
 inline void typeset(ImFontAtlas* atlas){
+    ink.clear();
     formulae.clear();
     std::map<int,std::vector<unsigned char>> masks;
     uint16_t hdr[3];
@@ -37,7 +59,7 @@ inline void typeset(ImFontAtlas* atlas){
     for(auto cache:{"Formulae.bin","FoundationFormulae.bin","TensorFormulae.bin","TensorFormulae2.bin","TensorFormulae3.bin",
                    "Group12Formulae.bin","Group12Formulae2.bin","Group12Formulae3.bin",
                    "Group34Formulae.bin","Group34Formulae2.bin","Group34Formulae3.bin",
-                   "Group56Formulae.bin","Group56Formulae2.bin","Group56Formulae3.bin","PresentationFormulae.bin"}){
+                   "Group56Formulae.bin","Group56Formulae2.bin","Group56Formulae3.bin","PresentationFormulae.bin","ExerciseFormulae.bin"}){
         std::ifstream in(data()/cache,std::ios::binary);
         while(in.read(reinterpret_cast<char*>(hdr),sizeof hdr)){
             auto [n,w,h]=hdr;
@@ -46,7 +68,7 @@ inline void typeset(ImFontAtlas* atlas){
             std::vector<unsigned char> mask(w*h);
             if(!in.read(key.data(),n).read(reinterpret_cast<char*>(mask.data()),w*h))break;
             if(formulae.contains(key))continue;
-            if(area+size_t(w)*h>16000000)break;
+            if(area+size_t(w)*h>20000000)break;
             area+=size_t(w)*h;
             int idx=atlas->AddCustomRectRegular(w,h);
             formulae[key]=idx;
@@ -59,6 +81,7 @@ inline void typeset(ImFontAtlas* atlas){
     for(auto& [idx,mask]:masks){
         auto r=atlas->GetCustomRectByIndex(idx);
         if(!r->IsPacked())continue;
+        indexInk(idx,mask.data(),r->Width,r->Height);
         for(int y=0;y<r->Height;y++)
             memcpy(atlas->TexPixelsAlpha8+(y+r->Y)*atlas->TexWidth+r->X,mask.data()+y*r->Width,r->Width);
     }
